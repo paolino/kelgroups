@@ -11,7 +11,10 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 - **Member KELs** — inception and rotation with mandatory pre-rotation,
   the KERI rule checked on every append
   ([keri-hs](https://github.com/paolino/keri-hs)); `POST /kel`,
-  `GET /kel/<prefix>`
+  `GET /kel/<prefix>` for an identity's own history
+- **Reading is for members** — a reader signs a challenge with a current key;
+  only current members read a group and the histories in it
+  ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))
 - **Group actions** — `POST /actions` admits a signed interaction carrying
   one group anchor with the time it was signed: genesis, add, propose,
   approve, leave, sign of presence or application data
@@ -54,7 +57,8 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 nix develop -c just ci                  # format + lint + build + test + lean + client + e2e
 nix develop -c just serve               # port 8080, database kelgroups.db
 nix develop -c just serve 10001 my.db   # custom port and database
-kelgroups-server <port> <db>            # the executable itself
+kelgroups-server <port> <db>            # the executable itself, for this machine
+kelgroups-server <port> <db> --name groups.example   # under its public name
 ```
 
 ## License
