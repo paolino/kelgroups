@@ -17,13 +17,16 @@
 -- | `{"proposal": <digest>, "t": "approve"}`, `{"t": "leave"}`,
 -- | `{"t": "present"}` and `{"data": <any>, "t": "app"}`, where a mutation
 -- | is `{"member": <prefix>, "t": "remove"}` (likewise `grant`, `revoke`,
--- | `elect`) or `{"config": <config>, "t": "configure"}`. A genesis names
--- | no group: its group id is the event's own `d`.
+-- | `elect`), `{"config": <config>, "t": "configure"}` or
+-- | `{"t": "move", "to": <address>}`. A genesis names
+-- | no group: its group id is its signer's identifier, whose inception
+-- | says that it founds one. Every other member's inception names it.
 -- |
 -- | `replayGroup` walks `prev` from a head back to the genesis by local
 -- | lookup (Lean `ChainLine`), follows the actions that extend that head
 -- | to the end of the line, and steps the group checking at each position
--- | the group conditions of Lean `Admissible`, an added identity counting
+-- | the group conditions of Lean `Admissible`, the founder and every
+-- | added identity made for this group, an added identity counting
 -- | as hosted when its KEL is among the validated ones. The server's clock
 -- | is not checked: times only have to not go back. `signAction` signs a
 -- | payload against a view: `p` is the signer's validated tip, `prev` the
@@ -38,13 +41,14 @@ module KelGroups.Client.Group
   , decodeAction
   , encodeAnchor
   , replayGroup
+  , closedFor
   , signAction
   ) where
 
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core (Json, fromObject, fromString, toString)
+import Data.Argonaut.Core (Json, fromObject, fromString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
@@ -61,6 +65,7 @@ import FFI.Uint8Array as U8
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import JS.BigInt (BigInt)
+import KelGroups.Client.Address (Address, address, addressText)
 import KelGroups.Client.Exact
   ( Exact
   , exactInteger
@@ -91,6 +96,7 @@ import KelGroups.Client.Kel
   , eventText
   , interaction
   , kelEvents
+  , kelHome
   , kelKeys
   , kelSn
   , kelTip
@@ -118,7 +124,8 @@ type Action =
 -- | A group as replayed from a refusal-free sync: its head, its chain
 -- | (genesis first), its roster and the rest of its state as of the last
 -- | action (parameters, open proposals, who is present), and the validated
--- | KELs it came from.
+-- | KELs it came from. `movedTo` is where the group went when the server it
+-- | was read from no longer records anything of it.
 newtype GroupView = GroupView
   { group :: GroupId
   , head :: Digest
@@ -126,6 +133,7 @@ newtype GroupView = GroupView
   , roster :: Roster
   , state :: State
   , kels :: Map Prefix ValidatedKel
+  , movedTo :: Maybe Address
   }
 
 derive instance eqGroupView :: Eq GroupView
@@ -138,8 +146,15 @@ instance showGroupView :: Show GroupView where
 -- | `replayGroup`.
 viewRecord
   :: GroupView
-  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel }
+  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, movedTo :: Maybe Address }
 viewRecord (GroupView v) = v
+
+-- | The view of a group that its server says has moved to this address. Its
+-- | word is taken only when the history moves the group there.
+closedFor :: String -> GroupView -> Maybe GroupView
+closedFor to (GroupView v) = case v.state.place of
+  Just a | addressText a == to -> Just (GroupView v { movedTo = Just a })
+  _ -> Nothing
 
 -- | Who signs: an identifier and its Ed25519 secret key (tweetnacl form).
 type Signer = { prefix :: Prefix, secretKey :: Uint8Array }
@@ -149,7 +164,7 @@ decodeAction :: SignedEvent -> Either String Action
 decodeAction se = case se.event of
   Interaction d -> case d.anchors of
     [ held ] -> do
-      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.digest
+      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.prefix
       pure
         { signer: d.prefix
         , gid
@@ -167,14 +182,14 @@ parseAnchor
   :: Digest
   -> Exact
   -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: BigInt }
-parseAnchor d json = do
+parseAnchor founder json = do
   o <- object "group anchor" json
   payload <- field o "payload" >>= parsePayload
   time <- natural o "time"
   case payload of
     Genesis _ -> do
       exactKeys "genesis anchor" [ "payload", "time" ] o
-      pure { gid: d, payload, prev: Nothing, time }
+      pure { gid: founder, payload, prev: Nothing, time }
     _ -> do
       exactKeys "group anchor" [ "group", "prev", "payload", "time" ] o
       gid <- field o "group" >>= string "group"
@@ -221,6 +236,9 @@ parseMutation json = do
     "configure" -> do
       exactKeys "mutation" [ "t", "config" ] o
       Configure <$> (field o "config" >>= parseConfig)
+    "move" -> do
+      exactKeys "mutation" [ "t", "to" ] o
+      MoveTo <$> (field o "to" >>= string "to" >>= address)
     other -> Left ("unknown mutation " <> show other)
 
 parseConfig :: Exact -> Either String Config
@@ -285,6 +303,7 @@ mutationJson = case _ of
   Revoke x -> member "revoke" x
   Elect x -> member "elect" x
   Configure c -> obj [ Tuple "config" (configJson c), tag "configure" ]
+  MoveTo a -> obj [ tag "move", Tuple "to" (fromString (addressText a)) ]
   where
   member t x = obj [ Tuple "member" (fromString x), tag t ]
 
@@ -311,7 +330,7 @@ obj = fromObject <<< Object.fromFoldable
 -- | among the group actions of the validated KELs: a digest found nowhere
 -- | is a `Gap`; one found in another group makes the action holding it,
 -- | or the head itself, `NotOnLine`; the walk ends only at the genesis
--- | whose `d` is `g`. Then follow the actions extending the line past `head` to
+-- | of `g`. Then follow the actions extending the line past `head` to
 -- | its end, require every action of the group to be on that one line
 -- | (else `NotOnLine`, naming the smallest such digest), and step the
 -- | group checking the group conditions at each position (else
@@ -343,6 +362,7 @@ replayGroup g h kels = do
     , roster: state.roster
     , state
     , kels
+    , movedTo: Nothing
     }
   where
   maybe' d = case _ of
@@ -366,7 +386,7 @@ replayGroup g h kels = do
     go { a, acc, n }
       | n < 0 = Done (Left (NotOnLine { digest: a.digest }))
       | otherwise = case a.prev of
-          -- only a genesis has no prev, and a genesis of g is the one whose d is g
+          -- only a genesis has no prev, and a genesis of g is its founder's
           Nothing -> Done (Right acc)
           Just pr -> case Map.lookup pr byDigest of
             Nothing -> Done (Left (Gap { missing: pr }))
@@ -387,7 +407,7 @@ replayGroup g h kels = do
           Just d -> Done (Left (NotOnLine { digest: d }))
           Nothing -> Done (Right line)
 
-  hosted x = Map.member x kels
+  home x = kelHome <$> Map.lookup x kels
 
   fold line
     | Array.null line = Left (Gap { missing: h })
@@ -395,7 +415,7 @@ replayGroup g h kels = do
         where
         go { s, i } = case Array.index line i of
           Nothing -> Done (Right s)
-          Just a -> case admit clockSkew hosted s (moveOf a) of
+          Just a -> case admit clockSkew home g s (moveOf a) of
             Left cls -> Done (Left (RuleViolation { digest: a.digest, class: cls }))
             Right s' -> Loop { s: s', i: i + 1 }
 

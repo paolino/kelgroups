@@ -11,7 +11,7 @@ merely away gets a chance to object.
 | You are | You want to | What you do | What you see when it is refused |
 |---|---|---|---|
 | A member | stay counted | sign anything, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
-| An admin | bring someone in | add their identity | their member KEL is not hosted, or they are a member already |
+| An admin | bring someone in | add the identity they made for this group | their member KEL is not hosted or was made for another group, or they are a member already |
 | An admin | remove someone, grant or revoke the admin role, change the settings | propose it, then other admins approve | you may not approve your own proposal while another admin is present |
 | An admin | take the group to another server | propose its address, then other admins approve | the group is already there; see [Moving a group](moving-a-group.md) |
 | An admin, among three or more | remove a fellow admin who does not agree | propose it, then the others approve; the one concerned has no say | their approval is recorded and not counted |
@@ -69,7 +69,7 @@ A member is present or silent, and either can end with them out of the group.
 
 | Action | Who | Condition |
 |---|---|---|
-| add a member | an admin | the identity's KEL is hosted and it is not a member |
+| add a member | an admin | the identity was made for this group, its KEL is hosted and it is not a member |
 | leave | the member | not the last admin while others remain |
 | sign of presence | the member | none |
 

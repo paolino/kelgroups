@@ -1,0 +1,166 @@
+-- | What an identity says of itself: INV-61-INCEPTION/unit. The cases
+-- | are written from the wire form of the library (`KelGroups.Kel`); the
+-- | end-to-end check gives the same bytes to the server.
+module Test.PurposeSpec
+  ( checks
+  , Says
+  , Case
+  , cases
+  ) where
+
+import Prelude
+
+import Data.Argonaut.Core
+  ( Json
+  , fromNumber
+  , fromObject
+  , fromString
+  , jsonNull
+  )
+import Data.Array as Array
+import Data.Either (Either(..))
+import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Tuple (Tuple(..))
+import Effect.Aff (Aff)
+import Foreign.Object as Object
+import KelGroups.Client.Kel
+  ( Purpose(..)
+  , SyncRefusal(..)
+  , eventText
+  , inception
+  , kelHome
+  , kelIntroduction
+  , validateKel
+  )
+import Keri.Crypto.Digest (computeSaid)
+import Test.Check (check, property)
+import Test.Fixtures
+  ( commit
+  , foundPurpose
+  , genKeys
+  , inceptAs
+  , joinPurpose
+  , pubKey
+  )
+import Test.QuickCheck (Result(..), (===))
+
+-- | What an accepted inception says.
+type Says = { purpose :: Purpose, introduction :: Maybe String }
+
+-- | The anchors of an inception, and what it then says; nothing when it
+-- | is refused.
+type Case = { name :: String, anchors :: Array Json, says :: Maybe Says }
+
+group :: String
+group = computeSaid "a group"
+
+shown :: String
+shown = computeSaid "an introduction"
+
+obj :: Array (Tuple String Json) -> Json
+obj = fromObject <<< Object.fromFoldable
+
+text :: String -> String -> Tuple String Json
+text k v = Tuple k (fromString v)
+
+cases :: Array Case
+cases = accepted <> map refused
+  [ Tuple "nothing" []
+  , Tuple "two purposes" [ foundPurpose, foundPurpose ]
+  , Tuple "no object" [ fromString "found" ]
+  , Tuple "an empty object" [ obj [] ]
+  , Tuple "another word" [ obj [ text "t" "leave" ] ]
+  , Tuple "a number for the word" [ obj [ Tuple "t" (fromNumber 1.0) ] ]
+  , Tuple "founding, and a group" [ obj [ text "group" group, text "t" "found" ] ]
+  , Tuple "joining no group" [ obj [ text "t" "join" ] ]
+  , Tuple "joining null" [ obj [ Tuple "group" jsonNull, text "t" "join" ] ]
+  , Tuple "a group that is no digest" [ joinPurpose "g" ]
+  , Tuple "a key for a group"
+      [ joinPurpose "DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ]
+  , Tuple "an introduction that is null"
+      [ obj [ Tuple "introduction" jsonNull, text "t" "found" ] ]
+  , Tuple "an introduction that is no digest"
+      [ obj [ text "introduction" "me", text "t" "found" ] ]
+  , Tuple "a key for an introduction"
+      [ obj
+          [ text "introduction" "DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          , text "t" "found"
+          ]
+      ]
+  , Tuple "a digest with more after it, for a group"
+      [ joinPurpose (group <> "x") ]
+  , Tuple "two digests for an introduction"
+      [ obj [ text "introduction" (shown <> group), text "t" "found" ] ]
+  , Tuple "another label"
+      [ obj [ text "name" "Anna", text "t" "found" ] ]
+  , Tuple "something else" [ obj [ text "x" "y" ] ]
+  ]
+  where
+  refused (Tuple name anchors) = { name, anchors, says: Nothing }
+  accepted =
+    [ { name: "founding"
+      , anchors: [ foundPurpose ]
+      , says: Just { purpose: Found, introduction: Nothing }
+      }
+    , { name: "founding, introduced"
+      , anchors: [ obj [ text "introduction" shown, text "t" "found" ] ]
+      , says: Just { purpose: Found, introduction: Just shown }
+      }
+    , { name: "joining"
+      , anchors: [ joinPurpose group ]
+      , says: Just { purpose: Join group, introduction: Nothing }
+      }
+    , { name: "joining, introduced"
+      , anchors:
+          [ obj
+              [ text "group" group
+              , text "introduction" shown
+              , text "t" "join"
+              ]
+          ]
+      , says: Just { purpose: Join group, introduction: Just shown }
+      }
+    ]
+
+checks :: Array (Aff Boolean)
+checks =
+  [ check "INV-61-INCEPTION/unit"
+      "an inception says that it founds a group or which group it joins, with at most one introduction, and nothing else"
+      (map judged cases <> Array.mapMaybe written cases)
+  ]
+  where
+  judged c = property c.name 2 do
+    cur <- genKeys
+    nxt <- genKeys
+    let
+      id = inceptAs c.anchors cur nxt
+      said = map
+        (\k -> Tuple (kelHome k) (kelIntroduction k))
+        (validateKel id.events)
+    pure case c.says of
+      Just s ->
+        let
+          home = case s.purpose of
+            Found -> id.prefix
+            Join g -> g
+        in
+          said === Right (Tuple home s.introduction)
+      Nothing -> said === Left
+        (KelInvalid { prefix: id.prefix, s: 0, reason: "noGroupNamed" })
+
+  written c = c.says <#> \s -> property (c.name <> ", as written here") 2 do
+    cur <- genKeys
+    nxt <- genKeys
+    let
+      id = inceptAs c.anchors cur nxt
+      made = inception
+        { purpose: s.purpose
+        , introduction: s.introduction
+        , keys: map pubKey cur.pairs
+        , signingThreshold: cur.threshold
+        , nextKeys: map commit nxt.pairs
+        , nextThreshold: nxt.threshold
+        }
+    pure $ fromMaybe (Failed "no event") do
+      se <- Array.head id.events
+      pure (eventText made === eventText se.event)

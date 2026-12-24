@@ -17,6 +17,10 @@ module Test.Fixtures
   , signWith
   , signIdx
   , incept
+  , inceptAs
+  , joining
+  , foundPurpose
+  , joinPurpose
   , inceptN
   , rotate
   , interact
@@ -27,6 +31,7 @@ module Test.Fixtures
   , testTime
   , genesisAnchor
   , genesisAnchorAt
+  , genesisWith
   , actionAnchor
   , addP
   , proposeP
@@ -52,6 +57,7 @@ import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (fromRight)
 import Data.Maybe (fromMaybe)
+import Data.String as String
 import Data.Tuple (Tuple(..))
 import FFI.KeyBytes (fromArray, fromSeed)
 import FFI.TextEncoder (encodeUtf8)
@@ -64,10 +70,11 @@ import Keri.Crypto.Digest (computeSaid, saidPlaceholder)
 import Keri.Event (Event(..), eventDigest, eventSequenceNumber)
 import Keri.Event.Inception (mkInception)
 import Keri.Event.Rotation (mkRotation)
+import Keri.Event.Version (mkVersion, versionPlaceholder)
 import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
 import KelGroups.Client.Exact (canonical)
-import KelGroups.Client.Kel (eventText, interaction)
+import KelGroups.Client.Kel (anchor, eventText, interaction)
 import Keri.Kel (SignedEvent)
 import Keri.KeyState.PreRotation (commitKey)
 import Test.QuickCheck.Gen (Gen, chooseInt, vectorOf)
@@ -83,6 +90,8 @@ type Ident =
   , tip :: String
   , current :: Keys
   , next :: Keys
+  -- | The group its inception says it is for; a founder's is its own
+  , home :: String
   }
 
 genPair :: Gen KeyPair
@@ -127,21 +136,40 @@ signIdx ips e =
       ips
   }
 
--- | A KEL holding only its inception.
+-- | What a founder's inception says of itself.
+foundPurpose :: Json
+foundPurpose = obj [ Tuple "t" (fromString "found") ]
+
+-- | What the inception of an identity made for group `g` says.
+joinPurpose :: String -> Json
+joinPurpose g = obj [ Tuple "group" (fromString g), Tuple "t" (fromString "join") ]
+
+-- | A founder's KEL holding only its inception.
 incept :: Keys -> Keys -> Ident
 incept = inceptN identity
 
--- | An inception, its fields changed before the SAID is computed.
+-- | The KEL of an identity made for this group, holding only its inception.
+joining :: String -> Keys -> Keys -> Ident
+joining g cur nxt = (inceptAs [ joinPurpose g ] cur nxt) { home = g }
+
+-- | A KEL holding only an inception with these anchors.
+inceptAs :: Array Json -> Keys -> Keys -> Ident
+inceptAs anchors = inceptWith anchors identity
+
+-- | A founder's inception, its fields changed before the SAID is computed.
 inceptN :: (Event -> Event) -> Keys -> Keys -> Ident
-inceptN f cur nxt =
+inceptN = inceptWith [ foundPurpose ]
+
+inceptWith :: Array Json -> (Event -> Event) -> Keys -> Keys -> Ident
+inceptWith anchors f cur nxt =
   let
-    e = resaid $ f $ mkInception
+    e = resaid $ f $ sized $ mkInception
       { keys: map pubKey cur.pairs
       , signingThreshold: cur.threshold
       , nextKeys: map commit nxt.pairs
       , nextThreshold: nxt.threshold
       , config: []
-      , anchors: []
+      , anchors: map anchor anchors
       }
     se = signWith cur.pairs e
   in
@@ -151,7 +179,22 @@ inceptN f cur nxt =
     , tip: eventDigest e
     , current: cur
     , next: nxt
+    , home: eventDigest e
     }
+  where
+  -- the version states the length of the bytes that are signed
+  sized = case _ of
+    Inception d ->
+      let
+        blank = d
+          { version = versionPlaceholder
+          , digest = saidPlaceholder
+          , prefix = saidPlaceholder
+          }
+      in
+        Inception d
+          { version = mkVersion (String.length (eventText (Inception blank))) }
+    other -> other
 
 -- | Rotate to the committed keys, committing to `nxt`.
 rotate :: Keys -> Ident -> Tuple SignedEvent Ident
@@ -247,9 +290,13 @@ genesisAnchor = genesisAnchorAt testTime
 -- | `{"payload": {"config": c, "t": "genesis"}, "time": t}`, the group
 -- | remembering a signer for longer than any scenario runs.
 genesisAnchorAt :: BigInt -> Json
-genesisAnchorAt time = obj
+genesisAnchorAt = genesisWith (configJ 1000000000.0 600.0)
+
+-- | A genesis with these settings.
+genesisWith :: Json -> BigInt -> Json
+genesisWith config time = obj
   [ Tuple "payload"
-      (obj [ Tuple "config" (configJ 1000000000.0 600.0), Tuple "t" (fromString "genesis") ])
+      (obj [ Tuple "config" config, Tuple "t" (fromString "genesis") ])
   , Tuple "time" (fromNumber (BigInt.toNumber time))
   ]
 

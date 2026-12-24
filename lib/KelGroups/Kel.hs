@@ -64,7 +64,7 @@ import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List (nub)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
@@ -225,9 +225,9 @@ parsePurpose = withObject "purpose" $ \o -> do
     unless (KeyMap.size o == labels) $ fail "other keys"
     pure (named, introduction)
   where
-    digestText d = case Cesr.decode d of
-        Right Primitive{code = Blake2bDigest} -> pure d
-        _ -> fail "not a digest"
+    digestText d
+        | isJust (canonical Blake2bDigest d) = pure d
+        | otherwise = fail "not a digest"
 
 -- | Lean @rotate@: append a valid rotation extending the tip.
 rotate :: MemberKel -> SignedEvent -> Either KelRefusal MemberKel

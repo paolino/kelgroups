@@ -212,6 +212,24 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                                     , [object [found, "introduction" .= ("Anna" :: Text)]]
                                     )
                                 , ("shows nothing", [object [found, "introduction" .= Null]])
+                                ,
+                                    ( "joins a digest with more after it"
+                                    , [object [join', "group" .= (g <> "x")]]
+                                    )
+                                ,
+                                    ( "shows a key for a digest"
+                                    ,
+                                        [ object
+                                            [ found
+                                            , "introduction"
+                                                .= foldMap pubKey (take 1 (ksPairs cur))
+                                            ]
+                                        ]
+                                    )
+                                ,
+                                    ( "shows a digest with more after it"
+                                    , [object [found, "introduction" .= (d <> "x")]]
+                                    )
                                 , ("another key", [object [found, "name" .= ("Anna" :: Text)]])
                                 ]
                            ]

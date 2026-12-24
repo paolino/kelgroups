@@ -35,6 +35,11 @@ module KelGroups.Client.Kel
   , SyncRefusal(..)
   , ValidatedKel
   , kelPrefix
+  , kelHome
+  , kelIntroduction
+  , Purpose(..)
+  , purposeAnchor
+  , inception
   , kelEvents
   , kelTip
   , kelSn
@@ -65,7 +70,7 @@ import Data.Argonaut.Core
   )
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
-import Data.Either (Either(..), note)
+import Data.Either (Either(..), hush, note)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
@@ -134,6 +139,8 @@ newtype ValidatedKel = ValidatedKel
   , threshold :: Int
   , nextKeys :: Array String
   , nextThreshold :: Int
+  , home :: Prefix
+  , introduction :: Maybe Digest
   }
 
 instance eqValidatedKel :: Eq ValidatedKel where
@@ -145,6 +152,8 @@ instance eqValidatedKel :: Eq ValidatedKel where
       && a.threshold == b.threshold
       && a.nextKeys == b.nextKeys
       && a.nextThreshold == b.nextThreshold
+      && a.home == b.home
+      && a.introduction == b.introduction
       && map wireBytes a.events == map wireBytes b.events
 
 instance showValidatedKel :: Show ValidatedKel where
@@ -173,6 +182,101 @@ kelKeys (ValidatedKel k) = k.keys
 -- | The signing threshold of the controlling keys.
 kelThreshold :: ValidatedKel -> Int
 kelThreshold (ValidatedKel k) = k.threshold
+
+-- | The group the identity takes part in: the one its inception names,
+-- | or the one it founds, whose identifier is its own.
+kelHome :: ValidatedKel -> Prefix
+kelHome (ValidatedKel k) = k.home
+
+-- | The digest of the introduction its inception holds, if any.
+kelIntroduction :: ValidatedKel -> Maybe Digest
+kelIntroduction (ValidatedKel k) = k.introduction
+
+-- --------------------------------------------------------
+-- What an inception says
+-- --------------------------------------------------------
+
+-- | What an identity is for: to found a group, or to take part in the
+-- | group named. One of the two is the whole of its inception's anchor.
+data Purpose = Found | Join Digest
+
+derive instance Eq Purpose
+
+instance Show Purpose where
+  show = case _ of
+    Found -> "Found"
+    Join g -> "Join " <> show g
+
+-- | `{"t": "found"}` or `{"group": g, "t": "join"}`, either with the
+-- | digest of an introduction.
+purposeAnchor :: Purpose -> Maybe Digest -> Json
+purposeAnchor purpose introduction =
+  fromObject $ Object.fromFoldable $ said <> shown
+  where
+  said = case purpose of
+    Found -> [ Tuple "t" (fromString "found") ]
+    Join g -> [ Tuple "group" (fromString g), Tuple "t" (fromString "join") ]
+  shown = case introduction of
+    Just d -> [ Tuple "introduction" (fromString d) ]
+    Nothing -> []
+
+-- | Lean `purpose`: what the anchors of an inception say, when they are
+-- | one anchor saying that and nothing else.
+purposeOf
+  :: Array Json -> Maybe { purpose :: Purpose, introduction :: Maybe Digest }
+purposeOf = case _ of
+  [ held ] -> do
+    o <- hush (Exact.parseExact (anchorText held)) >>= exactObject
+    t <- Object.lookup "t" o >>= exactString
+    purpose <- case t of
+      "found" -> Just Found
+      "join" -> Join <$> (Object.lookup "group" o >>= digest)
+      _ -> Nothing
+    introduction <- traverse digest (Object.lookup "introduction" o)
+    let
+      labels = 1
+        + (if purpose == Found then 0 else 1)
+        + (if isJust introduction then 1 else 0)
+    if Object.size o == labels then Just { purpose, introduction }
+    else Nothing
+  _ -> Nothing
+  where
+  digest json = do
+    d <- exactString json
+    _ <- canonical Blake2bDigest d
+    pure d
+
+-- | The inception of an identity, saying what it is for: to be signed
+-- | by its keys. Its identifier is its digest, over `eventText`.
+inception
+  :: { purpose :: Purpose
+     , introduction :: Maybe Digest
+     , keys :: Array String
+     , signingThreshold :: Int
+     , nextKeys :: Array String
+     , nextThreshold :: Int
+     }
+  -> Event
+inception c =
+  Inception versioned { digest = said, prefix = said }
+  where
+  blank =
+    { version: versionPlaceholder
+    , digest: saidPlaceholder
+    , prefix: saidPlaceholder
+    , sequenceNumber: 0
+    , signingThreshold: c.signingThreshold
+    , keys: c.keys
+    , nextThreshold: c.nextThreshold
+    , nextKeys: c.nextKeys
+    , witnessThreshold: 0
+    , witnesses: []
+    , config: []
+    , anchors: [ anchor (purposeAnchor c.purpose c.introduction) ]
+    }
+  versioned = blank
+    { version = mkVersion (String.length (eventText (Inception blank))) }
+  said = computeSaid (eventText (Inception versioned))
 
 -- | Validate a whole KEL, inception first.
 validateKel :: Array SignedEvent -> Either SyncRefusal ValidatedKel
@@ -216,6 +320,9 @@ host se = case se.event of
     unless (saidOk se.event) $ refuse "saidMismatch"
     unless (d.prefix == d.digest) $ refuse "prefixNotSaid"
     unless (d.sequenceNumber == 0) $ refuse "inceptionNotFirst"
+    said <- case purposeOf d.anchors of
+      Just x -> Right x
+      Nothing -> invalid d.prefix d.sequenceNumber "noGroupNamed"
     establishment refuse d.keys d.signingThreshold d.nextKeys d.nextThreshold
       (d.witnessThreshold == 0 && Array.null d.witnesses)
     unless (signaturesMeet d.keys d.signingThreshold (eventText se.event) se.signatures)
@@ -229,6 +336,10 @@ host se = case se.event of
       , threshold: d.signingThreshold
       , nextKeys: d.nextKeys
       , nextThreshold: d.nextThreshold
+      , home: case said.purpose of
+          Found -> d.prefix
+          Join g -> g
+      , introduction: said.introduction
       }
   Rotation d | d.sequenceNumber > 0 -> Left (Gap { missing: d.priorDigest })
   Interaction d | d.sequenceNumber > 0 -> Left (Gap { missing: d.priorDigest })
