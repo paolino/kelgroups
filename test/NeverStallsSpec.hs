@@ -12,7 +12,7 @@ histories that mirror the statements about them.
 -}
 module NeverStallsSpec (spec) where
 
-import Data.Foldable (foldl')
+import Data.Foldable (foldl', forM_)
 import Data.List (nub)
 import Data.Maybe (isJust)
 import Data.Text (Text)
@@ -678,6 +678,13 @@ concernedSpec = describe "the admin concerned has no say" $ do
         withDave = founded 1 (three month <> [add 0 alice dave])
         against =
             run 1 withDave [propose 1 alice "5" (Remove carol)]
+        daveSilent mu approvals =
+            run 1 (founded 1 (four month)) $
+                [ sign 25 bob
+                , sign 25 carol
+                , propose 31 alice "5" mu
+                ]
+                    <> approvals
     it "is removed on the other admin's approval" $ do
         let g = run 1 against [approve 1 bob "5"]
         adminsOf g `shouldBe` Right [bob, alice]
@@ -782,6 +789,40 @@ concernedSpec = describe "the admin concerned has no say" $ do
             `shouldBe` Right [bob, alice]
         dues (run 1 lone [sign 33 carol]) `shouldBe` Right [Nothing]
         dues (run 1 lone [sign 33 bob]) `shouldBe` Right [Nothing]
+    it "is left out of the majority of those present" $
+        forM_ [Remove carol, Revoke carol] $ \mu -> do
+            let present = daveSilent mu [approve 31 bob "5"]
+            dues present `shouldBe` Right [Just 39]
+            adminsOf (run 1 present [sign 39 alice])
+                `shouldBe` Right [dave, bob, alice]
+    it "adds no approval among those present" $
+        forM_ [Remove carol, Revoke carol] $ \mu ->
+            dues (daveSilent mu [approve 31 carol "5"])
+                `shouldBe` Right [Nothing]
+    it "cancels a wait by coming back, say or no say" $
+        forM_ [Remove carol, Revoke carol] $ \mu -> do
+            let proposer =
+                    run
+                        1
+                        trio
+                        [ propose 31 alice "5" mu
+                        , approve 31 alice "5"
+                        ]
+            dues proposer `shouldBe` Right [Just 39]
+            dues (run 1 proposer [sign 32 carol])
+                `shouldBe` Right [Nothing]
+    it "does not turn their presence into an approval" $
+        forM_ [Remove carol, Revoke carol] $ \mu ->
+            dues
+                ( run
+                    1
+                    trio
+                    [ sign 25 carol
+                    , propose 31 alice "5" mu
+                    , approve 31 carol "5"
+                    ]
+                )
+                `shouldBe` Right [Nothing]
     it "cannot end their own admin role alone, only leave" $ do
         let stepping =
                 run

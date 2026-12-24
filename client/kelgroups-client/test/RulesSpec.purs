@@ -323,6 +323,28 @@ checks =
             , Tuple "but can leave"
                 (adminsOf (run stepping [ move 32 alice Leave ]) === who [ carol, bob ])
             ]
+      , examples
+          ( [ Remove carol, Revoke carol ] >>= \mu ->
+              let
+                trio = founded (three month)
+                daveSilent approval = run (founded (four month))
+                  [ sign 25 bob, sign 25 carol, propose 31 alice "5" mu, approval ]
+                waiting = daveSilent (approve 31 bob "5")
+                alone = run trio [ propose 31 alice "5" mu, approve 31 alice "5" ]
+                present = run trio
+                  [ sign 25 carol, propose 31 alice "5" mu, approve 31 carol "5" ]
+              in
+                [ Tuple "left out of the majority of those present" (dues waiting === due 39)
+                , Tuple "and then decided"
+                    (adminsOf (run waiting [ sign 39 alice ]) === who [ dave, bob, alice ])
+                , Tuple "their approval adds nothing among those present"
+                    (dues (daveSilent (approve 31 carol "5")) === Right [ Nothing ])
+                , Tuple "alone, the wait starts" (dues alone === due 39)
+                , Tuple "their coming back cancels it"
+                    (dues (run alone [ sign 32 carol ]) === Right [ Nothing ])
+                , Tuple "their presence is no approval" (dues present === Right [ Nothing ])
+                ]
+          )
       ]
   , check "never-stalls/settings"
       "settings change by vote, under the old wait, and invalid ones are refused"
