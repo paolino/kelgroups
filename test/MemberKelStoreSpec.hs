@@ -369,6 +369,33 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                         ]
 
         it
+            "an append waits for whoever is reading the file, and is stored"
+            $ withDb
+            $ \path -> do
+                ch <- generate genRotChain
+                withOpened path $ \Opened{opConn, opKels} -> do
+                    table <- memberTable path
+                    -- a reader, as a copy of the file being made
+                    execute_ opConn "BEGIN"
+                    [Only (_ :: Int)] <-
+                        query_ opConn $
+                            Query ("SELECT count(*) FROM \"" <> table <> "\"")
+                    done <- newEmptyMVar
+                    _ <-
+                        forkIO $
+                            try (submitMemberEvent opKels (firstEvent ch))
+                                >>= putMVar done
+                    threadDelay 500000
+                    waiting <- isEmptyMVar done
+                    execute_ opConn "COMMIT"
+                    outcome <-
+                        takeMVar done
+                            :: IO (Either SomeException (Either KelRefusal MemberKel))
+                    waiting `shouldBe` True
+                    fmap (fmap kelEvents) (either (const Nothing) Just outcome)
+                        `shouldBe` Just (Right [firstEvent ch])
+
+        it
             "INV-38-ATOMIC: an append interrupted during its INSERT is \
             \either visible in memory and on disk, or in neither"
             $ withDb
