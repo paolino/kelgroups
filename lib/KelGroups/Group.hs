@@ -1,57 +1,97 @@
+{-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE TupleSections #-}
 
 {- |
 Module      : KelGroups.Group
-Description : Group actions and their admission
+Description : A group that never stalls, and the admission of actions
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-A group action is an interaction event in the signer's hosted
-member KEL whose @a@ holds exactly one group anchor naming the
-group, the payload and @prev@, the digest of the group head it
-extends. The group chain is nothing but those @prev@ links. This
-module is pure and speaks the words of the Lean model
-(@KelGroups.Sovereign@): 'Action', 'Payload', 'head', 'roster',
-'applyCore', 'guardOk', 'membershipOk', 'admit'.
+A group action is an interaction event in the signer's hosted member
+KEL whose @a@ holds exactly one group anchor. The group chain is
+nothing but the @prev@ links between those anchors. This module is
+pure and speaks the words of the Lean model (@KelGroups.Sovereign@).
+
+A group is computed only when an action is recorded. The action's time
+first runs the group forward through every instant at which someone
+went silent or a deadline fell, in order ('advance'); then the signer
+is present and the action has its effect; then every open proposal is
+judged ('step'). Every change is reported, in order, as a
+'Happening'.
 
 The anchor is a JSON object with exactly these keys:
 
-> {"payload": {"t": "genesis"}}
-> {"group": <group id>, "prev": <head digest>, "payload": <payload>}
+> {"time": <seconds>, "payload": {"t": "genesis", "config": <config>}}
+> {"time": .., "group": <id>, "prev": <digest>, "payload": <payload>}
 
-and a non-genesis payload is one of
+a @\<config\>@ is
 
-> {"t": "add", "member": <prefix>}      {"t": "remove", "member": <prefix>}
-> {"t": "grant", "member": <prefix>}    {"t": "revoke", "member": <prefix>}
-> {"t": "leave"}                        {"t": "app", "data": <any>}
+> {"silence": n, "wait": n, "threshold": {"t": "atLeast", "num": n, "den": n}}
 
-A genesis names no group and no @prev@: its group id is the
-event's own @d@, and its signer is the sole member and admin.
-Admission ('admit') is the KEL rule for an interaction on the
-signer's hosted KEL followed by the group conditions, checked in
-this order: genesis of an unused id; or an existing group, a
-signer who is a current member, a @prev@ that is the head, and
-the membership rule ('membershipOk'): only admins add, remove,
-grant and revoke; an added identity is hosted and not a member;
-a removed or granted one is a member, a granted one not yet an
-admin; a revoked one is an admin; and the group never ends with
-members and no admin.
+with @"moreThan"@ the other threshold rule, and a non-genesis payload
+is one of
+
+> {"t": "add", "member": <prefix>}
+> {"t": "propose", "mutation": <mutation>}
+> {"t": "approve", "proposal": <digest>}
+> {"t": "leave"}
+> {"t": "present"}
+> {"t": "app", "data": <any>}
+
+where a mutation is @{"t": "remove" | "grant" | "revoke" | "elect",
+"member": \<prefix\>}@ or @{"t": "configure", "config": \<config\>}@.
+A genesis names no group: its group id is the event's own @d@, and its
+signer is the sole member and admin.
 -}
 module KelGroups.Group
-    ( -- * Actions
-      Payload (..)
+    ( -- * Settings
+      ThresholdRule (..)
+    , thresholdCount
+    , thresholdOf
+    , thresholdValid
+    , Config (..)
+    , configValid
+    , clockSkew
+
+      -- * Actions
+    , Mutation (..)
+    , Payload (..)
     , Action (..)
     , decodeAction
+    , decodePayload
+    , encodePayload
+    , actionAnchor
+    , actionDigest
 
-      -- * Chains and membership
+      -- * Groups
+    , Roster (..)
+    , Proposal (..)
+    , Group (..)
+    , emptyGroup
+    , viewOf
+    , presentAdmins
+    , presentMembers
+    , silentMembers
+    , majority
+    , guardOk
+
+      -- * One action
+    , Move (..)
+    , moveOf
+    , Stepped (..)
+    , step
+    , advance
+    , fresh
+    , membershipOk
+    , groupOk
+
+      -- * Chains
     , Chain
     , chainActions
+    , chainGroup
     , head
-    , Roster (..)
     , roster
-    , applyCore
-    , guardOk
-    , membershipOk
 
       -- * Group index
     , GroupIndex (..)
@@ -60,25 +100,35 @@ module KelGroups.Group
       -- * Admission
     , Hosted (..)
     , Admission (..)
+    , Admitted (..)
     , GroupRefusal (..)
     , admit
     , retried
+    , chainFrom
     , rebuildChains
     ) where
 
-import Control.Monad (guard, unless, when)
-import Data.Aeson (Value, withObject, (.:))
+import Control.Monad (foldM, guard, unless, when)
+import Data.Aeson (Object, Value, object, withObject, (.:), (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseEither)
 import Data.Bifunctor (first)
-import Data.Foldable (foldl', toList)
+import Data.Foldable (find, toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Sequence (Seq, ViewR (..), viewr, (|>))
 import Data.Sequence qualified as Seq
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import KelGroups.App
+    ( AppRefusal
+    , Change (..)
+    , Happening (..)
+    )
+import KelGroups.GroupView (GroupView, groupView)
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
@@ -87,6 +137,7 @@ import KelGroups.Kel
     )
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (exactKeys)
+import KelGroups.Vote.Types (Threshold)
 import Keri.Event
     ( Event (..)
     , InteractionData (..)
@@ -96,21 +147,102 @@ import Keri.Event
     )
 import Keri.Event.Serialize (serializeEvent)
 import Keri.Kel (SignedEvent (..))
+import Numeric.Natural (Natural)
 import Prelude hiding (head)
 
--- | Lean @Payload@: the core payloads and the membership vocabulary.
-data Payload
-    = Genesis
-    | -- | Make an identity a member
-      Add Text
-    | -- | Make an identity neither member nor admin
+-- --------------------------------------------------------
+-- Settings
+-- --------------------------------------------------------
+
+-- | How many of @n@ voters an application question needs.
+data ThresholdRule
+    = -- | @num/den@ of the voters, rounded up
+      AtLeast Natural Natural
+    | -- | @num/den@ of the voters rounded down, plus one
+      MoreThan Natural Natural
+    deriving stock (Show, Eq)
+
+-- | The approvals the rule asks for among @n@ voters.
+thresholdCount :: ThresholdRule -> Natural -> Natural
+thresholdCount rule n = case rule of
+    AtLeast num den
+        | den == 0 -> 0
+        | otherwise -> (n * num + den - 1) `div` den
+    MoreThan num den
+        | den == 0 -> 1
+        | otherwise -> n * num `div` den + 1
+
+-- | The rule as the vote machine reads it.
+thresholdOf :: ThresholdRule -> Threshold
+thresholdOf = thresholdCount
+
+{- | A rule is valid when its denominator is positive and it asks for
+between 1 and @n@ approvals for every positive @n@.
+-}
+thresholdValid :: ThresholdRule -> Bool
+thresholdValid = \case
+    AtLeast num den -> 0 < num && num <= den
+    MoreThan num den -> num < den
+
+{- | The parameters of a group, chosen at creation and changed by
+vote. Times are in seconds. There is no default.
+-}
+data Config = Config
+    { silence :: Integer
+    -- ^ A signer is present this long after their last action
+    , wait :: Integer
+    -- ^ How long a decision that depends on silence waits
+    , threshold :: ThresholdRule
+    -- ^ The threshold of application questions
+    }
+    deriving stock (Show, Eq)
+
+{- | Both periods exceed the clock skew the server allows, and the
+threshold is valid.
+-}
+configValid :: Integer -> Config -> Bool
+configValid skew Config{silence, wait, threshold} =
+    silence > skew && wait > skew && thresholdValid threshold
+
+{- | The seconds an action's signed time may be behind the server's
+clock. Every party that replays a chain uses the same value, since a
+deadline is @time + skew + wait@.
+-}
+clockSkew :: Integer
+clockSkew = 300
+
+-- --------------------------------------------------------
+-- Actions
+-- --------------------------------------------------------
+
+-- | A change that has to be voted.
+data Mutation
+    = -- | Make an identity neither member nor admin
       Remove Text
     | -- | Make a member an admin
       Grant Text
     | -- | Make an admin a plain member
       Revoke Text
+    | -- | Change the group's parameters
+      Configure Config
+    | -- | Members make one of them an admin while none is present
+      Elect Text
+    deriving stock (Show, Eq)
+
+-- | Lean @Payload@.
+data Payload
+    = -- | Create a group with these parameters
+      Genesis Config
+    | -- | Make an identity a member
+      Add Text
+    | -- | Open a proposal; its id is this action's digest
+      Propose Mutation
+    | -- | Approve the open proposal with this id
+      Approve Text
     | -- | The signer leaves the group
       Leave
+    | -- | A sign of presence, nothing else
+      Present
     | -- | Application data, opaque to the core
       App Value
     deriving stock (Show, Eq)
@@ -126,72 +258,11 @@ data Action = Action
     , payload :: Payload
     , prev :: Maybe Text
     -- ^ The group head it extends; none at genesis
+    , time :: Integer
+    -- ^ When it was signed, in seconds
     , signed :: SignedEvent
     }
     deriving stock (Show, Eq)
-
--- | The admitted actions of one group: its genesis, then the rest.
-data Chain = Chain Action (Seq Action)
-    deriving stock (Show, Eq)
-
--- | Members and admins of a group.
-data Roster = Roster
-    { members :: [Text]
-    , admins :: [Text]
-    }
-    deriving stock (Show, Eq)
-
-{- | Lean @State@: hosted member KELs by prefix and group chains
-by group id.
--}
-data Hosted = Hosted
-    { hostedKels :: Map Text MemberKel
-    , hostedChains :: Map Text Chain
-    }
-    deriving stock (Show, Eq)
-
--- | What an admission answers: the group, its new head, the signer and @s@.
-data Admission = Admission
-    { admittedGroup :: Text
-    , admittedHead :: Text
-    , admittedPrefix :: Text
-    , admittedSn :: Int
-    }
-    deriving stock (Show, Eq)
-
--- | Why an action is refused. A refused action changes nothing.
-data GroupRefusal
-    = -- | The interaction's @a@ is not exactly one group anchor
-      NotAGroupAction Text
-    | -- | The KEL rule refuses the event, or its signer is not hosted
-      KelRefused KelRefusal
-    | -- | No chain has the action's group id
-      NoSuchGroup
-    | -- | The signer is not a current member of the group
-      NotAMember
-    | -- | @prev@ is not the group head
-      PrevNotHead
-    | -- | A genesis whose group id already has a chain
-      GroupExists
-    | -- | An add, remove, grant or revoke by a member who is no admin
-      NotAnAdmin
-    | -- | An add of an identity whose KEL is not hosted
-      MemberNotHosted
-    | -- | An add of a current member
-      AlreadyMember
-    | -- | A remove or grant of an identity that is no member
-      TargetNotMember
-    | -- | A grant of a current admin
-      AlreadyAdmin
-    | -- | A revoke of an identity that is no admin
-      TargetNotAdmin
-    | -- | The action would leave members and no admin
-      LastAdmin
-    deriving stock (Show, Eq)
-
--- --------------------------------------------------------
--- Actions
--- --------------------------------------------------------
 
 -- | The group action an interaction carries.
 decodeAction :: SignedEvent -> Either GroupRefusal Action
@@ -199,7 +270,7 @@ decodeAction se@SignedEvent{event} = case event of
     Interaction InteractionData{digest, prefix, priorDigest, anchors} ->
         case anchors of
             [anchor] -> do
-                (g, pl, h) <-
+                (g, pl, h, t) <-
                     first (NotAGroupAction . T.pack) $
                         parseEither (parseAnchor digest) anchor
                 pure
@@ -209,119 +280,695 @@ decodeAction se@SignedEvent{event} = case event of
                         , p = priorDigest
                         , payload = pl
                         , prev = h
+                        , time = t
                         , signed = se
                         }
             _ -> Left (NotAGroupAction "a must hold exactly one anchor")
     other -> Left (KelRefused (UnexpectedEventKind (eventType other)))
 
--- | Group id, payload and @prev@ of an anchor; @d@ is the event's.
-parseAnchor :: Text -> Value -> Parser (Text, Payload, Maybe Text)
+-- | Group id, payload, @prev@ and time of an anchor.
+parseAnchor
+    :: Text
+    -> Value
+    -> Parser (Text, Payload, Maybe Text, Integer)
 parseAnchor d = withObject "group anchor" $ \o -> do
+    unless (KeyMap.member "time" o) $
+        fail
+            "group anchor without a time: recorded before actions \
+            \carried one, and not migrated"
     pl <- o .: "payload" >>= parsePayload
+    t <- natural "time" o
     case pl of
-        Genesis -> do
-            exactKeys "genesis anchor" ["payload"] o
-            pure (d, Genesis, Nothing)
+        Genesis _ -> do
+            exactKeys "genesis anchor" ["payload", "time"] o
+            pure (d, pl, Nothing, t)
         _ -> do
-            exactKeys "group anchor" ["group", "prev", "payload"] o
+            exactKeys
+                "group anchor"
+                ["group", "prev", "payload", "time"]
+                o
             g <- o .: "group"
             h <- o .: "prev"
-            pure (g, pl, Just h)
+            pure (g, pl, Just h, t)
+
+natural :: String -> Object -> Parser Integer
+natural k o = do
+    n <- case k of
+        "time" -> o .: "time"
+        "silence" -> o .: "silence"
+        "wait" -> o .: "wait"
+        "num" -> o .: "num"
+        _ -> o .: "den"
+    when (n < 0) $ fail (k <> ": negative")
+    pure n
+
+-- | A payload from its wire form.
+decodePayload :: Value -> Either String Payload
+decodePayload = parseEither parsePayload
 
 parsePayload :: Value -> Parser Payload
 parsePayload = withObject "payload" $ \o -> do
     t <- o .: "t"
     case t :: Text of
-        "genesis" -> Genesis <$ exactKeys "genesis payload" ["t"] o
-        "add" -> Add <$> member o
-        "remove" -> Remove <$> member o
-        "grant" -> Grant <$> member o
-        "revoke" -> Revoke <$> member o
+        "genesis" -> do
+            exactKeys "genesis payload" ["t", "config"] o
+            Genesis <$> (o .: "config" >>= parseConfig)
+        "add" -> do
+            exactKeys "add payload" ["t", "member"] o
+            Add <$> o .: "member"
+        "propose" -> do
+            exactKeys "propose payload" ["t", "mutation"] o
+            Propose <$> (o .: "mutation" >>= parseMutation)
+        "approve" -> do
+            exactKeys "approve payload" ["t", "proposal"] o
+            Approve <$> o .: "proposal"
         "leave" -> Leave <$ exactKeys "leave payload" ["t"] o
+        "present" -> Present <$ exactKeys "present payload" ["t"] o
         "app" -> do
             exactKeys "app payload" ["t", "data"] o
             App <$> o .: "data"
         other -> fail ("unknown payload " <> show other)
+
+parseMutation :: Value -> Parser Mutation
+parseMutation = withObject "mutation" $ \o -> do
+    t <- o .: "t"
+    let member k = do
+            exactKeys "mutation" ["t", "member"] o
+            k <$> o .: "member"
+    case t :: Text of
+        "remove" -> member Remove
+        "grant" -> member Grant
+        "revoke" -> member Revoke
+        "elect" -> member Elect
+        "configure" -> do
+            exactKeys "mutation" ["t", "config"] o
+            Configure <$> (o .: "config" >>= parseConfig)
+        other -> fail ("unknown mutation " <> show other)
+
+parseConfig :: Value -> Parser Config
+parseConfig = withObject "config" $ \o -> do
+    exactKeys "config" ["silence", "wait", "threshold"] o
+    s <- natural "silence" o
+    w <- natural "wait" o
+    r <- o .: "threshold" >>= parseRule
+    pure Config{silence = s, wait = w, threshold = r}
   where
-    member o = do
-        exactKeys "membership payload" ["t", "member"] o
-        o .: "member"
+    parseRule = withObject "threshold" $ \o -> do
+        exactKeys "threshold" ["t", "num", "den"] o
+        t <- o .: "t"
+        num <- fromInteger <$> natural "num" o
+        den <- fromInteger <$> natural "den" o
+        case t :: Text of
+            "atLeast" -> pure (AtLeast num den)
+            "moreThan" -> pure (MoreThan num den)
+            other -> fail ("unknown threshold " <> show other)
+
+-- | The wire form of a payload, the inverse of the parser.
+encodePayload :: Payload -> Value
+encodePayload = \case
+    Genesis c -> tagged "genesis" ["config" .= config' c]
+    Add x -> tagged "add" ["member" .= x]
+    Propose m -> tagged "propose" ["mutation" .= mutation' m]
+    Approve i -> tagged "approve" ["proposal" .= i]
+    Leave -> tagged "leave" []
+    Present -> tagged "present" []
+    App d -> tagged "app" ["data" .= d]
+  where
+    tagged t rest = object (("t" .= (t :: Text)) : rest)
+    mutation' = \case
+        Remove x -> tagged "remove" ["member" .= x]
+        Grant x -> tagged "grant" ["member" .= x]
+        Revoke x -> tagged "revoke" ["member" .= x]
+        Elect x -> tagged "elect" ["member" .= x]
+        Configure c -> tagged "configure" ["config" .= config' c]
+    config' Config{silence, wait, threshold} =
+        object
+            [ "silence" .= silence
+            , "wait" .= wait
+            , "threshold" .= rule' threshold
+            ]
+    rule' = \case
+        AtLeast n d -> tagged "atLeast" ["num" .= n, "den" .= d]
+        MoreThan n d -> tagged "moreThan" ["num" .= n, "den" .= d]
+
+{- | The anchor of an action signed at @t@: of a genesis when no group
+id and head are given, else of an action extending that head.
+-}
+actionAnchor :: Integer -> Maybe (Text, Text) -> Payload -> Value
+actionAnchor t at pl =
+    object $
+        ["time" .= t, "payload" .= encodePayload pl]
+            <> maybe [] (\(g, h) -> ["group" .= g, "prev" .= h]) at
 
 -- | The @d@ of the action's event.
 actionDigest :: Action -> Text
 actionDigest = eventDigest . event . signed
 
 -- --------------------------------------------------------
--- Chains and membership
+-- Groups
 -- --------------------------------------------------------
 
--- | The actions of a chain, genesis first.
-chainActions :: Chain -> [Action]
-chainActions (Chain g rest) = g : toList rest
+-- | Members and admins of a group.
+data Roster = Roster
+    { members :: [Text]
+    , admins :: [Text]
+    }
+    deriving stock (Show, Eq)
 
--- | Lean @head@: the digest of the latest admitted action.
-head :: Chain -> Text
-head (Chain g rest) = case viewr rest of
-    EmptyR -> actionDigest g
-    _ :> a -> actionDigest a
+-- | A change waiting for approvals.
+data Proposal = Proposal
+    { proposalId :: Text
+    , proposer :: Text
+    , mutation :: Mutation
+    , approvals :: [Text]
+    , due :: Maybe Integer
+    -- ^ The instant it takes effect if nothing stops it
+    }
+    deriving stock (Show, Eq)
 
--- | Lean @roster@: membership replayed from the chain.
-roster :: Chain -> Roster
-roster = foldl' applyCore (Roster [] []) . chainActions
+-- | The replayed state of a group.
+data Group = Group
+    { groupRoster :: Roster
+    , seen :: Map Text Integer
+    -- ^ Time of each identity's last sign of presence
+    , here :: Set Text
+    -- ^ Who is present; the silent stay silent until they act
+    , config :: Config
+    , proposals :: [Proposal]
+    -- ^ Open proposals, oldest first
+    , lastTime :: Integer
+    -- ^ Time of the last recorded action
+    }
+    deriving stock (Show, Eq)
 
--- | Lean @applyCore@: the effect of one admitted action.
-applyCore :: Roster -> Action -> Roster
-applyCore r a = case payload a of
-    Genesis -> Roster [signer a] [signer a]
-    Add x -> Roster (x : members r) (admins r)
-    Remove x -> Roster (without x (members r)) (without x (admins r))
-    Grant x -> Roster (members r) (x : admins r)
-    Revoke x -> Roster (members r) (without x (admins r))
-    Leave ->
-        Roster
-            (without (signer a) (members r))
-            (without (signer a) (admins r))
-    App _ -> r
+{- | The state before a genesis. Its parameters are placeholders: no
+action but a genesis is admitted on it, and a genesis brings its own.
+-}
+emptyGroup :: Group
+emptyGroup =
+    Group
+        { groupRoster = Roster [] []
+        , seen = Map.empty
+        , here = Set.empty
+        , config = Config 0 0 (AtLeast 0 0)
+        , proposals = []
+        , lastTime = 0
+        }
+
+groupMembers, groupAdmins :: Group -> [Text]
+groupMembers = members . groupRoster
+groupAdmins = admins . groupRoster
+
+-- | The admins present, in roster order.
+presentAdmins :: Group -> [Text]
+presentAdmins g = filter (`Set.member` here g) (groupAdmins g)
+
+-- | The members present, in roster order.
+presentMembers :: Group -> [Text]
+presentMembers g = filter (`Set.member` here g) (groupMembers g)
+
+-- | The members who went silent, in roster order.
+silentMembers :: Group -> [Text]
+silentMembers g =
+    filter (`Set.notMember` here g) (groupMembers g)
+
+-- | What the group shows its application.
+viewOf :: Group -> GroupView
+viewOf g =
+    groupView (groupMembers g) (groupAdmins g) (presentMembers g)
+
+see :: Text -> Integer -> Group -> Group
+see x t g =
+    g{seen = Map.insert x t (seen g), here = Set.insert x (here g)}
+
+happening :: Change -> Group -> Group -> Happening
+happening c g g' =
+    Happening
+        c
+        (viewOf g)
+        (viewOf g')
+        (thresholdOf (ruleOf (config g')))
   where
-    without x = filter (/= x)
+    ruleOf Config{threshold} = threshold
 
--- | Lean @guardOk@: the roster has no members, or has an admin.
+-- --------------------------------------------------------
+-- Majorities
+-- --------------------------------------------------------
+
+-- | The approvals a majority of @n@ admins needs.
+majority :: Int -> Int
+majority n = (n + 1) `div` 2
+
+{- | Approvals of @q@ among the voters. The proposer's own counts only
+when @own@ holds.
+-}
+counted :: [Text] -> Proposal -> Bool -> Int
+counted voters q own =
+    length
+        [ x
+        | x <- voters
+        , x `elem` approvals q
+        , x /= proposer q || own
+        ]
+
+isElect :: Mutation -> Bool
+isElect = \case
+    Elect _ -> True
+    _ -> False
+
+{- | Present admins approve it by a majority of all admins. An
+election never passes this way.
+-}
+passesFull :: Group -> Proposal -> Bool
+passesFull g q =
+    not (isElect (mutation q))
+        && not (null as)
+        && majority (length as)
+            <= counted (presentAdmins g) q (all (== proposer q) as)
+  where
+    as = groupAdmins g
+
+reaches :: [Text] -> Proposal -> Bool
+reaches voters q =
+    not (null voters)
+        && majority (length voters)
+            <= counted voters q (all (== proposer q) voters)
+
+{- | Passes among those present: the admins, or, for an election, the
+members while no admin is present.
+-}
+passesPresent :: Group -> Proposal -> Bool
+passesPresent g q
+    | isElect (mutation q) =
+        null (presentAdmins g) && reaches (presentMembers g) q
+    | otherwise = reaches (presentAdmins g) q
+
+-- --------------------------------------------------------
+-- Changes
+-- --------------------------------------------------------
+
+-- | The roster has no members, or has an admin.
 guardOk :: Roster -> Bool
 guardOk r = null (members r) || not (null (admins r))
 
-{- | Lean @membershipOk@: the core membership rule for an action
-against the roster @ before it, @ telling whether a KEL is
-hosted. Checked in the order of the refusals: the signer is an admin
-(add, remove, grant, revoke), an added identity is hosted, the target
-is in the state the payload requires, and the roster after the action
-has no members or an admin (the last-admin guard).
+without :: Text -> Roster -> Roster
+without x r =
+    Roster (filter (/= x) (members r)) (filter (/= x) (admins r))
+
+addAdmin :: Text -> Roster -> Roster
+addAdmin x r = r{admins = x : admins r}
+
+applyMutation :: Integer -> Mutation -> Group -> Group
+applyMutation t m g = case m of
+    Remove x -> g{groupRoster = without x (groupRoster g)}
+    Grant x -> promote x
+    Revoke x ->
+        g
+            { groupRoster =
+                (groupRoster g)
+                    { admins = filter (/= x) (groupAdmins g)
+                    }
+            }
+    Configure c -> g{config = c}
+    Elect x -> promote x
+  where
+    promote x =
+        see x t g{groupRoster = addAdmin x (groupRoster g)}
+
+mutationChange :: Mutation -> Change
+mutationChange = \case
+    Remove x -> Removed x
+    Grant x -> Granted x
+    Revoke x -> Revoked x
+    Configure _ -> Configured
+    Elect x -> Granted x
+
+{- | Whether the change makes sense on the group: checked when it is
+proposed and again when it takes effect.
+-}
+validAt :: Group -> Mutation -> Either GroupRefusal ()
+validAt g m = do
+    case m of
+        Remove x -> member x
+        Grant x -> member x >> notAdmin x
+        Revoke x ->
+            unless (x `elem` groupAdmins g) $ Left TargetNotAdmin
+        Configure _ -> pure ()
+        Elect x -> do
+            member x
+            notAdmin x
+            unless (x `Set.member` here g) $ Left CandidateSilent
+            unless (null (presentAdmins g)) $ Left AdminPresent
+    unless (guardOk (groupRoster (applyMutation 0 m g))) $
+        Left LastAdmin
+  where
+    member x =
+        unless (x `elem` groupMembers g) $ Left TargetNotMember
+    notAdmin x =
+        when (x `elem` groupAdmins g) $ Left AlreadyAdmin
+
+keeps :: Group -> Proposal -> Bool
+keeps g q
+    | isElect (mutation q) =
+        proposer q `elem` groupMembers g && null (presentAdmins g)
+    | otherwise = proposer q `elem` groupAdmins g
+
+{- | Drop the proposals that lost their standing, and the approvals of
+whoever may no longer vote on them: an approval does not come back with a
+signer who left, was removed or lost the admin role.
+-}
+cleanup :: Group -> Group
+cleanup g =
+    g{proposals = map forget (filter (keeps g) (proposals g))}
+  where
+    forget q =
+        q{approvals = filter (`elem` voters q) (approvals q)}
+    voters q
+        | isElect (mutation q) = groupMembers g
+        | otherwise = groupAdmins g
+
+-- --------------------------------------------------------
+-- Going silent
+-- --------------------------------------------------------
+
+-- | These go silent together, and their approvals are dropped.
+hush :: [Text] -> Group -> (Group, [Happening])
+hush who g
+    | null who = (g, [])
+    | otherwise = (g', [happening (WentSilent who) g g'])
+  where
+    g' =
+        g
+            { here = here g `Set.difference` Set.fromList who
+            , proposals = map forget (proposals g)
+            }
+    forget q =
+        q{approvals = filter (`notElem` who) (approvals q)}
+
+seenAt :: Group -> Text -> Integer
+seenAt g x = Map.findWithDefault 0 x (seen g)
+
+lapse :: Integer -> Group -> (Group, [Happening])
+lapse t g =
+    hush
+        [ x
+        | x <- presentMembers g
+        , seenAt g x + silence (config g) < t
+        ]
+        g
+
+-- --------------------------------------------------------
+-- Taking effect
+-- --------------------------------------------------------
+
+{- | Take the proposal off the open ones at @t@, apply its change if
+it is still valid, drop the proposals that lost their standing with
+it, and silence whoever new settings leave behind.
+-}
+enact :: Integer -> Proposal -> Group -> (Group, [Happening])
+enact t q g =
+    case validAt g0 (mutation q) of
+        Left _ -> (g0, [])
+        Right () ->
+            let g1 = applyMutation t (mutation q) g0
+                (g2, hs) = lapse t (cleanup g1)
+            in  (g2, happening (mutationChange (mutation q)) g0 g1 : hs)
+  where
+    g0 =
+        g
+            { proposals =
+                filter ((/= proposalId q) . proposalId) (proposals g)
+            }
+
+-- | Enact, one at a time, what a majority of all admins approved.
+enactFull :: Integer -> Group -> (Group, [Happening])
+enactFull t g = case find (passesFull g) (proposals g) of
+    Nothing -> (g, [])
+    Just q ->
+        let (g', hs) = enact t q g
+            (g'', hs') = enactFull t g'
+        in  (g'', hs <> hs')
+
+-- --------------------------------------------------------
+-- Time passing
+-- --------------------------------------------------------
+
+data Tick
+    = Silence [Text]
+    | Deadline Proposal
+
+-- | The first of the entries with the smallest instant.
+earliest :: [(Integer, a)] -> Maybe (Integer, a)
+earliest = foldr pick Nothing
+  where
+    pick x = \case
+        Just y | fst y < fst x -> Just y
+        _ -> Just x
+
+{- | The next thing to happen by itself up to @t@; at equal instants
+silence comes before a deadline.
+-}
+nextTick :: Integer -> Integer -> Group -> Maybe (Integer, Tick)
+nextTick now t g = case (quiet, earliest deadlines) of
+    (Just s, Just (i, q))
+        | i < fst s -> Just (i, Deadline q)
+        | otherwise -> Just s
+    (Just s, Nothing) -> Just s
+    (Nothing, Just (i, q)) -> Just (i, Deadline q)
+    (Nothing, Nothing) -> Nothing
+  where
+    silences =
+        [ (i, x)
+        | x <- presentMembers g
+        , let i = max now (seenAt g x + silence (config g) + 1)
+        , i <= t
+        ]
+    quiet = do
+        (i, _) <- earliest silences
+        pure (i, Silence [x | (j, x) <- silences, j == i])
+    deadlines =
+        [ (i, q)
+        | q <- proposals g
+        , Just d <- [due q]
+        , let i = max now d
+        , i <= t
+        ]
+
+tick :: Integer -> Tick -> Group -> (Group, [Happening])
+tick i k g = case k of
+    Silence who -> hush who g
+    Deadline q ->
+        let (g', hs) = enact i q g
+            (g'', hs') = enactFull i g'
+        in  (g'', hs <> hs')
+
+{- | Run the group forward to @t@. Each instant silences a present
+member or closes an open proposal, so it ends.
+-}
+advance :: Integer -> Group -> (Group, [Happening])
+advance t g0 = go (lastTime g0) g0
+  where
+    go now g = case nextTick now t g of
+        Nothing -> (g, [])
+        Just (i, k) ->
+            let (g', hs) = tick i k g
+                (g'', hs') = go i g'
+            in  (g'', hs <> hs')
+
+-- --------------------------------------------------------
+-- One action
+-- --------------------------------------------------------
+
+{- | What an action is to the group: its id (the digest a proposal
+it opens gets), signer, time and payload.
+-}
+data Move = Move
+    { moveId :: Text
+    , mover :: Text
+    , moveTime :: Integer
+    , moved :: Payload
+    }
+    deriving stock (Show, Eq)
+
+-- | The move a signed action makes.
+moveOf :: Action -> Move
+moveOf a = Move (actionDigest a) (signer a) (time a) (payload a)
+
+{- | A recorded action: the group after it, what happened up to it,
+the view and threshold its data is judged on, and what it changed.
+-}
+data Stepped = Stepped
+    { stepGroup :: Group
+    , passed :: [Happening]
+    -- ^ The instants that passed, then the signer coming back
+    , stepView :: GroupView
+    , stepThreshold :: Threshold
+    , caused :: [Happening]
+    }
+
+direct :: Move -> Group -> Group
+direct Move{moveId, mover, moveTime, moved} g = case moved of
+    Genesis c ->
+        g{groupRoster = Roster [mover] [mover], config = c}
+    Add x ->
+        see
+            x
+            moveTime
+            g
+                { groupRoster =
+                    (groupRoster g){members = x : groupMembers g}
+                }
+    Leave -> g{groupRoster = without mover (groupRoster g)}
+    Propose m ->
+        g
+            { proposals =
+                proposals g <> [Proposal moveId mover m [] Nothing]
+            }
+    Approve i ->
+        g
+            { proposals =
+                [ if proposalId q == i
+                    then q{approvals = approvals q <> [mover]}
+                    else q
+                | q <- proposals g
+                ]
+            }
+    Present -> g
+    App _ -> g
+
+directChange :: Move -> Maybe Change
+directChange m = case moved m of
+    Genesis _ -> Just (Added (mover m))
+    Add x -> Just (Added x)
+    Leave -> Just (Removed (mover m))
+    _ -> Nothing
+
+mark :: Integer -> Integer -> Group -> Proposal -> Proposal
+mark skew t g q
+    | passesPresent g q =
+        q
+            { due =
+                Just $
+                    fromMaybe (t + skew + wait (config g)) (due q)
+            }
+    | otherwise = q{due = Nothing}
+
+judge :: Integer -> Integer -> Group -> (Group, [Happening])
+judge skew t g =
+    let (g', hs) = enactFull t (cleanup g)
+    in  (g'{proposals = map (mark skew t g') (proposals g')}, hs)
+
+{- | Lean @Group.step@: run forward to the action's time, mark the
+signer present, apply the action and judge the open proposals. It
+checks nothing; 'membershipOk' and 'fresh' do.
+-}
+step :: Integer -> Group -> Move -> Stepped
+step skew g m@Move{mover, moveTime} =
+    Stepped
+        { stepGroup = g3{lastTime = moveTime}
+        , passed = before <> back
+        , stepView = viewOf g1
+        , stepThreshold = thresholdOf (ruleOf (config g1))
+        , caused = own <> after
+        }
+  where
+    (g0, before) = advance moveTime g
+    -- any admin's signature cancels an election, whatever it goes on to do
+    g1 = cleanup (see mover moveTime g0)
+    back =
+        [ happening (CameBack mover) g0 g1
+        | mover `elem` groupMembers g0
+        , mover `Set.notMember` here g0
+        ]
+    g2 = direct m g1
+    own = mapMaybe (fmap (\c -> happening c g1 g2)) [directChange m]
+    (g3, after) = judge skew moveTime g2
+    ruleOf Config{threshold} = threshold
+
+{- | Not before the group's last action, not after the server's clock
+@now@, and not more than @skew@ older than it.
+-}
+fresh
+    :: Integer
+    -> Integer
+    -> Integer
+    -> Integer
+    -> Either GroupRefusal ()
+fresh skew now lastT t = do
+    unless (lastT <= t) $ Left TimeBeforeLast
+    unless (t <= now) $ Left TimeAhead
+    unless (now <= t + skew) $ Left TimeTooOld
+
+{- | Lean @membershipOk@, after the signer is known to be a member:
+the rules for a move against the group run forward to its time with
+the signer present. @hosted@ tells whether a KEL is hosted.
 -}
 membershipOk
-    :: (Text -> Bool) -> Roster -> Action -> Either GroupRefusal ()
-membershipOk hosted r a = do
-    case payload a of
-        Add x -> do
-            byAdmin
-            unless (hosted x) $ Left MemberNotHosted
-            when (isMember x) $ Left AlreadyMember
-        Remove x -> do
-            byAdmin
-            unless (isMember x) $ Left TargetNotMember
-        Grant x -> do
-            byAdmin
-            unless (isMember x) $ Left TargetNotMember
-            when (isAdmin x) $ Left AlreadyAdmin
-        Revoke x -> do
-            byAdmin
-            unless (isAdmin x) $ Left TargetNotAdmin
-        Genesis -> pure ()
-        Leave -> pure ()
-        App _ -> pure ()
-    unless (guardOk (applyCore r a)) $ Left LastAdmin
+    :: Integer
+    -> (Text -> Bool)
+    -> Group
+    -> Move
+    -> Either GroupRefusal ()
+membershipOk skew hosted g m@Move{mover, moved} = case moved of
+    Genesis c ->
+        unless (configValid skew c) $ Left InvalidConfig
+    Add x -> do
+        byAdmin
+        unless (hosted x) $ Left MemberNotHosted
+        when (x `elem` groupMembers g) $ Left AlreadyMember
+    Propose q -> do
+        unless (isElect q) byAdmin
+        case q of
+            Configure c ->
+                unless (configValid skew c) $ Left InvalidConfig
+            _ -> pure ()
+        validAt g q
+    Approve i -> do
+        q <-
+            maybe (Left NoSuchProposal) Right $
+                find ((== i) . proposalId) (proposals g)
+        when (mover `elem` approvals q) $ Left AlreadyApproved
+        let voters
+                | isElect (mutation q) = presentMembers g
+                | otherwise = presentAdmins g
+        if isElect (mutation q)
+            then unless (null (presentAdmins g)) $ Left AdminPresent
+            else byAdmin
+        when (mover == proposer q && voters /= [mover]) $
+            Left OwnProposal
+    Leave ->
+        unless (guardOk (groupRoster (direct m g))) $
+            Left LastAdmin
+    Present -> pure ()
+    App _ -> pure ()
   where
-    isMember x = x `elem` members r
-    isAdmin x = x `elem` admins r
-    byAdmin = unless (isAdmin (signer a)) $ Left NotAnAdmin
+    byAdmin = unless (mover `elem` groupAdmins g) $ Left NotAnAdmin
+
+-- --------------------------------------------------------
+-- Chains
+-- --------------------------------------------------------
+
+-- | The admitted actions of one group, and their replay.
+data Chain = Chain Action (Seq Action) Group
+    deriving stock (Show, Eq)
+
+-- | The actions of a chain, genesis first.
+chainActions :: Chain -> [Action]
+chainActions (Chain g rest _) = g : toList rest
+
+-- | The group of a chain, as of its last action.
+chainGroup :: Chain -> Group
+chainGroup (Chain _ _ g) = g
+
+-- | Lean @head@: the digest of the latest admitted action.
+head :: Chain -> Text
+head (Chain g rest _) = case viewr rest of
+    EmptyR -> actionDigest g
+    _ :> a -> actionDigest a
+
+-- | Members and admins as of the last action.
+roster :: Chain -> Roster
+roster = groupRoster . chainGroup
 
 -- --------------------------------------------------------
 -- Group index
@@ -351,7 +998,8 @@ groupIndex kels chain =
             ]
         }
   where
-    prefixes = Set.fromList (concatMap involved (chainActions chain))
+    prefixes =
+        Set.fromList (concatMap involved (chainActions chain))
     involved a = case payload a of
         Add x -> [signer a, x]
         _ -> [signer a]
@@ -360,47 +1008,174 @@ groupIndex kels chain =
 -- Admission
 -- --------------------------------------------------------
 
-{- | Lean @admit@: the state with the action appended to its
-signer's KEL and its group's chain, or the first refusal.
+{- | Lean @State@: hosted member KELs by prefix and group chains by
+group id.
+-}
+data Hosted = Hosted
+    { hostedKels :: Map Text MemberKel
+    , hostedChains :: Map Text Chain
+    }
+    deriving stock (Show, Eq)
+
+-- | What an admission answers: the group, its head, the signer and @s@.
+data Admission = Admission
+    { admittedGroup :: Text
+    , admittedHead :: Text
+    , admittedPrefix :: Text
+    , admittedSn :: Int
+    }
+    deriving stock (Show, Eq)
+
+{- | An admissible action: the state with it appended, the answer, and
+what it did to its group, for the application to see.
+-}
+data Admitted = Admitted
+    { admittedState :: Hosted
+    , admission :: Admission
+    , admittedMove :: Move
+    , admittedStep :: Stepped
+    }
+
+-- | Why an action is refused. A refused action changes nothing.
+data GroupRefusal
+    = -- | The interaction's @a@ is not exactly one group anchor
+      NotAGroupAction Text
+    | -- | The KEL rule refuses the event, or its signer is not hosted
+      KelRefused KelRefusal
+    | -- | No chain has the action's group id
+      NoSuchGroup
+    | -- | The signer is not a member of the group at the action's time
+      NotAMember
+    | -- | @prev@ is not the group head
+      PrevNotHead
+    | -- | A genesis whose group id already has a chain
+      GroupExists
+    | -- | The time is before the group's last action
+      TimeBeforeLast
+    | -- | The time is ahead of the server's clock
+      TimeAhead
+    | -- | The time is older than the allowed skew
+      TimeTooOld
+    | -- | Periods not above the skew, or a threshold out of range
+      InvalidConfig
+    | -- | An action only admins may sign, by a member who is no admin
+      NotAnAdmin
+    | -- | An add of an identity whose KEL is not hosted
+      MemberNotHosted
+    | -- | An add of a current member
+      AlreadyMember
+    | -- | A change aimed at an identity that is no member
+      TargetNotMember
+    | -- | A grant or election of a current admin
+      AlreadyAdmin
+    | -- | A revocation of an identity that is no admin
+      TargetNotAdmin
+    | -- | The change would leave members and no admin
+      LastAdmin
+    | -- | No open proposal has this id
+      NoSuchProposal
+    | -- | The signer already approved the proposal
+      AlreadyApproved
+    | -- | A proposer approving while other voters are present
+      OwnProposal
+    | -- | An election while an admin is present
+      AdminPresent
+    | -- | An election of a silent member
+      CandidateSilent
+    | -- | The application refuses its own data
+      ApplicationRefused AppRefusal
+    deriving stock (Show, Eq)
+
+{- | Lean @admit@ at the server's clock @now@: the action appended to
+its signer's KEL and its group's chain, or the first refusal. The
+application's judgement of its own data is not made here.
 -}
 admit
-    :: Hosted -> SignedEvent -> Either GroupRefusal (Hosted, Admission)
-admit Hosted{hostedKels, hostedChains} se = do
+    :: Integer
+    -> Hosted
+    -> SignedEvent
+    -> Either GroupRefusal Admitted
+admit now Hosted{hostedKels, hostedChains} se = do
     a <- decodeAction se
     kel <-
         maybe (Left (KelRefused Unhosted)) Right $
             Map.lookup (signer a) hostedKels
     kel' <- first KelRefused $ appendInteraction kel se
-    chain <-
-        extend (`Map.member` hostedKels) (Map.lookup (gid a) hostedChains) a
+    (chain, stepped) <-
+        extend
+            (`Map.member` hostedKels)
+            (Just now)
+            (Map.lookup (gid a) hostedChains)
+            a
     pure
-        ( Hosted
-            { hostedKels = Map.insert (signer a) kel' hostedKels
-            , hostedChains = Map.insert (gid a) chain hostedChains
+        Admitted
+            { admittedState =
+                Hosted
+                    { hostedKels = Map.insert (signer a) kel' hostedKels
+                    , hostedChains = Map.insert (gid a) chain hostedChains
+                    }
+            , admission = answer a
+            , admittedMove = moveOf a
+            , admittedStep = stepped
             }
-        , admission a
-        )
 
-{- | The group conditions of Lean @Admissible@: a genesis of an
-unused id; or an existing group, a signer who is a current member, a
-@prev@ that is the head, and 'membershipOk' against the roster.
-@hosted@ tells whether a KEL is hosted.
+{- | Lean @groupOk@: the group conditions of admission for a move, and
+the step it then takes. At the server's clock the time must be
+'fresh'; replaying, without a clock, it must only not go back. The
+signer is a member once what was due has happened, or the move is a
+genesis, and 'membershipOk' holds with the signer present.
+-}
+groupOk
+    :: Integer
+    -> (Text -> Bool)
+    -> Maybe Integer
+    -> Group
+    -> Move
+    -> Either GroupRefusal Stepped
+groupOk skew hosted clock g m@Move{mover, moveTime, moved} = do
+    case clock of
+        Just now -> fresh skew now (lastTime g) moveTime
+        Nothing ->
+            unless (lastTime g <= moveTime) $ Left TimeBeforeLast
+    let (settled, _) = advance moveTime g
+    unless (isGenesis moved || mover `elem` groupMembers settled) $
+        Left NotAMember
+    membershipOk skew hosted (see mover moveTime settled) m
+    pure (step skew g m)
+
+isGenesis :: Payload -> Bool
+isGenesis = \case
+    Genesis _ -> True
+    _ -> False
+
+{- | A genesis of an unused id, or an existing group whose head is
+@prev@ and whose settled members include the signer; then 'groupOk'.
 -}
 extend
-    :: (Text -> Bool) -> Maybe Chain -> Action -> Either GroupRefusal Chain
-extend hosted mchain a = case (payload a, mchain) of
-    (Genesis, Nothing) -> Right (Chain a Seq.empty)
-    (Genesis, Just _) -> Left GroupExists
+    :: (Text -> Bool)
+    -> Maybe Integer
+    -> Maybe Chain
+    -> Action
+    -> Either GroupRefusal (Chain, Stepped)
+extend hosted clock mchain a = case (payload a, mchain) of
+    (Genesis _, Nothing) -> do
+        stepped <- check emptyGroup
+        pure (Chain a Seq.empty (stepGroup stepped), stepped)
+    (Genesis _, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
-    (_, Just chain@(Chain g rest)) -> do
-        let r = roster chain
-        unless (signer a `elem` members r) $ Left NotAMember
+    (_, Just chain@(Chain g rest group)) -> do
+        let (settled, _) = advance (time a) group
+        unless (signer a `elem` groupMembers settled) $
+            Left NotAMember
         unless (prev a == Just (head chain)) $ Left PrevNotHead
-        membershipOk hosted r a
-        pure (Chain g (rest |> a))
+        stepped <- check group
+        pure (Chain g (rest |> a) (stepGroup stepped), stepped)
+  where
+    check group =
+        groupOk clockSkew hosted clock group (moveOf a)
 
-admission :: Action -> Admission
-admission a =
+answer :: Action -> Admission
+answer a =
     Admission
         { admittedGroup = gid a
         , admittedHead = actionDigest a
@@ -408,12 +1183,12 @@ admission a =
         , admittedSn = eventSequenceNumber (event (signed a))
         }
 
-{- | The admission of an action whose signed bytes and signatures
-are those of an event already in its signer's KEL: a retried
-submission, answered as its admission was. Identity is the
-canonical serialization, not 'Event' equality: JSON numbers in
-the anchor compare by value, so @1@ and @1.0@ are equal events
-with different bytes, and the second is no retry.
+{- | The admission of an action whose signed bytes and signatures are
+those of an event already in its signer's KEL: a retried submission,
+answered as its admission was. Identity is the canonical
+serialization, not 'Event' equality: JSON numbers in the anchor
+compare by value, so @1@ and @1.0@ are equal events with different
+bytes, and the second is no retry.
 -}
 retried :: Hosted -> SignedEvent -> Maybe Admission
 retried Hosted{hostedKels} se = do
@@ -425,27 +1200,44 @@ retried Hosted{hostedKels} se = do
     guard $
         serializeEvent (event stored) == serializeEvent (event se)
             && signatures stored == signatures se
-    pure (admission a)
+    pure (answer a)
+
+{- | The chain of a line of actions, oldest first, genesis included,
+each meeting the group conditions of admission at its position, the
+server's clock apart: times only have to not go back. @hosted@ tells
+whether a KEL is hosted. Fails with the first action that does not.
+-}
+chainFrom
+    :: (Text -> Bool)
+    -> Action
+    -> [Action]
+    -> Either (Action, GroupRefusal) Chain
+chainFrom hosted g rest = do
+    start <- replayed Nothing g
+    foldM (replayed . Just) start rest
+  where
+    replayed mchain a =
+        first (a,) $ fst <$> extend hosted Nothing mchain a
 
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
-@prev@ links from its genesis (Lean @ChainLine@) whose every
-action meets the group conditions of admission at its position,
-membership rule included, a KEL counting as hosted when it is
-among the given ones.
+@prev@ links from its genesis (Lean @ChainLine@) that 'chainFrom'
+accepts.
 -}
-rebuildChains :: Map Text MemberKel -> Either String (Map Text Chain)
+rebuildChains
+    :: Map Text MemberKel -> Either String (Map Text Chain)
 rebuildChains kels = do
     actions <- traverse toAction interactions
-    let geneses = [a | a <- actions, payload a == Genesis]
+    let geneses = [a | a <- actions, isGenesis (payload a)]
         links =
             Map.fromListWith
                 (flip (<>))
                 [((gid a, h), [a]) | a <- actions, Just h <- [prev a]]
     chains <- traverse (line (length actions) links) geneses
-    unless (sum (map (length . chainActions) chains) == length actions) $
-        Left "an action's prev does not resolve in its group's chain"
-    pure $ Map.fromList [(gid g, c) | c@(Chain g _) <- chains]
+    unless
+        (sum (map (length . chainActions) chains) == length actions)
+        $ Left "an action's prev does not resolve in its group's chain"
+    pure $ Map.fromList [(gid g, c) | c@(Chain g _ _) <- chains]
   where
     interactions =
         [ se
@@ -455,17 +1247,19 @@ rebuildChains kels = do
     toAction se =
         first (\r -> at se <> ": not a group action, " <> show r) $
             decodeAction se
-    line fuel links g = go fuel (Chain g Seq.empty)
+    line fuel links g = do
+        rest <- follow fuel (actionDigest g)
+        first
+            (\(a, r) -> at (signed a) <> ": " <> show r)
+            (chainFrom (`Map.member` kels) g rest)
       where
-        go n chain
-            | n < 0 = Left ("group " <> T.unpack (gid g) <> ": prev links loop")
+        named = "group " <> T.unpack (gid g)
+        follow n h
+            | n < 0 = Left (named <> ": prev links loop")
             | otherwise =
-                case Map.findWithDefault [] (gid g, head chain) links of
-                    [] -> Right chain
-                    [a] -> case extend (`Map.member` kels) (Just chain) a of
-                        Right chain' -> go (n - 1) chain'
-                        Left r -> Left (at (signed a) <> ": " <> show r)
-                    _ ->
-                        Left ("group " <> T.unpack (gid g) <> ": two actions with one prev")
+                case Map.findWithDefault [] (gid g, h) links of
+                    [] -> Right []
+                    [a] -> (a :) <$> follow (n - 1) (actionDigest a)
+                    _ -> Left (named <> ": two actions with one prev")
     at SignedEvent{event} =
         T.unpack (eventDigest event)

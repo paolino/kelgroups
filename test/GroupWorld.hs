@@ -36,6 +36,9 @@ module GroupWorld
     , sign
     , signAnchor
     , attempt
+    , Open (..)
+    , openOf
+    , oracle
     , act
     , found
     , chainOf
@@ -60,6 +63,7 @@ module GroupWorld
     ) where
 
 import Data.Aeson (Value)
+import Data.Foldable (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -69,18 +73,24 @@ import Data.Text (Text)
 import GroupFixtures
     ( actWith
     , actionAnchor
+    , admitNow
     , appPayload
+    , approvePayload
     , genAppData
     , genMember
     , genesisAnchor
+    , genesisPayload
     , leavePayload
     , memberPayload
     )
 import KelGroups.Group
     ( GroupRefusal (..)
     , Hosted (..)
+    , Mutation (..)
+    , Proposal (..)
     , Roster (..)
-    , admit
+    , chainGroup
+    , proposals
     , roster
     )
 import KelGroups.Group qualified as Group
@@ -103,18 +113,20 @@ data Intent
     | IGrant Text
     | IRevoke Text
     | ILeave
+    | IApprove Text
     | IApp Value
     deriving stock (Show, Eq)
 
 -- | The payload of an intent in the wire form of D1.
 intentPayload :: Intent -> Value
 intentPayload = \case
-    IGenesis -> genesisAnchor
+    IGenesis -> genesisPayload
     IAdd x -> memberPayload "add" x
     IRemove x -> memberPayload "remove" x
     IGrant x -> memberPayload "grant" x
     IRevoke x -> memberPayload "revoke" x
     ILeave -> leavePayload
+    IApprove i -> approvePayload i
     IApp d -> appPayload d
 
 -- | The member an intent names, if any.
@@ -198,7 +210,7 @@ sign g s i w = signAt g (fromMaybe g (headIn g w)) s i w
 -- | Admit an action through 'admit'; the world it leads to, or the refusal.
 attempt :: SignedEvent -> World -> Either GroupRefusal World
 attempt se w = do
-    (h, _) <- admit (wHosted w) se
+    (h, _) <- admitNow (wHosted w) se
     let pfx = eventPrefix (event se)
         c = fixture pfx w
     pure
@@ -216,11 +228,59 @@ attempt se w = do
             , wLog = wLog w <> [se]
             }
 
--- | Sign and admit; a refusal is a broken setup.
+{- | Sign and admit; a refusal is a broken setup. A change that has
+to be voted is carried through: proposed by @s@, then approved by
+admins until it takes effect.
+-}
 act :: Text -> Text -> Intent -> World -> World
-act g s i w =
-    either (error . ("setup refused: " <>) . show) id $
-        attempt (sign g s i w) w
+act g s i w = case i of
+    IRemove _ -> decided
+    IGrant _ -> decided
+    IRevoke _ -> decided
+    _ -> one s i w
+  where
+    one s' i' w' =
+        either (error . ("setup refused: " <>) . show) id $
+            attempt (sign g s' i' w') w'
+    decided =
+        let proposed = one s i w
+        in  approved (fromMaybe g (headIn g proposed)) proposed
+    approved pid w' = case find ((== pid) . openId) (openOf g w') of
+        Nothing -> w'
+        Just q ->
+            let admins' = maybe [] (Set.toList . snd) (rosterOf g w')
+                voters =
+                    [ a
+                    | a <- admins'
+                    , a `notElem` openYes q
+                    , a /= openBy q || admins' == [a]
+                    ]
+            in  case voters of
+                    a : _ -> approved pid (one a (IApprove pid) w')
+                    [] -> error "setup: a proposal nobody can approve"
+
+-- | An open proposal, as the tests see it.
+data Open = Open
+    { openId :: Text
+    , openBy :: Text
+    , openChange :: Intent
+    , openYes :: [Text]
+    }
+    deriving stock (Show, Eq)
+
+-- | The open proposals of a group, oldest first.
+openOf :: Text -> World -> [Open]
+openOf g w =
+    maybe [] (map open . proposals . chainGroup) (chainOf g w)
+  where
+    open Proposal{proposalId, proposer, mutation, approvals} =
+        Open proposalId proposer (intentOf mutation) approvals
+    intentOf = \case
+        Remove x -> IRemove x
+        Grant x -> IGrant x
+        Revoke x -> IRevoke x
+        Elect x -> IGrant x
+        Configure _ -> error "openOf: no test configures"
 
 -- | A genesis by @s@ and the group id it founds.
 found :: Text -> World -> (Text, World)
@@ -318,7 +378,7 @@ type Sets = (Set Text, Set Text)
 sets :: Roster -> Sets
 sets Roster{members, admins} = (Set.fromList members, Set.fromList admins)
 
--- | R2: the roster after an admitted action of signer @s@.
+-- | R2: the roster after a change by signer @s@ takes effect.
 r2 :: Text -> Intent -> Sets -> Sets
 r2 s i (ms, as) = case i of
     IGenesis -> (Set.singleton s, Set.singleton s)
@@ -327,37 +387,111 @@ r2 s i (ms, as) = case i of
     IGrant x -> (ms, Set.insert x as)
     IRevoke x -> (ms, Set.delete x as)
     ILeave -> (Set.delete s ms, Set.delete s as)
+    IApprove _ -> (ms, as)
     IApp _ -> (ms, as)
 
 {- | D4 for a non-genesis action of a hosted signer, correctly signed
 against its tip and the group's head: the first failing check, from
-"signer a member" on, or nothing when admissible.
+"signer a member" on, or nothing when admissible. @Sets@ and the open
+proposals are those before the action.
 -}
-d4 :: (Text -> Bool) -> Text -> Intent -> Sets -> Maybe GroupRefusal
-d4 hosted s i r@(ms, as) =
-    firstFail
-        [ (Set.member s ms, NotAMember)
-        , (not needsAdmin || Set.member s as, NotAnAdmin)
-        , (case i of IAdd x -> hosted x; _ -> True, MemberNotHosted)
-        , targetState
-        , (guardSets (r2 s i r), LastAdmin)
-        ]
+d4
+    :: (Text -> Bool)
+    -> Text
+    -> Intent
+    -> Sets
+    -> [Open]
+    -> Maybe GroupRefusal
+d4 hosted s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
   where
-    needsAdmin = case intentTarget i of
-        Just _ -> True
-        Nothing -> False
-    targetState = case i of
-        IAdd x -> (not (Set.member x ms), AlreadyMember)
-        IRemove x -> (Set.member x ms, TargetNotMember)
-        IGrant x
-            | not (Set.member x ms) -> (False, TargetNotMember)
-            | otherwise -> (not (Set.member x as), AlreadyAdmin)
-        IRevoke x -> (Set.member x as, TargetNotAdmin)
-        _ -> (True, NotAMember)
+    admin = (Set.member s as, NotAnAdmin)
+    survives x = (guardSets (r2 s x r), LastAdmin)
+    member x = (Set.member x ms, TargetNotMember)
+    rest = case i of
+        IGenesis -> []
+        IAdd x ->
+            [ admin
+            , (hosted x, MemberNotHosted)
+            , (not (Set.member x ms), AlreadyMember)
+            ]
+        IRemove x -> [admin, member x, survives i]
+        IGrant x ->
+            [ admin
+            , member x
+            , (not (Set.member x as), AlreadyAdmin)
+            ]
+        IRevoke x ->
+            [admin, (Set.member x as, TargetNotAdmin), survives i]
+        IApprove p -> case find ((== p) . openId) open of
+            Nothing -> [(False, NoSuchProposal)]
+            Just q ->
+                [ (s `notElem` openYes q, AlreadyApproved)
+                , admin
+                , (s /= openBy q || Set.toList as == [s], OwnProposal)
+                ]
+        ILeave -> [survives ILeave]
+        IApp _ -> []
     guardSets (ms', as') = Set.null ms' || not (Set.null as')
     firstFail cs = case [r' | (ok, r') <- cs, not ok] of
         r' : _ -> Just r'
         [] -> Nothing
+
+{- | The group after an admitted action, everybody being present: the
+direct effect of an add or a leave, a new proposal or approval, and
+then, one at a time, every proposal a majority of all admins has
+approved. A proposer's approval counts only as the sole admin, and a
+proposal or approval lapses with its signer's admin role.
+-}
+oracle
+    :: Text
+    -> Text
+    -> Intent
+    -> (Sets, [Open])
+    -> (Sets, [Open])
+oracle actionId s i (r, open) = settle (lapsed (direct, opened))
+  where
+    direct = case i of
+        IGenesis -> r2 s i r
+        IAdd _ -> r2 s i r
+        ILeave -> r2 s i r
+        _ -> r
+    opened = case i of
+        IRemove _ -> open <> [Open actionId s i []]
+        IGrant _ -> open <> [Open actionId s i []]
+        IRevoke _ -> open <> [Open actionId s i []]
+        IApprove p ->
+            [ if openId q == p then q{openYes = openYes q <> [s]} else q
+            | q <- open
+            ]
+        _ -> open
+    lapsed (r'@(_, as), qs) =
+        ( r'
+        , [ q{openYes = filter (`Set.member` as) (openYes q)}
+          | q <- qs
+          , Set.member (openBy q) as
+          ]
+        )
+    passes (_, as) q =
+        let sole = Set.toList as == [openBy q]
+            yes =
+                [ a
+                | a <- Set.toList as
+                , a `elem` openYes q
+                , a /= openBy q || sole
+                ]
+        in  not (Set.null as)
+                && length yes >= (Set.size as + 1) `div` 2
+    settle (r', qs) = case find (passes r') qs of
+        Nothing -> (r', qs)
+        Just q ->
+            let others = filter ((/= openId q) . openId) qs
+                valid =
+                    d4 (const True) (openBy q) (openChange q) r' others
+                        == Nothing
+            in  settle $
+                    if valid
+                        then lapsed (r2 (openBy q) (openChange q) r', others)
+                        else (r', others)
 
 -- --------------------------------------------------------
 -- Generated runs
@@ -426,7 +560,9 @@ genRun n w
                 d <- genAppData
                 i <-
                     elements
-                        [IAdd x, IRemove x, IGrant x, IRevoke x, ILeave, IApp d]
+                        ( [IAdd x, IRemove x, IGrant x, IRevoke x, ILeave, IApp d]
+                            <> [IApprove (openId q) | q <- openOf g w, _ <- [1 :: Int .. 4]]
+                        )
                 pure $ acted g s i (sign g s i w)
         (Step w op w' :) <$> genRun (n - 1) w'
   where

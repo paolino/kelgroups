@@ -10,7 +10,12 @@ by the current keys of a member KEL fixture.
 -}
 module GroupFixtures
     ( -- * Anchors (data model D1)
-      genesisAnchor
+      testTime
+    , admitNow
+    , genesisPayload
+    , genesisAnchor
+    , genesisConfig
+    , approvePayload
     , actionAnchor
     , appAnchor
     , appPayload
@@ -33,6 +38,13 @@ import Data.Aeson (Value (..), object, (.=))
 import Data.Scientific (base10Exponent, coefficient, scientific)
 import Data.Text (Text)
 import Data.Text qualified as T
+import KelGroups.Group
+    ( Admission
+    , Admitted (..)
+    , GroupRefusal
+    , Hosted
+    , admit
+    )
 import Keri.Event (Event, eventDigest)
 import Keri.Event.Interaction
     ( InteractionConfig (..)
@@ -50,25 +62,73 @@ import MemberKelFixtures
     )
 import Test.QuickCheck (Gen, chooseInt, elements, oneof, vectorOf)
 
--- | @{"payload": {"t": "genesis"}}@.
+-- | The clock of every test server and the time of every anchor.
+testTime :: Integer
+testTime = 1000
+
+{- | Settings under which nobody goes silent while a test runs: the
+membership specs are about who may do what, not about time.
+-}
+genesisConfig :: Value
+genesisConfig =
+    object
+        [ "silence" .= (1000000000 :: Int)
+        , "wait" .= (600 :: Int)
+        , "threshold"
+            .= object
+                [ "t" .= ("moreThan" :: Text)
+                , "num" .= (1 :: Int)
+                , "den" .= (2 :: Int)
+                ]
+        ]
+
+-- | @{"t": "genesis", "config": c}@.
+genesisPayload :: Value
+genesisPayload =
+    object ["t" .= ("genesis" :: Text), "config" .= genesisConfig]
+
+-- | The anchor of a genesis.
 genesisAnchor :: Value
-genesisAnchor = object ["payload" .= object ["t" .= ("genesis" :: Text)]]
+genesisAnchor =
+    object ["payload" .= genesisPayload, "time" .= testTime]
+
+-- | @{"t": "approve", "proposal": i}@.
+approvePayload :: Text -> Value
+approvePayload i =
+    object ["t" .= ("approve" :: Text), "proposal" .= i]
+
+-- | Admit at the test clock: the state and the answer.
+admitNow
+    :: Hosted
+    -> SignedEvent
+    -> Either GroupRefusal (Hosted, Admission)
+admitNow h se =
+    (\a -> (admittedState a, admission a)) <$> admit testTime h se
 
 -- | @{"t": "app", "data": d}@.
 appPayload :: Value -> Value
 appPayload d = object ["t" .= ("app" :: Text), "data" .= d]
 
--- | @{"t": t, "member": x}@: an add, remove, grant or revoke of @x@.
+{- | An @add@ of @x@, or the proposal of a @remove@, @grant@ or
+@revoke@ of @x@.
+-}
 memberPayload :: Text -> Text -> Value
-memberPayload t x = object ["t" .= t, "member" .= x]
+memberPayload t x
+    | t == "add" = member
+    | otherwise =
+        object ["t" .= ("propose" :: Text), "mutation" .= member]
+  where
+    member = object ["t" .= t, "member" .= x]
 
 -- | @{"t": "leave"}@.
 leavePayload :: Value
 leavePayload = object ["t" .= ("leave" :: Text)]
 
--- | @{"group": g, "prev": h, "payload": pl}@.
+-- | @{"group": g, "prev": h, "payload": pl, "time": t}@.
 actionAnchor :: Text -> Text -> Value -> Value
-actionAnchor g h pl = object ["group" .= g, "prev" .= h, "payload" .= pl]
+actionAnchor g h pl =
+    object
+        ["group" .= g, "prev" .= h, "payload" .= pl, "time" .= testTime]
 
 -- | @{"group": g, "prev": h, "payload": {"t": "app", "data": d}}@.
 appAnchor :: Text -> Text -> Value -> Value

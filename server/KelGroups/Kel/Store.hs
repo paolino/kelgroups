@@ -1,0 +1,382 @@
+{-# LANGUAGE NamedFieldPuns #-}
+
+{- |
+Module      : KelGroups.Kel.Store
+Description : Member KELs and group chains in the server database
+Copyright   : (c) 2026 Paolo Veronelli
+License     : Apache-2.0
+
+The hosted member KELs, one row per event in the
+@member_kel_events@ table of the server database file, which this
+store opens and closes itself; it creates only that table and
+neither reads nor drops any other table the file holds: prefix, sequence
+number, canonical event bytes, indexed signatures and digest,
+unique on (prefix, sequence number). Group actions are interaction
+rows of those KELs; the group chains, their groups and the state of
+the application are derived from them in memory and never stored
+apart.
+
+Stored KELs are not trusted: opening re-checks every stored KEL
+with the KERI rule of "KelGroups.Kel", rebuilds every chain with
+"KelGroups.Group", replays the application over it and refuses to
+open on a violation. A database holding group actions from before
+actions carried a time is refused: there is no migration. Member
+events and group actions are decided against the in-memory state
+and persisted under one lock: a refusal writes nothing, an
+acceptance is one INSERT (one SQLite transaction) and the state in
+memory is replaced only after it succeeds, in one step no
+asynchronous exception can split.
+
+The store is opened with the application's rules and a clock. The
+clock is read once for each admission; how far behind it a signed time
+may be is 'KelGroups.Group.clockSkew'. Reopening does not look at the
+clock.
+-}
+module KelGroups.Kel.Store
+    ( MemberKels
+    , openMemberKels
+    , closeMemberKels
+    , submitMemberEvent
+    , lookupMemberKel
+    , admitAction
+    , lookupChain
+    , lookupGroup
+    , lookupIndexed
+    , lookupApplication
+    ) where
+
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Concurrent.STM
+    ( TVar
+    , atomically
+    , newTVarIO
+    , readTVarIO
+    , writeTVar
+    )
+import Control.Exception (bracketOnError, uninterruptibleMask_)
+import Control.Monad (unless)
+import Data.Aeson (eitherDecodeStrict)
+import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Bifunctor (first)
+import Data.ByteString.Lazy qualified as LBS
+import Data.Function (on)
+import Data.List (groupBy)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Database.SQLite.Simple
+    ( Connection
+    , close
+    , execute
+    , execute_
+    , open
+    , query_
+    )
+import KelGroups.App (AppRules (..))
+import KelGroups.Group
+    ( Admission (..)
+    , Admitted (..)
+    , Chain
+    , Group
+    , GroupIndex
+    , GroupRefusal (..)
+    , Hosted (..)
+    , admit
+    , chainGroup
+    , groupIndex
+    , rebuildChains
+    , retried
+    )
+import KelGroups.Kel
+    ( KelRefusal (..)
+    , MemberKel
+    , host
+    , kelPrefix
+    , replayKel
+    , rotate
+    )
+import KelGroups.Kel.Codec
+    ( decodeEvent
+    , decodeSignatures
+    , encodeSignatures
+    )
+import KelGroups.Replay (applyStep, replayChain)
+import Keri.Event
+    ( Event (..)
+    , eventDigest
+    , eventPrefix
+    , eventSequenceNumber
+    , eventType
+    )
+import Keri.Event.Serialize (serializeEvent)
+import Keri.Kel (SignedEvent (..))
+
+{- | The hosted member KELs, the group chains derived from them and the
+application state of each group.
+-}
+data MemberKels s = MemberKels
+    { mksConn :: Connection
+    , mksLock :: MVar ()
+    -- ^ Serializes submissions and admissions: decide, insert, publish
+    , mksRules :: AppRules s
+    , mksClock :: IO Integer
+    -- ^ The current time in seconds
+    , mksState :: TVar (Hosted, Map Text s)
+    -- ^ KELs, chains and application states, as committed
+    }
+
+-- | A stored event row: prefix, sn, event bytes, signatures, digest.
+type Row = (Text, Int, Text, Text, Text)
+
+{- | Open the database file, create the member KEL table if absent,
+load every stored KEL, re-checking each with the KERI rule, rebuild
+every group chain with the admission conditions and replay the
+application over it. Fails, with the file closed, if any stored KEL
+breaks the rule, any chain is not one line of admissible actions from
+its genesis, or the application refuses one of them.
+-}
+openMemberKels
+    :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
+openMemberKels rules clock path =
+    bracketOnError (open path) close $ \conn -> do
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS member_kel_events \
+            \( prefix TEXT NOT NULL \
+            \, sn INTEGER NOT NULL \
+            \, event_bytes TEXT NOT NULL \
+            \, signatures TEXT NOT NULL \
+            \, digest TEXT NOT NULL \
+            \, PRIMARY KEY (prefix, sn) \
+            \)"
+        rows <-
+            query_
+                conn
+                "SELECT prefix, sn, event_bytes, signatures, digest \
+                \FROM member_kel_events ORDER BY prefix, sn"
+        state <-
+            either
+                (fail . ("member KEL store refuses to open: " <>))
+                pure
+                $ do
+                    kels <- loadKels rows
+                    chains <- rebuildChains kels
+                    apps <- traverse (application rules) chains
+                    pure
+                        ( Hosted
+                            { hostedKels = kels
+                            , hostedChains = chains
+                            }
+                        , apps
+                        )
+        lock <- newMVar ()
+        var <- newTVarIO state
+        pure
+            MemberKels
+                { mksConn = conn
+                , mksLock = lock
+                , mksRules = rules
+                , mksClock = clock
+                , mksState = var
+                }
+
+application :: AppRules s -> Chain -> Either String s
+application rules chain =
+    first refused $ snd <$> replayChain rules chain
+  where
+    refused (d, r) =
+        T.unpack d <> ": the application refuses it, " <> show r
+
+-- | Close the database file.
+closeMemberKels :: MemberKels s -> IO ()
+closeMemberKels MemberKels{mksConn} = close mksConn
+
+{- | Submit an inception (hosted iff its prefix is not) or a
+rotation (appended iff its prefix is hosted); any other event is
+refused. A refusal stores nothing. No chain changes.
+-}
+submitMemberEvent
+    :: MemberKels s
+    -> SignedEvent
+    -> IO (Either KelRefusal MemberKel)
+submitMemberEvent kels@MemberKels{mksLock, mksState} se =
+    withMVar mksLock $ \() -> do
+        (hosted, apps) <- readTVarIO mksState
+        case decide (hostedKels hosted) se of
+            Left r -> pure (Left r)
+            Right kel -> do
+                commit
+                    kels
+                    se
+                    ( hosted
+                        { hostedKels =
+                            Map.insert
+                                (kelPrefix kel)
+                                kel
+                                (hostedKels hosted)
+                        }
+                    , apps
+                    )
+                pure (Right kel)
+
+{- | Admit a group action at the current time: appended to its signer's
+KEL and to its group's chain, or refused with nothing stored. The
+application is told what happened and judges the action's own data. An
+event already in its signer's KEL with the same signatures is a retry
+and answers its admission again, storing nothing.
+-}
+admitAction
+    :: MemberKels s
+    -> SignedEvent
+    -> IO (Either GroupRefusal Admission)
+admitAction
+    kels@MemberKels{mksLock, mksRules, mksClock, mksState}
+    se =
+        withMVar mksLock $ \() -> do
+            (hosted, apps) <- readTVarIO mksState
+            case retried hosted se of
+                Just answered -> pure (Right answered)
+                Nothing -> do
+                    now <- mksClock
+                    case judged hosted apps now of
+                        Left r -> pure (Left r)
+                        Right (state, answered) -> do
+                            commit kels se state
+                            pure (Right answered)
+      where
+        judged hosted apps now = do
+            Admitted
+                { admittedState
+                , admission
+                , admittedMove
+                , admittedStep
+                } <-
+                admit now hosted se
+            let g = admittedGroup admission
+                before =
+                    Map.findWithDefault (appStart mksRules) g apps
+            after <-
+                first ApplicationRefused $
+                    applyStep
+                        mksRules
+                        admittedMove
+                        admittedStep
+                        before
+            pure ((admittedState, Map.insert g after apps), admission)
+
+-- | The hosted KEL of a prefix.
+lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)
+lookupMemberKel MemberKels{mksState} pfx =
+    Map.lookup pfx . hostedKels . fst <$> readTVarIO mksState
+
+-- | The chain of a group id.
+lookupChain :: MemberKels s -> Text -> IO (Maybe Chain)
+lookupChain MemberKels{mksState} g =
+    Map.lookup g . hostedChains . fst <$> readTVarIO mksState
+
+{- | The index of a group id, its head and tips read from one
+committed state.
+-}
+lookupGroup :: MemberKels s -> Text -> IO (Maybe GroupIndex)
+lookupGroup kels g = fmap fst <$> lookupIndexed kels g
+
+-- | The index and the group of an id, from one committed state.
+lookupIndexed
+    :: MemberKels s -> Text -> IO (Maybe (GroupIndex, Group))
+lookupIndexed MemberKels{mksState} g = do
+    (Hosted{hostedKels, hostedChains}, _) <- readTVarIO mksState
+    pure $ indexed hostedKels <$> Map.lookup g hostedChains
+  where
+    indexed kels chain = (groupIndex kels chain, chainGroup chain)
+
+{- | The group and the application state of a group id, as they were
+after its last action, from one committed state.
+-}
+lookupApplication
+    :: MemberKels s -> Text -> IO (Maybe (Group, s))
+lookupApplication MemberKels{mksState} g = do
+    (Hosted{hostedChains}, apps) <- readTVarIO mksState
+    let group = chainGroup <$> Map.lookup g hostedChains
+    pure $ (,) <$> group <*> Map.lookup g apps
+
+{- | Store an accepted event and publish the state it leads to.
+Called under the lock with a state decided from the published one.
+-}
+commit
+    :: MemberKels s -> SignedEvent -> (Hosted, Map Text s) -> IO ()
+commit MemberKels{mksConn, mksState} se state =
+    -- commit and publish are one step: no asynchronous
+    -- exception may leave the row on disk but not in memory
+    uninterruptibleMask_ $ do
+        execute
+            mksConn
+            "INSERT INTO member_kel_events \
+            \(prefix, sn, event_bytes, signatures, digest) \
+            \VALUES (?, ?, ?, ?, ?)"
+            (toRow se)
+        atomically $ writeTVar mksState state
+
+decide
+    :: Map Text MemberKel -> SignedEvent -> Either KelRefusal MemberKel
+decide kels se@SignedEvent{event} = case event of
+    Inception{}
+        | Map.member pfx kels -> Left AlreadyHosted
+        | otherwise -> host se
+    Rotation{} -> maybe (Left Unhosted) (`rotate` se) (Map.lookup pfx kels)
+    other -> Left (UnexpectedEventKind (eventType other))
+  where
+    pfx = eventPrefix event
+
+toRow :: SignedEvent -> Row
+toRow SignedEvent{event, signatures} =
+    ( eventPrefix event
+    , eventSequenceNumber event
+    , TE.decodeUtf8 (serializeEvent event)
+    , TE.decodeUtf8
+        . LBS.toStrict
+        . encodingToLazyByteString
+        $ encodeSignatures signatures
+    , eventDigest event
+    )
+
+-- | Rebuild every stored KEL through the rule.
+loadKels :: [Row] -> Either String (Map Text MemberKel)
+loadKels rows =
+    Map.fromList
+        <$> traverse loadKel (groupBy ((==) `on` rowPrefix) rows)
+  where
+    rowPrefix (p, _, _, _, _) = p
+
+loadKel :: [Row] -> Either String (Text, MemberKel)
+loadKel rows = do
+    ses <- traverse fromRow rows
+    case ses of
+        [] -> Left "empty KEL"
+        e : es -> do
+            kel <- either (Left . refused) Right (replayKel e es)
+            pure (kelPrefix kel, kel)
+  where
+    refused r = "KEL " <> T.unpack pfx <> ": " <> show r
+    pfx = case rows of
+        (p, _, _, _, _) : _ -> p
+        [] -> T.empty
+
+-- | Decode a row; its columns must be those of the event it holds.
+fromRow :: Row -> Either String SignedEvent
+fromRow (pfx, sn, bytes, sigs, dg) = do
+    let raw = TE.encodeUtf8 bytes
+    evt <- eitherDecodeStrict raw >>= decodeEvent
+    unless (serializeEvent evt == raw) $
+        Left (at "event bytes are not canonical")
+    unless
+        ( eventPrefix evt == pfx
+            && eventSequenceNumber evt == sn
+            && eventDigest evt == dg
+        )
+        $ Left (at "row columns disagree with the event")
+    ss <- eitherDecodeStrict (TE.encodeUtf8 sigs) >>= decodeSignatures
+    pure SignedEvent{event = evt, signatures = ss}
+  where
+    at msg = T.unpack pfx <> " sn " <> show sn <> ": " <> msg

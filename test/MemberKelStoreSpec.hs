@@ -45,6 +45,8 @@ import Database.SQLite.Simple
     , query_
     , withConnection
     )
+import GroupFixtures (testTime)
+import KelGroups.App (noApp)
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
@@ -118,12 +120,13 @@ dumpTables conn = do
 -- | The member KEL store on a database file, and a second connection to it.
 data Opened = Opened
     { opConn :: Connection
-    , opKels :: MemberKels
+    , opKels :: MemberKels ()
     }
 
 -- | The member KEL store open on a file.
-withKels :: FilePath -> (MemberKels -> IO a) -> IO a
-withKels path = bracket (openMemberKels path) closeMemberKels
+withKels :: FilePath -> (MemberKels () -> IO a) -> IO a
+withKels path =
+    bracket (openMemberKels noApp (pure testTime) path) closeMemberKels
 
 withOpened :: FilePath -> (Opened -> IO a) -> IO a
 withOpened path act =
@@ -139,7 +142,7 @@ memberTable path =
             ts -> error ("expected one member KEL table, got " <> show ts)
 
 submitAll
-    :: MemberKels -> [SignedEvent] -> IO [Either KelRefusal MemberKel]
+    :: MemberKels () -> [SignedEvent] -> IO [Either KelRefusal MemberKel]
 submitAll kels = mapM (submitMemberEvent kels)
 
 isRefusal :: Either a b -> Bool

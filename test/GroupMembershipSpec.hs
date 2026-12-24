@@ -29,6 +29,7 @@ import GroupFixtures
     , genAppData
     , leavePayload
     , memberPayload
+    , testTime
     )
 import GroupWorld
     ( Intent (..)
@@ -44,6 +45,8 @@ import GroupWorld
     , genRun
     , genTeam
     , hostIn
+    , openOf
+    , oracle
     , r2
     , rosterOf
     , sets
@@ -51,16 +54,22 @@ import GroupWorld
     , signAnchor
     )
 import KelGroups.Group
-    ( GroupRefusal (..)
+    ( Group (..)
+    , GroupRefusal (..)
     , Hosted (..)
     , Roster (..)
     , chainActions
+    , clockSkew
     , decodeAction
+    , emptyGroup
     , membershipOk
+    , moveOf
     , rebuildChains
     , roster
     )
 import KelGroups.Group qualified as Group
+import Keri.Event (eventDigest)
+import Keri.Kel (SignedEvent (..))
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -142,13 +151,13 @@ spec = describe "KelGroups.Group (membership rule)" $
                                 \w -> rosterOf g1 w === Just (Set.empty, Set.empty)
                         , counterexample "sole member, remove of itself"
                             $ admittedThen
-                                (attempt (sign g1 tA (IRemove tA) sole) sole)
+                                (Right (act g1 tA (IRemove tA) sole))
                             $ \w -> rosterOf g1 w === Just (Set.empty, Set.empty)
                         , counterexample "second admin" $
                             conjoin
                                 [ counterexample (show i)
                                     $ admittedThen
-                                        (attempt (sign tGroup tA i tWorld) tWorld)
+                                        (Right (act tGroup tA i tWorld))
                                     $ \w ->
                                         rosterOf tGroup w
                                             === ( r2 tA i
@@ -188,7 +197,8 @@ spec = describe "KelGroups.Group (membership rule)" $
                 in  conjoin
                         [ counterexample "earlier action dropped" $
                             property (before `elem` chainSigned w2)
-                        , chainSigned w2 === chainSigned w1 <> [last (wLog w2)]
+                        , take (length (chainSigned w1)) (chainSigned w2)
+                            === chainSigned w1
                         , fmap fst (rosterOf tGroup w2)
                             === fmap (Set.delete tB . fst) (rosterOf tGroup w1)
                         , fmap (sets . roster) (chainOf tGroup w2)
@@ -251,29 +261,53 @@ spec = describe "KelGroups.Group (membership rule)" $
                     hd = maybe tGroup Group.head (chainOf tGroup w)
                     anchored pl = actionAnchor tGroup hd pl
                     t' t kvs = object (("t" .= (t :: Text)) : kvs)
+                    shaped t o
+                        | t == ("add" :: Text) = o
+                        | otherwise =
+                            object
+                                [ "t" .= ("propose" :: Text)
+                                , "mutation" .= o
+                                ]
                     shapes =
                         concat
-                            [ [ (t <> " without member", anchored (t' t []))
+                            [ [ (t <> " without member", anchored (shaped t (t' t [])))
                               ,
                                   ( t <> " with an extra key"
-                                  , anchored (t' t ["member" .= tC, "x" .= (1 :: Int)])
+                                  , anchored (shaped t (t' t ["member" .= tC, "x" .= (1 :: Int)]))
                                   )
-                              , (t <> " member a number", anchored (t' t ["member" .= (1 :: Int)]))
-                              , (t <> " member null", anchored (t' t ["member" .= Null]))
-                              , (t <> " member a list", anchored (t' t ["member" .= [tC]]))
+                              ,
+                                  ( t <> " member a number"
+                                  , anchored (shaped t (t' t ["member" .= (1 :: Int)]))
+                                  )
+                              , (t <> " member null", anchored (shaped t (t' t ["member" .= Null])))
+                              , (t <> " member a list", anchored (shaped t (t' t ["member" .= [tC]])))
                               ]
                             | t <- ["add", "remove", "grant", "revoke"]
                             ]
-                            <> [ ("leave with a member", anchored (t' "leave" ["member" .= tB]))
+                            <> [
+                                   ( "add without time"
+                                   , object
+                                        [ "group" .= tGroup
+                                        , "prev" .= hd
+                                        , "payload" .= memberPayload "add" tC
+                                        ]
+                                   )
+                               , ("approve without proposal", anchored (t' "approve" []))
+                               , ("propose without mutation", anchored (t' "propose" []))
+                               , ("leave with a member", anchored (t' "leave" ["member" .= tB]))
                                , ("leave with an extra key", anchored (t' "leave" ["x" .= (1 :: Int)]))
                                ,
                                    ( "add in a genesis-shaped anchor"
-                                   , object ["payload" .= memberPayload "add" tC]
+                                   , object
+                                        ["payload" .= memberPayload "add" tC, "time" .= testTime]
                                    )
                                ,
                                    ( "add without prev"
                                    , object
-                                        ["group" .= tGroup, "payload" .= memberPayload "add" tC]
+                                        [ "group" .= tGroup
+                                        , "payload" .= memberPayload "add" tC
+                                        , "time" .= testTime
+                                        ]
                                    )
                                ]
                 in  conjoin $
@@ -303,7 +337,11 @@ spec = describe "KelGroups.Group (membership rule)" $
                 in  case decodeAction se of
                         Left r -> counterexample (show r) False
                         Right a ->
-                            membershipOk (const True) (Roster [tB] [tA]) a
+                            membershipOk
+                                clockSkew
+                                (const True)
+                                emptyGroup{groupRoster = Roster [tB] [tA]}
+                                (moveOf a)
                                 === Left TargetNotMember
 
         modifyMaxSuccess (const 100) $ do
@@ -349,7 +387,13 @@ hostedIn w x = Map.member x (hostedKels (wHosted w))
 expected :: World -> Text -> Text -> Intent -> Maybe GroupRefusal
 expected w g s i = case i of
     IGenesis -> Nothing
-    _ -> d4 (hostedIn w) s i (Map.findWithDefault empty g (rosters w))
+    _ ->
+        d4
+            (hostedIn w)
+            s
+            i
+            (Map.findWithDefault empty g (rosters w))
+            (openOf g w)
   where
     empty = (Set.empty, Set.empty)
 
@@ -378,8 +422,17 @@ rosterStep Step{..} = case stOp of
         Right () ->
             let before = rosters stBefore
                 prior = Map.findWithDefault (Set.empty, Set.empty) opGroup before
-            in  rosters stAfter
-                    === Map.insert opGroup (r2 opSigner opIntent prior) before
+                actionId = eventDigest (event (last (wLog stAfter)))
+                (roster', open') =
+                    oracle
+                        actionId
+                        opSigner
+                        opIntent
+                        (prior, openOf opGroup stBefore)
+            in  conjoin
+                    [ rosters stAfter === Map.insert opGroup roster' before
+                    , openOf opGroup stAfter === open'
+                    ]
 
 orderStep :: Step -> Property
 orderStep Step{..} = case stOp of
@@ -408,6 +461,7 @@ coverRun steps =
                     , AlreadyAdmin
                     , TargetNotAdmin
                     , LastAdmin
+                    , OwnProposal
                     ]
                ]
         )
@@ -420,6 +474,7 @@ coverRun steps =
         , ("revoke", \case IRevoke _ -> True; _ -> False)
         , ("leave", \case ILeave -> True; _ -> False)
         , ("app", \case IApp _ -> True; _ -> False)
+        , ("approve", \case IApprove _ -> True; _ -> False)
         ]
     admittedOf f Step{stOp} = case stOp of
         ActOp{opIntent, opResult = Right ()} -> f opIntent

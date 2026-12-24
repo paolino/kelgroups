@@ -31,6 +31,7 @@ import GroupFixtures
     , genNumericData
     , genesisAnchor
     , genesisOf
+    , genesisPayload
     , respellNumbers
     )
 import GroupSpec (Scene (..), genScene)
@@ -382,7 +383,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                         )
                     ,
                         ( "genesis with group and prev"
-                        , [setKey "payload" (object ["t" .= ("genesis" :: Text)]) app]
+                        , [setKey "payload" genesisPayload app]
                         )
                     ]
                 (rot, _) = rotateChain n1 scMember

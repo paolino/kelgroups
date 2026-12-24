@@ -27,6 +27,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import GroupFixtures
     ( actWith
+    , admitNow
     , anchoredOf
     , appAnchor
     , appOf
@@ -35,13 +36,14 @@ import GroupFixtures
     , genMember
     , genesisAnchor
     , genesisOf
+    , genesisPayload
+    , testTime
     )
 import KelGroups.Group
     ( Admission (..)
     , GroupRefusal (..)
     , Hosted (..)
     , Roster (..)
-    , admit
     , chainActions
     , roster
     )
@@ -130,7 +132,7 @@ hostedOf chs =
 
 -- | Admit actions one after the other.
 admitAll :: Hosted -> [SignedEvent] -> Either GroupRefusal Hosted
-admitAll = foldM (\h se -> fst <$> admit h se)
+admitAll = foldM (\h se -> fst <$> admitNow h se)
 
 -- | The state the scene's setup reaches; a refusal fails the property.
 withScene :: Scene -> (Hosted -> Property) -> Property
@@ -186,7 +188,7 @@ spec = describe "KelGroups.Group (admission rule)" $
                 let (g, a1) = genesisOf a0
                     d = eventDigest (event g)
                     h0 = hostedOf [a0, b]
-                in  case admit h0 g of
+                in  case admitNow h0 g of
                         Left r -> counterexample (show r) False
                         Right (h1, adm) ->
                             let ch = Map.lookup d (hostedChains h1)
@@ -221,13 +223,13 @@ spec = describe "KelGroups.Group (admission rule)" $
             $ \(a0, b) ->
                 let (g, _) = genesisOf a0
                     h0 = hostedOf [a0, b]
-                in  case admit h0 g of
+                in  case admitNow h0 g of
                         Left r -> counterexample ("control refused: " <> show r) False
                         Right (h1, _) ->
                             -- the chain exists, the KEL is back before the genesis:
                             -- only the chain condition can refuse
                             refusedWith GroupExists $
-                                admit h1{hostedKels = hostedKels h0} g
+                                admitNow h1{hostedKels = hostedKels h0} g
 
         prop
             "INV-39-MEMBER: an action by a hosted non-member with \
@@ -237,8 +239,8 @@ spec = describe "KelGroups.Group (admission rule)" $
                 let (byOther, _) = appOf scGroup scHead d scOther
                     (byMember, _) = appOf scGroup scHead d scMember
                 in  conjoin
-                        [ refusedWith NotAMember (admit h byOther)
-                        , admitted (admit h byMember)
+                        [ refusedWith NotAMember (admitNow h byOther)
+                        , admitted (admitNow h byMember)
                         ]
 
         prop
@@ -259,10 +261,10 @@ spec = describe "KelGroups.Group (admission rule)" $
                     (noGroup, _) = appOf stale scHead d scMember
                     (legit, _) = appOf scGroup scHead d scMember
                 in  conjoin
-                        [ refusedWith (KelRefused NotTipSuccessor) (admit h staleP)
-                        , refusedWith PrevNotHead (admit h staleHead)
-                        , refusedWith NoSuchGroup (admit h noGroup)
-                        , admitted (admit h legit)
+                        [ refusedWith (KelRefused NotTipSuccessor) (admitNow h staleP)
+                        , refusedWith PrevNotHead (admitNow h staleHead)
+                        , refusedWith NoSuchGroup (admitNow h noGroup)
+                        , admitted (admitNow h legit)
                         ]
 
         prop
@@ -299,14 +301,14 @@ spec = describe "KelGroups.Group (admission rule)" $
                         "p" -> KelRefused NotTipSuccessor
                         _ -> KelRefused InvalidSignatures
                 in  conjoin $
-                        admitted (admit h legit)
+                        admitted (admitNow h legit)
                             : concat
                                 [ [ counterexample (what <> ", d as signed") $
                                         refusedWith (KelRefused SaidMismatch) $
-                                            admit h (asSigned f)
+                                            admitNow h (asSigned f)
                                   , counterexample (what <> ", d recomputed") $
                                         refusedWith (expectRecomputed what) $
-                                            admit h (recomputed f)
+                                            admitNow h (recomputed f)
                                   ]
                                 | (what, f) <- alterations
                                 ]
@@ -319,7 +321,7 @@ spec = describe "KelGroups.Group (admission rule)" $
                 let app = appAnchor scGroup scHead d
                     genesisWith kvs =
                         object $
-                            ("payload" .= object ["t" .= ("genesis" :: Text)]) : kvs
+                            ("payload" .= genesisPayload) : ("time" .= testTime) : kvs
                     shapes =
                         [ ("no anchor", [])
                         , ("two anchors", [app, app])
@@ -351,11 +353,17 @@ spec = describe "KelGroups.Group (admission rule)" $
                             )
                         ,
                             ( "app without prev"
-                            , [object ["group" .= scGroup, "payload" .= appPayload d]]
+                            ,
+                                [ object
+                                    ["group" .= scGroup, "payload" .= appPayload d, "time" .= testTime]
+                                ]
                             )
                         ,
                             ( "app without group"
-                            , [object ["prev" .= scHead, "payload" .= appPayload d]]
+                            ,
+                                [ object
+                                    ["prev" .= scHead, "payload" .= appPayload d, "time" .= testTime]
+                                ]
                             )
                         , ("group not a string", [setKey "group" (Number 1) app])
                         ]
@@ -366,10 +374,10 @@ spec = describe "KelGroups.Group (admission rule)" $
                 in  conjoin $
                         [ counterexample what $
                             property $
-                                notAGroupAction (admit h (fst (actWith as scMember)))
+                                notAGroupAction (admitNow h (fst (actWith as scMember)))
                         | (what, as) <- shapes
                         ]
-                            <> [ refusedWith (KelRefused (UnexpectedEventKind Rot)) (admit h rot)
-                               , refusedWith (KelRefused (UnexpectedEventKind Icp)) (admit h fresh)
-                               , admitted (admit h (fst (actWith [app] scMember)))
+                            <> [ refusedWith (KelRefused (UnexpectedEventKind Rot)) (admitNow h rot)
+                               , refusedWith (KelRefused (UnexpectedEventKind Icp)) (admitNow h fresh)
+                               , admitted (admitNow h (fst (actWith [app] scMember)))
                                ]

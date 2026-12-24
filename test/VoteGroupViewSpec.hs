@@ -19,7 +19,17 @@ import KelGroups.Group (Roster (Roster), roster)
 import KelGroups.Group qualified as Group
 import KelGroups.GroupView (groupView)
 import KelGroups.GroupView qualified as GV
-import KelGroups.Vote.State (franchise, franchiseSize, isResponsabile)
+import KelGroups.Vote.State
+    ( Question (..)
+    , franchise
+    , franchiseSize
+    , isResponsabile
+    , verdictOf
+    )
+import KelGroups.Vote.Types
+    ( QuestionKind (..)
+    , Verdict (..)
+    )
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -32,6 +42,10 @@ import Test.QuickCheck
     , (.&&.)
     , (===)
     )
+
+-- | The view of a roster with every member present.
+viewFrom :: Roster -> GV.GroupView
+viewFrom (Roster ms as) = groupView ms as ms
 
 genShuffledRoster :: Gen Roster
 genShuffledRoster = do
@@ -56,11 +70,11 @@ spec = describe "Vote group view" $ do
         modifyMaxSuccess (const 20) $ do
             prop "the franchise is the roster's admins, in its order" $
                 forAll genTeam $ \t -> withRoster t $ \r ->
-                    franchise (groupView r) === Group.admins r
+                    franchise (viewFrom r) === Group.admins r
 
             prop "view membership and admin standing agree with the roster" $
                 forAll genTeam $ \t -> withRoster t $ \r ->
-                    let v = groupView r
+                    let v = viewFrom r
                         probes = [tA t, tE t, tB t, tD t, tC t, tU t]
                     in  map (`GV.isMember` v) probes
                             === map (`elem` Group.members r) probes
@@ -69,17 +83,17 @@ spec = describe "Vote group view" $ do
 
             prop "the admin count is the number of roster admins" $
                 forAll genTeam $ \t -> withRoster t $ \r ->
-                    toInteger (GV.adminCount (groupView r))
+                    toInteger (GV.adminCount (viewFrom r))
                         === toInteger (length (Group.admins r))
 
     describe "over rosters of any order" $ do
         prop "the admins keep the roster's own order" $
             forAll genShuffledRoster $ \r ->
-                GV.admins (groupView r) === Group.admins r
+                GV.admins (viewFrom r) === Group.admins r
 
         prop "an admin is a member holding the admin grant" $
             forAll genShuffledRoster $ \r ->
-                let v = groupView r
+                let v = viewFrom r
                 in  and
                         [ GV.isAdmin k v
                             == (k `elem` Group.members r && k `elem` Group.admins r)
@@ -88,12 +102,12 @@ spec = describe "Vote group view" $ do
 
         prop "the franchise size is the admin count" $
             forAll genShuffledRoster $ \r ->
-                let v = groupView r
+                let v = viewFrom r
                 in  franchiseSize v === GV.adminCount v
 
         prop "responsabile is admin standing, never mere membership" $
             forAll genShuffledRoster $ \r ->
-                let v = groupView r
+                let v = viewFrom r
                 in  and
                         [ isResponsabile k v == GV.isAdmin k v
                         | k <- ["a", "b", "c", "d", "e", "o", "s"]
@@ -101,19 +115,52 @@ spec = describe "Vote group view" $ do
 
     describe "an inconsistent roster" $ do
         it "an admin who is not a member is not an admin of the view" $ do
-            let v = groupView (Roster ["a"] ["a", "ghost"])
+            let v = viewFrom (Roster ["a"] ["a", "ghost"])
             GV.isAdmin "ghost" v `shouldBe` False
             GV.isMember "ghost" v `shouldBe` False
             GV.admins v `shouldBe` ["a"]
             GV.adminCount v `shouldBe` 1
 
         it "a member without the grant is a member and no admin" $ do
-            let v = groupView (Roster ["a", "b"] ["a"])
+            let v = viewFrom (Roster ["a", "b"] ["a"])
             GV.isMember "b" v `shouldBe` True
             GV.isAdmin "b" v `shouldBe` False
 
         it "the empty roster has no member, no admin, no franchise" $ do
-            let v = groupView (Roster [] [])
+            let v = viewFrom (Roster [] [])
             GV.admins v `shouldBe` []
             GV.adminCount v `shouldBe` 0
             GV.isMember "a" v `shouldBe` False
+
+    describe "a silent admin" $ do
+        let everyone = groupView three three three
+            three = ["a", "b", "c"]
+            silentB = groupView three three ["a", "c"]
+            majorityOf n = n `div` 2 + 1
+            question = Question Collective "a"
+            verdict = verdictOf majorityOf
+
+        it "keeps the status and loses the franchise" $ do
+            GV.hasAdmin "b" silentB `shouldBe` True
+            GV.isAdmin "b" silentB `shouldBe` False
+            GV.admins silentB `shouldBe` ["a", "c"]
+            GV.adminCount silentB `shouldBe` 2
+            GV.silentAdmins silentB `shouldBe` ["b"]
+            GV.members silentB `shouldBe` three
+
+        it "has a ballot that is not read, on either side" $ do
+            verdict silentB (question ["a", "b"] []) `shouldBe` Open
+            verdict silentB (question [] ["a", "b"]) `shouldBe` Open
+            verdict silentB (Question (Permission "b") "a" ["b"] [])
+                `shouldBe` Open
+
+        it "has a ballot that counts again when it returns" $ do
+            verdict everyone (question ["a", "b"] []) `shouldBe` Positive
+            verdict everyone (question [] ["a", "b"]) `shouldBe` Negative
+
+        it "leaves every question open while every admin is silent" $
+            verdictOf
+                (const 0)
+                (groupView three three [])
+                (question [] [])
+                `shouldBe` Open

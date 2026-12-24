@@ -105,18 +105,18 @@ import Test.QuickCheck
     )
 
 -- | The member KELs of a database file, open for the action.
-withKels :: FilePath -> (Connection -> MemberKels -> IO a) -> IO a
+withKels :: FilePath -> (Connection -> MemberKels () -> IO a) -> IO a
 withKels path act =
     MKS.withKels path $ \kels -> withConnection path $ \c -> act c kels
 
 -- | Host member KELs; a refusal fails the setup.
-hostAll :: MemberKels -> [SignedEvent] -> IO ()
+hostAll :: MemberKels () -> [SignedEvent] -> IO ()
 hostAll kels ses = forM_ ses $ \se -> do
     r <- submitMemberEvent kels se
     either (fail . ("setup refused: " <>) . show) (const (pure ())) r
 
 -- | Admit an action; a refusal fails the setup.
-admitOk :: MemberKels -> SignedEvent -> IO Admission
+admitOk :: MemberKels () -> SignedEvent -> IO Admission
 admitOk kels se =
     admitAction kels se
         >>= either (fail . ("setup refused: " <>) . show) pure
@@ -124,14 +124,14 @@ admitOk kels se =
 digestOf :: SignedEvent -> Text
 digestOf = eventDigest . event
 
-tipOf :: MemberKels -> Text -> IO (Maybe Text)
+tipOf :: MemberKels () -> Text -> IO (Maybe Text)
 tipOf kels pfx = fmap Kel.tip <$> lookupMemberKel kels pfx
 
-headOf :: MemberKels -> Text -> IO (Maybe Text)
+headOf :: MemberKels () -> Text -> IO (Maybe Text)
 headOf kels g = fmap Group.head <$> lookupChain kels g
 
 -- | The signed events of a group's chain, genesis first.
-chainOf :: MemberKels -> Text -> IO (Maybe [SignedEvent])
+chainOf :: MemberKels () -> Text -> IO (Maybe [SignedEvent])
 chainOf kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 
 -- | The single table a fresh database gets from 'openMemberKels'.
@@ -163,7 +163,7 @@ insertRow c table SignedEvent{event, signatures} =
         )
 
 -- | Host the scene's members and admit its setup actions.
-stage :: MemberKels -> Scene -> IO ()
+stage :: MemberKels () -> Scene -> IO ()
 stage kels Scene{..} = do
     hostAll kels (concatMap chEvents scStart)
     mapM_ (admitOk kels) scSetup

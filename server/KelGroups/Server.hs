@@ -11,7 +11,8 @@ WAI application over the member KEL store: @POST /kel@ and
 whole KEL, or the events after a sequence number), @POST /actions@
 admits group actions and @GET /groups/<gid>@ answers the group
 index: its head and the KEL tips of everyone who signed an action of
-the group or was added to it. The reads are not evidence; a client
+the group or was added to it, and the group as of its last action.
+The reads are not evidence; a client
 re-checks every event it fetches. Every refusal answers its status and
 @{"error": <class>, "detail": <text>}@ and stores nothing.
 -}
@@ -19,16 +20,34 @@ module KelGroups.Server
     ( kelApp
     ) where
 
-import Data.Aeson (eitherDecode, encode, object, (.=))
+import Data.Aeson
+    ( Value (..)
+    , eitherDecode
+    , encode
+    , object
+    , (.=)
+    )
 import Data.Aeson.Encoding qualified as Encoding
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import KelGroups.App (AppRefusal (..))
 import KelGroups.Group
     ( Admission (..)
+    , Config (..)
+    , Group (..)
     , GroupIndex (..)
     , GroupRefusal (..)
+    , Mutation (..)
+    , Payload (..)
+    , Proposal (..)
+    , Roster (..)
+    , ThresholdRule (..)
+    , encodePayload
+    , silentMembers
     )
 import KelGroups.Kel
     ( KelRefusal (..)
@@ -41,7 +60,7 @@ import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , admitAction
-    , lookupGroup
+    , lookupIndexed
     , lookupMemberKel
     , submitMemberEvent
     )
@@ -77,7 +96,7 @@ group action admission, @POST /actions@, and the group index,
 HEAD is passed to the optional fallback application (the static
 client files); any other unmatched request answers 404.
 -}
-kelApp :: MemberKels -> Maybe Application -> Application
+kelApp :: MemberKels s -> Maybe Application -> Application
 kelApp kels mFallback req respond =
     case (requestMethod req, pathInfo req) of
         ("POST", ["kel"]) -> handlePostKel kels req respond
@@ -105,7 +124,7 @@ kelApp kels mFallback req respond =
 sequence number and digest of the accepted event; otherwise the
 refusal status of 'refusalStatus', nothing stored.
 -}
-handlePostKel :: MemberKels -> Application
+handlePostKel :: MemberKels s -> Application
 handlePostKel kels req respond = do
     body <- strictRequestBody req
     case eitherDecode body >>= decodeSignedEvent of
@@ -135,7 +154,11 @@ checked before the lookup; 404 if unhosted. Other query keys are
 ignored.
 -}
 handleGetKel
-    :: MemberKels -> Text -> Request -> (Response -> IO b) -> IO b
+    :: MemberKels s
+    -> Text
+    -> Request
+    -> (Response -> IO b)
+    -> IO b
 handleGetKel kels pfx req respond =
     case traverse canonicalSn (lookup "after" (queryString req)) of
         Nothing ->
@@ -180,29 +203,75 @@ canonicalSn mv = do
 -- GET /groups/<gid>
 -- --------------------------------------------------------
 
-{- | The group index: 200 with the head and, sorted by prefix, every
-signer of an action of the group and every identity added to it with
-its KEL tip; 404 @noSuchGroup@ for an id that is no group.
+{- | The group index and what a client must know before signing: 200
+with the head; sorted by prefix, every signer of an action of the
+group and every identity added to it with its KEL tip; and the group
+as of its last action: members, admins, who is silent, the settings,
+the open proposals with their deadlines and the time of that action.
+404 @noSuchGroup@ for an id that is no group.
 -}
-handleGetGroup :: MemberKels -> Text -> (Response -> IO b) -> IO b
+handleGetGroup
+    :: MemberKels s -> Text -> (Response -> IO b) -> IO b
 handleGetGroup kels g respond = do
-    mindex <- lookupGroup kels g
-    respond $ case mindex of
+    found <- lookupIndexed kels g
+    respond $ case found of
         Nothing ->
             refusalResponse
                 (groupRefusalStatus NoSuchGroup)
                 (groupRefusalName NoSuchGroup)
                 (T.pack (show NoSuchGroup))
-        Just GroupIndex{indexHead, indexKels} ->
+        Just (GroupIndex{indexHead, indexKels}, group) ->
             responseLBS status200 jsonHeaders $
                 encode $
-                    object
+                    object $
                         [ "head" .= indexHead
                         , "kels"
                             .= [ object ["prefix" .= pfx, "tip" .= t]
                                | (pfx, t) <- indexKels
                                ]
                         ]
+                            <> groupFields group
+
+groupFields :: Group -> [Pair]
+groupFields
+    group@Group{groupRoster, config, proposals, lastTime} =
+        [ "members" .= members groupRoster
+        , "admins" .= admins groupRoster
+        , "silent" .= silentMembers group
+        , "settings" .= settings config
+        , "proposals" .= map proposal proposals
+        , "time" .= lastTime
+        ]
+      where
+        settings Config{silence, wait, threshold} =
+            object
+                [ "silence" .= silence
+                , "wait" .= wait
+                , "threshold" .= rule threshold
+                ]
+        rule = \case
+            AtLeast n d -> ruled "atLeast" n d
+            MoreThan n d -> ruled "moreThan" n d
+        ruled t n d =
+            object
+                ["t" .= (t :: Text), "num" .= n, "den" .= d]
+        proposal Proposal{proposalId, proposer, mutation, approvals, due} =
+            object
+                [ "id" .= proposalId
+                , "proposer" .= proposer
+                , "mutation" .= mutationOf mutation
+                , "approvals" .= approvals
+                , "due" .= due
+                ]
+
+{- | The wire form of a mutation, as in the anchor of the action that
+proposed it.
+-}
+mutationOf :: Mutation -> Value
+mutationOf m = case encodePayload (Propose m) of
+    Object o
+        | Just inner <- KeyMap.lookup "mutation" o -> inner
+    other -> other
 
 -- --------------------------------------------------------
 -- POST /actions
@@ -213,7 +282,7 @@ handleGetGroup kels g respond = do
 event's sequence number, also for an identical retry; otherwise the
 refusal status of 'groupRefusalStatus', nothing stored.
 -}
-handlePostAction :: MemberKels -> Application
+handlePostAction :: MemberKels s -> Application
 handlePostAction kels req respond = do
     body <- strictRequestBody req
     case eitherDecode body >>= decodeSignedEvent of
@@ -226,7 +295,7 @@ handlePostAction kels req respond = do
                     refusalResponse
                         (groupRefusalStatus refusal)
                         (groupRefusalName refusal)
-                        (T.pack (show refusal))
+                        (groupRefusalDetail refusal)
                 Right adm ->
                     responseLBS status200 jsonHeaders $
                         encode $
@@ -246,6 +315,10 @@ groupRefusalStatus = \case
     NotAMember -> status403
     PrevNotHead -> status409
     GroupExists -> status409
+    TimeBeforeLast -> status409
+    TimeAhead -> status422
+    TimeTooOld -> status422
+    InvalidConfig -> status422
     NotAnAdmin -> status403
     MemberNotHosted -> status404
     AlreadyMember -> status409
@@ -253,8 +326,16 @@ groupRefusalStatus = \case
     AlreadyAdmin -> status409
     TargetNotAdmin -> status409
     LastAdmin -> status409
+    NoSuchProposal -> status404
+    AlreadyApproved -> status409
+    OwnProposal -> status403
+    AdminPresent -> status409
+    CandidateSilent -> status409
+    ApplicationRefused _ -> status422
 
--- | Stable machine-readable name of a group action refusal.
+{- | Stable machine-readable name of a group action refusal; the
+application names its own.
+-}
 groupRefusalName :: GroupRefusal -> Text
 groupRefusalName = \case
     NotAGroupAction _ -> "notAGroupAction"
@@ -263,6 +344,10 @@ groupRefusalName = \case
     NotAMember -> "notAMember"
     PrevNotHead -> "prevNotHead"
     GroupExists -> "groupExists"
+    TimeBeforeLast -> "timeBeforeLast"
+    TimeAhead -> "timeAhead"
+    TimeTooOld -> "timeTooOld"
+    InvalidConfig -> "invalidConfig"
     NotAnAdmin -> "notAnAdmin"
     MemberNotHosted -> "memberNotHosted"
     AlreadyMember -> "alreadyMember"
@@ -270,6 +355,18 @@ groupRefusalName = \case
     AlreadyAdmin -> "alreadyAdmin"
     TargetNotAdmin -> "targetNotAdmin"
     LastAdmin -> "lastAdmin"
+    NoSuchProposal -> "noSuchProposal"
+    AlreadyApproved -> "alreadyApproved"
+    OwnProposal -> "ownProposal"
+    AdminPresent -> "adminPresent"
+    CandidateSilent -> "candidateSilent"
+    ApplicationRefused r -> refusalClass r
+
+-- | What the refusal answers as its detail.
+groupRefusalDetail :: GroupRefusal -> Text
+groupRefusalDetail = \case
+    ApplicationRefused r -> refusalDetail r
+    other -> T.pack (show other)
 
 -- | HTTP status of a refusal (data model D4).
 refusalStatus :: KelRefusal -> Status

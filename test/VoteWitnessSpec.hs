@@ -15,7 +15,6 @@ module VoteWitnessSpec
     ) where
 
 import Data.Text (Text)
-import KelGroups.Group (Roster (Roster))
 import KelGroups.GroupView (groupView)
 import KelGroups.Vote.Event (VoteEvent (..))
 import KelGroups.Vote.Fold
@@ -510,6 +509,6 @@ spec = describe "Vote Lean witnesses" $ do
                 )
                 `shouldBe` Just (Question Collective "a" [] [])
         it "a projected roster view is the franchise the fold reads" $ do
-            let view = groupView (Roster ["a", "b", "o"] ["a", "b"])
+            let view = groupView ["a", "b", "o"] ["a", "b"] ["a", "b", "o"]
                 gs = foldVote legacyThreshold view [vOpen "a" "q", vCast "o" "q" Assent]
             lookupQuestion "q" gs `shouldBe` Just (Question Collective "a" [] [])

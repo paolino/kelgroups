@@ -108,13 +108,17 @@ policyThreshold = \case
 -- Views
 -- --------------------------------------------------------
 
+-- | The view of members and admins with everyone present.
+presentView :: [Text] -> [Text] -> GroupView
+presentView ms as = groupView ms as ms
+
 -- | The listed keys as admin members, in this order.
 viewOf :: [Text] -> GroupView
-viewOf ks = groupView (Roster ks ks)
+viewOf ks = presentView ks ks
 
 -- | Admins first, then members without an admin role.
 viewOfMixed :: [Text] -> [Text] -> GroupView
-viewOfMixed as os = groupView (Roster (as <> os) as)
+viewOfMixed as os = presentView (as <> os) as
 
 oneAdminView
     , threeAdminView
@@ -257,7 +261,7 @@ genRoster = do
     pure (Roster (as <> os) as)
 
 genView :: Gen GroupView
-genView = groupView <$> genRoster
+genView = (\(Roster ms as) -> presentView ms as) <$> genRoster
 
 genPolicy :: Gen Policy
 genPolicy =

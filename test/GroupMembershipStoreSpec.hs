@@ -62,7 +62,7 @@ import Test.QuickCheck
     )
 
 -- | Submit a world's log in order; a refusal fails the setup.
-replay :: MemberKels -> World -> IO ()
+replay :: MemberKels () -> World -> IO ()
 replay kels w = forM_ (wLog w) $ \se -> case event se of
     Interaction{} ->
         admitAction kels se >>= either (setup se) (const (pure ()))
@@ -71,7 +71,7 @@ replay kels w = forM_ (wLog w) $ \se -> case event se of
     setup se r = fail ("setup refused " <> show (event se) <> ": " <> show r)
 
 -- | Signed events of a group chain in the store.
-storedChain :: MemberKels -> Text -> IO (Maybe [SignedEvent])
+storedChain :: MemberKels () -> Text -> IO (Maybe [SignedEvent])
 storedChain kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 
 -- | Signed events of a group chain in a world.

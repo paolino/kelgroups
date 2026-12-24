@@ -23,7 +23,13 @@ module KelGroups.Vote.State
     ) where
 
 import Data.Text (Text)
-import KelGroups.GroupView (GroupView, adminCount, admins, isAdmin)
+import KelGroups.GroupView
+    ( GroupView
+    , adminCount
+    , admins
+    , isAdmin
+    , silentAdmins
+    )
 import KelGroups.Vote.Types
     ( ClosureCause (..)
     , QuestionId
@@ -102,21 +108,32 @@ sides: recorded assents against it, then recorded dissents against the
 same count, then open. A permission question's verdict never consults
 the threshold or a tally count: the designee's recorded assent makes
 it positive, their recorded dissent negative, absence of both open.
+
+The ballots of an admin who is currently silent are not read, on
+either side; they count again when that admin returns. Ballots of
+people who left are read as before. While every admin is silent a
+collective question stays open, whatever the threshold gives for
+zero.
 -}
 verdictOf :: Threshold -> GroupView -> Question -> Verdict
 verdictOf threshold view question = case questionKind question of
     Collective
+        | allSilent -> Open
         | count (questionAssents question) >= required -> Positive
         | count (questionDissents question) >= required -> Negative
         | otherwise -> Open
       where
         required = threshold (franchiseSize view)
         count :: [Text] -> Natural
-        count = fromIntegral . length
+        count = fromIntegral . length . heard
     Permission designee
-        | designee `elem` questionAssents question -> Positive
-        | designee `elem` questionDissents question -> Negative
+        | designee `elem` heard (questionAssents question) -> Positive
+        | designee `elem` heard (questionDissents question) -> Negative
         | otherwise -> Open
+  where
+    heard = filter (`notElem` silentAdmins view)
+    allSilent =
+        franchiseSize view == 0 && not (null (silentAdmins view))
 
 -- | The open question with the given id, if any; the first of its id.
 lookupQuestion :: QuestionId -> VoteState -> Maybe Question
