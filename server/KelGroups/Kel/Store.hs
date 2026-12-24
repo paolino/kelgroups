@@ -43,6 +43,7 @@ module KelGroups.Kel.Store
     , lookupGroup
     , lookupIndexed
     , lookupApplication
+    , hostedNow
     ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
@@ -265,6 +266,12 @@ admitAction
                         admittedStep
                         before
             pure ((admittedState, Map.insert g after apps), admission)
+
+{- | The hosted KELs and chains as committed now, one consistent state
+to decide and answer a read from.
+-}
+hostedNow :: MemberKels s -> IO Hosted
+hostedNow MemberKels{mksState} = fst <$> readTVarIO mksState
 
 -- | The hosted KEL of a prefix.
 lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)

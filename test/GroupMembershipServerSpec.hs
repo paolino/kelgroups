@@ -55,7 +55,6 @@ import Keri.Kel (SignedEvent (..))
 import MemberKelServerSpec
     ( Srv (..)
     , fetched
-    , getKel
     , postKel
     , refused
     , request
@@ -65,6 +64,7 @@ import MemberKelStoreSpec qualified as MKS
 import Network.HTTP.Client qualified as HC
 import Network.Wai (Application)
 import Network.Wai.Handler.Warp qualified as Warp
+import ServerFixtures (storedKel, testAccess)
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -93,8 +93,12 @@ withSrvBy
 withSrvBy serve k = withDb $ \path -> MKS.withKels path $ \kels -> do
     mgr <- HC.newManager HC.defaultManagerSettings
     serve
-        (pure (kelApp kels Nothing))
-        (\port -> k path Srv{srvPort = port, srvMgr = mgr})
+        (kelApp <$> testAccess <*> pure kels <*> pure Nothing)
+        ( \port ->
+            k
+                path
+                Srv{srvPort = port, srvMgr = mgr, srvStored = lookupMemberKel kels}
+        )
 
 -- | POST /actions with the wire form of a signed event.
 postAction :: Srv -> SignedEvent -> IO (Int, Value)
@@ -125,7 +129,7 @@ admitted g se r = r === (200, admittedBody g se)
 
 -- | The KEL of a prefix as GET /kel returns it.
 kelOf :: Srv -> Text -> IO (Int, Either String [SignedEvent])
-kelOf srv pfx = fmap fetched <$> getKel srv pfx
+kelOf srv pfx = fmap fetched <$> storedKel srv pfx
 
 -- | A refused action stored nothing: the signer's KEL is as hosted.
 unchanged :: Srv -> World -> Text -> IO Property
