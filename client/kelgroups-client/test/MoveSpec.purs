@@ -1,7 +1,7 @@
 -- | A group that moves to another server, and the copy that starts it
 -- | there: the address, the vote, what a view says of a server that the
 -- | group has left, and the reading of a file.
-module Test.MoveSpec (checks) where
+module Test.MoveSpec (checks, movedBy) where
 
 import Prelude
 

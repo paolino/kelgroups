@@ -43,7 +43,6 @@ import Keri.Event
   , RotationData
   , eventPrefix
   )
-import Keri.Event.Inception (mkInception)
 import Keri.Event.Rotation (mkRotation)
 import Keri.Kel (SignedEvent)
 import Test.Check (Part, check, property)
@@ -57,6 +56,7 @@ import Test.Fixtures
   , genesisAnchor
   , testTime
   , incept
+  , lastEvent
   , interact
   , pubKey
   , resaid
@@ -116,14 +116,8 @@ genTarget kind n t = case kind of
     cur <- genKeysN n t
     nxt <- genKeysN n t
     let
-      e = mkInception
-        { keys: map pubKey cur.pairs
-        , signingThreshold: cur.threshold
-        , nextKeys: map commit nxt.pairs
-        , nextThreshold: nxt.threshold
-        , config: []
-        , anchors: []
-        }
+      -- a founder's inception
+      e = (lastEvent (incept cur nxt)).event
     pure { before: [], prefix: eventPrefix e, event: e, pairs: cur.pairs, tip: "", sn: -1 }
   Rot -> do
     id <- genIdentN n t
@@ -234,11 +228,10 @@ notAGroupAction anchors = do
   let
     Tuple genesis a1 = interact [ genesisAnchor ] (incept cur nxt)
     Tuple bad a2 = interact anchors a1
-    g = digestOf genesis
   pure case validateKel a2.events of
     Left r -> Failed ("KEL refused before replay: " <> show r)
     Right kel ->
-      map (const unit) (replayGroup g g (Map.singleton a2.prefix kel))
+      map (const unit) (replayGroup a2.prefix (digestOf genesis) (Map.singleton a2.prefix kel))
         === Left (KelInvalid { prefix: a2.prefix, s: snOf bad, reason: "notAGroupAction" })
 
 obj :: Array (Tuple String Json) -> Json

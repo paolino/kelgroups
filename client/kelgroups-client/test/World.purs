@@ -27,7 +27,6 @@ module Test.World
   , Team
   , genRun
   , Pair
-  , foundAlso
   , onOne
   , onTwo
   , genPair
@@ -60,6 +59,7 @@ import Test.Fixtures
   , grantM
   , incept
   , interact
+  , joining
   , leaveP
   , proposeP
   , removeM
@@ -104,14 +104,14 @@ foundAt :: BigInt -> Ident -> Array Ident -> World
 foundAt time founder others =
   let
     Tuple se founder' = interact [ genesisAnchorAt time ] founder
-    g = digestOf se
+    g = founder.prefix
   in
     { ids: Map.fromFoldable
         (map (\i -> Tuple i.prefix i) (Array.cons founder' others))
     , group: g
     , time
-    , head: g
-    , log: [ { signer: founder.prefix, digest: g, event: se } ]
+    , head: digestOf se
+    , log: [ { signer: founder.prefix, digest: digestOf se, event: se } ]
     , members: Set.singleton founder.prefix
     , admins: Set.singleton founder.prefix
     }
@@ -224,9 +224,9 @@ genTeam = genTeamAt testTime
 genTeamAt :: BigInt -> Gen Team
 genTeamAt time = do
   a <- incept <$> genKeys <*> genKeys
-  b <- incept <$> genKeys <*> genKeys
-  c <- incept <$> genKeys <*> genKeys
-  u <- incept <$> genKeys <*> genKeys
+  b <- joining a.prefix <$> genKeys <*> genKeys
+  c <- joining a.prefix <$> genKeys <*> genKeys
+  u <- joining a.prefix <$> genKeys <*> genKeys
   let w = act a.prefix (IAdd b.prefix) (foundAt time a [ b, c, u ])
   pure { world: w, a: a.prefix, b: b.prefix, c: c.prefix, u: u.prefix }
 
@@ -241,7 +241,10 @@ genRun n w
           everyone = Array.fromFoldable (Map.keys w.ids)
           ms = Array.fromFoldable w.members
           as = Array.fromFoldable w.admins
-          nonMembers = Array.filter (\x -> not (Set.member x w.members)) everyone
+          -- only an identity made for this group can be added to it
+          nonMembers = Array.filter
+            (\x -> not (Set.member x w.members) && (_.home <$> ident x w) == Just w.group)
+            everyone
           plain = Array.filter (\x -> not (Set.member x w.admins)) ms
           guardAfter s i = guardOk (effect s i w)
           candidates = Array.concat
@@ -281,31 +284,10 @@ genRun n w
       where
       guardOk v = Set.isEmpty v.members || not (Set.isEmpty v.admins)
 
--- | Two groups over the same identities: `one` and `two` hold the same
--- | KELs, each its own group, head, log and roster.
+-- | Two groups in one set of KELs: `one` and `two` hold the same KELs,
+-- | each its own group, identities, head, log and roster. An identity
+-- | takes part in one group.
 type Pair = { one :: World, two :: World }
-
--- | A second group founded by `s` over the identities of `w`.
-foundAlso :: String -> World -> Pair
-foundAlso s w = case ident s w of
-  Nothing -> { one: w, two: w }
-  Just id ->
-    let
-      Tuple se id' = interact [ genesisAnchorAt w.time ] id
-      g = digestOf se
-      ids = Map.insert s id' w.ids
-    in
-      { one: w { ids = ids }
-      , two:
-          { ids
-          , group: g
-          , time: w.time
-          , head: g
-          , log: [ { signer: s, digest: g, event: se } ]
-          , members: Set.singleton s
-          , admins: Set.singleton s
-          }
-      }
 
 -- | Act in the first group; the second sees the same KELs after.
 onOne :: (World -> Gen World) -> Pair -> Gen Pair
@@ -319,21 +301,22 @@ onTwo f p = do
   two <- f p.two
   pure { one: p.one { ids = two.ids }, two }
 
--- | A team whose `b` founds a second group adding `a`, then `n` legal
--- | steps interleaved between the two groups.
+-- | A team and a second group, the KELs of both held together, then `n`
+-- | legal steps interleaved between the two.
 genPair :: Int -> Gen { team :: Team, pair :: Pair }
 genPair n = do
   t <- genTeam
-  let p0 = foundAlso t.b t.world
-  p1 <- onTwo (pure <<< act t.b (IAdd t.a)) p0
+  other <- genTeam
   let
+    ids = Map.union t.world.ids other.world.ids
+    p0 = { one: t.world { ids = ids }, two: other.world { ids = ids } }
     go k p
       | k <= 0 = pure p
       | otherwise = do
           side <- chooseInt 0 1
           p' <- if side == 0 then onOne (genRun 1) p else onTwo (genRun 1) p
           go (k - 1) p'
-  pair <- go n p1
+  pair <- go n p0
   pure { team: t, pair }
 
 -- | The signer of an identity: its prefix and its first current key.
