@@ -15,7 +15,7 @@ module MemberKelServerSpec
     , Srv (..)
     , request
     , postKel
-    , getKel
+    , freePort
     , hostAll
     , fetched
     , refused
@@ -32,11 +32,11 @@ import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (toLower)
 import Data.List (isInfixOf, sort)
-import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (withConnection)
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
+import KelGroups.Kel.Store (lookupMemberKel)
 import KelGroups.Server (kelApp)
 import Keri.Event
     ( Event
@@ -70,13 +70,14 @@ import MemberKelStoreSpec
     , withKels
     )
 import Network.HTTP.Client qualified as HC
-import Network.HTTP.Types (status200, status404, statusCode)
+import Network.HTTP.Types (status200, statusCode)
 import Network.Socket qualified as Socket
 import Network.Wai.Application.Static
     ( defaultFileServerSettings
     , staticApp
     )
 import Network.Wai.Handler.Warp qualified as Warp
+import ServerFixtures
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process
     ( CreateProcess (..)
@@ -106,39 +107,6 @@ import Test.QuickCheck
     , (===)
     )
 
--- | A running member KEL server on a fresh database.
-data Srv = Srv
-    { srvPort :: Warp.Port
-    , srvMgr :: HC.Manager
-    }
-
-withSrv :: (Srv -> IO a) -> IO a
-withSrv act = withDb $ \path -> withKels path $ \kels -> do
-    mgr <- HC.newManager HC.defaultManagerSettings
-    Warp.testWithApplication
-        (pure (kelApp kels Nothing))
-        (\port -> act Srv{srvPort = port, srvMgr = mgr})
-
-request
-    :: Srv -> String -> String -> Maybe LBS.ByteString -> IO (Int, Value)
-request srv method path body = do
-    req0 <-
-        HC.parseRequest $
-            "http://127.0.0.1:" <> show (srvPort srv) <> path
-    let req =
-            req0
-                { HC.method = BS8.pack method
-                , HC.requestBody =
-                    HC.RequestBodyLBS (maybe "" id body)
-                , HC.requestHeaders =
-                    [("Content-Type", "application/json")]
-                }
-    resp <- HC.httpLbs req (srvMgr srv)
-    pure
-        ( statusCode (HC.responseStatus resp)
-        , fromMaybe Null (decode (HC.responseBody resp))
-        )
-
 -- | POST /kel with the wire form of a signed event.
 postKel :: Srv -> SignedEvent -> IO (Int, Value)
 postKel srv se =
@@ -150,10 +118,6 @@ hostAll :: Srv -> [SignedEvent] -> IO ()
 hostAll srv ses = forM_ ses $ \se -> do
     (st, body) <- postKel srv se
     unless (st == 200) $ fail ("setup refused: " <> show body)
-
--- | GET /kel/<prefix>.
-getKel :: Srv -> Text -> IO (Int, Value)
-getKel srv pfx = request srv "GET" ("/kel/" <> T.unpack pfx) Nothing
 
 -- | The refusal class named by a refusal body.
 refusalClass :: Value -> Maybe Text
@@ -200,7 +164,7 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             "INV-38-ICP-NEXT/http: an inception without a next-key \
             \commitment is refused with 422 and nothing is stored"
             $ forAll ((,) <$> genKeySet <*> genKeySet)
-            $ \(cur, next) -> ioProperty $ withSrv $ \srv -> do
+            $ \(cur, next) -> ioProperty $ withServer $ \srv -> do
                 let icp = inceptionOf cur next
                     noNext =
                         signAll (ksPairs cur) . resaid $
@@ -211,9 +175,9 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
                                 icp
                     ok = signAll (ksPairs cur) icp
                 r1 <- postKel srv noNext
-                g1 <- getKel srv (eventPrefix (event noNext))
+                g1 <- storedKel srv (eventPrefix (event noNext))
                 r2 <- postKel srv ok
-                g2 <- getKel srv (eventPrefix icp)
+                g2 <- storedKel srv (eventPrefix icp)
                 pure $
                     conjoin
                         [ refused 422 "missingNextCommitment" r1
@@ -227,7 +191,7 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             \the prior commitment is refused with 422 and nothing is \
             \stored"
             $ forAll ((,,) <$> genRotChain <*> genKeySet <*> genKeyPair)
-            $ \(ch, n1, stranger) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, n1, stranger) -> ioProperty $ withServer $ \srv -> do
                 rs <- mapM (postKel srv) (chEvents ch)
                 let revealed = chNext ch
                     wrong =
@@ -244,7 +208,7 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
                                 n1
                     (good, _) = rotateChain n1 ch
                 r1 <- postKel srv bad
-                g1 <- getKel srv (chPrefix ch)
+                g1 <- storedKel srv (chPrefix ch)
                 r2 <- postKel srv good
                 pure $
                     conjoin
@@ -258,7 +222,7 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             "INV-38-OLD-KEY/http: after an accepted rotation, a rotation \
             \signed with the superseded keys is refused with 422"
             $ forAll ((,,) <$> genRotChain <*> genKeySet <*> genKeySet)
-            $ \(ch, n1, n2) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, n1, n2) -> ioProperty $ withServer $ \srv -> do
                 hostAll srv (chEvents ch)
                 let (rot1, ch1) = rotateChain n1 ch
                     forged =
@@ -271,7 +235,7 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
                                 n2
                 r1 <- postKel srv rot1
                 r2 <- postKel srv forged
-                g <- getKel srv (chPrefix ch)
+                g <- storedKel srv (chPrefix ch)
                 pure $
                     conjoin
                         [ landed rot1 r1
@@ -283,14 +247,14 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             "INV-38-IXN-ENDPOINT: an interaction submitted to POST /kel \
             \is refused with 422 and nothing is stored"
             $ forAll ((,) <$> genRotChain <*> genRotChain)
-            $ \(ch, other) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, other) -> ioProperty $ withServer $ \srv -> do
                 hostAll srv (chEvents ch)
                 let (ixn, _) = interactChain ch
                     (ixnUnhosted, _) = interactChain other
                 r1 <- postKel srv ixn
                 r2 <- postKel srv ixnUnhosted
-                g1 <- getKel srv (chPrefix ch)
-                g2 <- getKel srv (chPrefix other)
+                g1 <- storedKel srv (chPrefix ch)
+                g2 <- storedKel srv (chPrefix other)
                 pure $
                     conjoin
                         [ refused 422 "unexpectedEventKind" r1
@@ -301,27 +265,29 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
 
         prop
             "INV-38-FETCH: GET /kel/<prefix> returns exactly the hosted \
-            \events and signatures, oldest first; 404 when unhosted"
+            \events and signatures, oldest first, to the identity \
+            \itself; nothing is served for another or unhosted one"
             $ forAll ((,) <$> genRotChain <*> genRotChain)
-            $ \(ch, other) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, other) -> ioProperty $ withServer $ \srv -> do
                 rs <- mapM (postKel srv) (chEvents ch)
-                g <- getKel srv (chPrefix ch)
-                g' <- getKel srv (chPrefix other)
+                s <- signIn srv ch
+                g <- getAs srv s ("/kel/" <> T.unpack (chPrefix ch))
+                g' <- getAs srv s ("/kel/" <> T.unpack (chPrefix other))
                 pure $
                     conjoin
                         [ conjoin (zipWith landed (chEvents ch) rs)
                         , fmap fetched g === (200, Right (chEvents ch))
-                        , refused 404 "unhosted" g'
+                        , refused 403 "notYourHistory" g'
                         ]
 
         prop
             "INV-38-UNHOSTED: a rotation for an unhosted prefix is refused \
             \with 404 and nothing is stored"
             $ forAll ((,) <$> genRotChain <*> genKeySet)
-            $ \(ch, n1) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, n1) -> ioProperty $ withServer $ \srv -> do
                 let (rot, _) = rotateChain n1 ch
                 r <- postKel srv rot
-                g <- getKel srv (chPrefix ch)
+                g <- storedKel srv (chPrefix ch)
                 pure $
                     conjoin
                         [ refused 404 "unhosted" r
@@ -332,11 +298,11 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             "INV-38-HOST-ONCE: re-submitting a hosted inception is \
             \refused with 409 (http)"
             $ forAll genRotChain
-            $ \ch -> ioProperty $ withSrv $ \srv -> do
+            $ \ch -> ioProperty $ withServer $ \srv -> do
                 let icp = firstEvent ch
                 r1 <- postKel srv icp
                 r2 <- postKel srv icp
-                g <- getKel srv (chPrefix ch)
+                g <- storedKel srv (chPrefix ch)
                 pure $
                     conjoin
                         [ landed icp r1
@@ -348,13 +314,13 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             "INV-38-TIP: a rotation not extending the tip is refused \
             \with 409 (http)"
             $ forAll ((,,) <$> genRotChain <*> genKeySet <*> genKeySet)
-            $ \(ch, n1, n2) -> ioProperty $ withSrv $ \srv -> do
+            $ \(ch, n1, n2) -> ioProperty $ withServer $ \srv -> do
                 hostAll srv (chEvents ch)
                 let (rot1, ch1) = rotateChain n1 ch
                     (stale, _) = rotateChain n2 ch
                 r1 <- postKel srv rot1
                 r2 <- postKel srv stale
-                g <- getKel srv (chPrefix ch)
+                g <- storedKel srv (chPrefix ch)
                 pure $
                     conjoin
                         [ landed rot1 r1
@@ -363,12 +329,12 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
                         ]
 
         prop "a body that is not a signed event is refused with 400" $
-            forAll genRotChain $ \ch -> ioProperty $ withSrv $ \srv -> do
+            forAll genRotChain $ \ch -> ioProperty $ withServer $ \srv -> do
                 r1 <- request srv "POST" "/kel" (Just "not json")
                 r2 <-
                     request srv "POST" "/kel" $
                         Just (encode (object ["event" .= ("x" :: Text)]))
-                g <- getKel srv (chPrefix ch)
+                g <- storedKel srv (chPrefix ch)
                 pure $
                     conjoin
                         [ refused 400 "notDecodable" r1
@@ -384,7 +350,7 @@ classSpec = modifyMaxSuccess (const 10) $ do
         \stores nothing"
         $ forAll
             ((,,,) <$> genRotChain <*> genKeySet <*> genKeySet <*> genKeyPair)
-        $ \(ch, n1, other, stranger) -> ioProperty $ withSrv $ \srv -> do
+        $ \(ch, n1, other, stranger) -> ioProperty $ withServer $ \srv -> do
             rs0 <- mapM (postKel srv) (chEvents ch)
             let cur = other
                 icp = inceptionOf cur n1
@@ -465,8 +431,8 @@ classSpec = modifyMaxSuccess (const 10) $ do
                         )
                     ]
             rs <- mapM (postKel srv . snd) cases
-            g1 <- getKel srv (chPrefix ch)
-            g2 <- getKel srv (eventPrefix icp)
+            g1 <- storedKel srv (chPrefix ch)
+            g2 <- storedKel srv (eventPrefix icp)
             pure $
                 conjoin $
                     [ map fst rs0 === map (const 200) rs0
@@ -481,14 +447,14 @@ classSpec = modifyMaxSuccess (const 10) $ do
         "INV-38-ATOMIC: concurrent POSTs of one inception land once; \
         \the others get 409, never 500 (http)"
         $ forAll ((,,) <$> genRotChain <*> genKeySet <*> genKeySet)
-        $ \(ch, n1, n2) -> ioProperty $ withSrv $ \srv -> do
+        $ \(ch, n1, n2) -> ioProperty $ withServer $ \srv -> do
             let icp = firstEvent ch
             rs <- mapConcurrently (const (postKel srv icp)) [1 .. 8 :: Int]
             hostAll srv (drop 1 (chEvents ch))
             let competing = [fst (rotateChain k ch) | k <- [n1, n2]]
             rots <-
                 mapConcurrently (postKel srv) (concat (replicate 4 competing))
-            g <- getKel srv (chPrefix ch)
+            g <- storedKel srv (chPrefix ch)
             let winners = [se | (se, (200, _)) <- zip (concat (replicate 4 competing)) rots]
             pure $
                 conjoin
@@ -499,7 +465,7 @@ classSpec = modifyMaxSuccess (const 10) $ do
                     ]
 
     prop "numbers out of range or negative are refused with 400" $
-        forAll genRotChain $ \ch -> ioProperty $ withSrv $ \srv -> do
+        forAll genRotChain $ \ch -> ioProperty $ withServer $ \srv -> do
             let icp = firstEvent ch
                 wire = case decode (encodingToLazyByteString (encodeSignedEvent icp)) of
                     Just (Object o) -> o
@@ -515,7 +481,7 @@ classSpec = modifyMaxSuccess (const 10) $ do
                     , withField "kt" (String "99999999999999999999999")
                     ]
             rs <- mapM (request srv "POST" "/kel" . Just) bodies
-            g <- getKel srv (chPrefix ch)
+            g <- storedKel srv (chPrefix ch)
             pure $
                 conjoin $
                     refused 404 "unhosted" g
@@ -575,8 +541,15 @@ withStaticSrv act = withDb $ \path -> withKels path $ \kels ->
         writeFile (dir <> "/index.html") "<html></html>"
         mgr <- HC.newManager HC.defaultManagerSettings
         Warp.testWithApplication
-            (pure (kelApp kels (Just (staticApp (defaultFileServerSettings dir)))))
-            (\port -> act Srv{srvPort = port, srvMgr = mgr})
+            ( kelApp
+                <$> testAccess
+                <*> pure kels
+                <*> pure (Just (staticApp (defaultFileServerSettings dir)))
+            )
+            ( \port ->
+                act
+                    Srv{srvPort = port, srvMgr = mgr, srvStored = lookupMemberKel kels}
+            )
 
 -- | The status of a request; the body is not read.
 statusOf :: HC.Manager -> Int -> BS8.ByteString -> String -> IO Int
@@ -608,7 +581,7 @@ exeSpec = do
     removedSpec
     it
         "INV-38-FETCH: the kelgroups-server executable serves POST /kel \
-        \and GET /kel/<prefix>"
+        \and GET /kel/<prefix> to the identity itself"
         $ withServerExe
         $ \port -> do
             ch <- generate genRotChain
@@ -624,15 +597,18 @@ exeSpec = do
                             }
                 resp <- HC.httpLbs req mgr
                 HC.responseStatus resp `shouldBe` status200
-            resp <- getPath mgr port ("/kel/" <> T.unpack (chPrefix ch))
-            HC.responseStatus resp `shouldBe` status200
-            case decode (HC.responseBody resp) of
-                Just (Array xs) ->
-                    traverse decodeSignedEvent (foldr (:) [] xs)
-                        `shouldBe` Right (chEvents ch)
-                other -> fail ("not an array: " <> show other)
-            unknown <- getPath mgr port "/kel/none"
-            HC.responseStatus unknown `shouldBe` status404
+            let srv =
+                    Srv
+                        { srvPort = port
+                        , srvMgr = mgr
+                        , srvStored = const (fail "no store here")
+                        }
+            session <- signIn srv ch
+            (st, body) <- getAs srv session ("/kel/" <> T.unpack (chPrefix ch))
+            st `shouldBe` 200
+            fetched body `shouldBe` Right (chEvents ch)
+            unsigned <- getPath mgr port ("/kel/" <> T.unpack (chPrefix ch))
+            statusCode (HC.responseStatus unsigned) `shouldBe` 401
 
 -- | The executable's command line, its routes and its database file.
 removedSpec :: Spec
