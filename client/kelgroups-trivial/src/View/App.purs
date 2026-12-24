@@ -18,6 +18,7 @@ import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
+import KelGroups.Client.Address (addressText)
 import KelGroups.Client.Api (httpTransport)
 import KelGroups.Client.Group (GroupView, viewRecord, Mutation(..), Payload(..), Roster(..))
 import KelGroups.Client.Jwk (parseJwkJson)
@@ -150,6 +151,7 @@ mutation = case _ of
   Revoke x -> "revoke " <> x
   Elect x -> "elect " <> x
   Configure _ -> "new settings"
+  MoveTo a -> "move to " <> addressText a
 
 refusal :: SyncRefusal -> String
 refusal = case _ of
