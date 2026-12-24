@@ -134,6 +134,7 @@ import Data.Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.Bifunctor (first)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (find, toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -437,9 +438,9 @@ base64Of size = withText "base64url" $ \s -> do
   where
     digit :: Char -> Int
     digit c
-        | c >= 'A' && c <= 'Z' = fromEnum c - 65
-        | c >= 'a' && c <= 'z' = fromEnum c - 71
-        | c >= '0' && c <= '9' = fromEnum c + 4
+        | isAsciiUpper c = fromEnum c - 65
+        | isAsciiLower c = fromEnum c - 71
+        | isDigit c = fromEnum c + 4
         | c == '-' = 62
         | c == '_' = 63
         | otherwise = 64
@@ -1457,7 +1458,7 @@ keyKept people live a before readers = case before of
                 Just new <$ unless (fits new) (Left KeyNotForThem)
   where
     fits hs = map fst hs == Set.toAscList (Set.fromList readers) && all theirs hs
-    theirs (x, k) = maybe False (k `elem`) (keysOf <$> people x)
+    theirs (x, k) = maybe False ((k `elem`) . keysOf) (people x)
     keysOf kel
         | live = take 1 (fst (currentKeys kel))
         | otherwise = everyKey kel
