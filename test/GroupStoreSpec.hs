@@ -9,9 +9,9 @@ Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
 Checks of 'KelGroups.Kel.Store.admitAction' on a real SQLite
-file: concurrency, retry, atomicity under write failures and
-asynchronous exceptions, frame, stale actions after a rotation
-and the chain rebuild on open.
+file: concurrency, retry, atomicity under write failures, frame,
+stale actions after a rotation and the chain rebuild on open. An
+admission that is interrupted is in "InterruptionSpec".
 -}
 module GroupStoreSpec
     ( spec
@@ -20,14 +20,11 @@ module GroupStoreSpec
     , memberTable
     ) where
 
-import Control.Concurrent (forkFinally, killThread, threadDelay)
 import Control.Concurrent.Async (concurrently, mapConcurrently)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
-import Control.Monad (forM, forM_, unless)
+import Control.Monad (forM, forM_)
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
-import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Maybe (isJust)
 import Data.Text (Text)
@@ -39,7 +36,6 @@ import Database.SQLite.Simple
     , execute_
     , withConnection
     )
-import GHC.Clock (getMonotonicTime)
 import GroupFixtures
     ( actWith
     , appOf
@@ -91,7 +87,7 @@ import MemberKelFixtures
 import MemberKelStoreSpec (dumpTables, tableNames, withDb)
 import MemberKelStoreSpec qualified as MKS
 import System.Directory (copyFile)
-import Test.Hspec (Spec, before_, describe, pendingWith)
+import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
     ( Property
@@ -380,92 +376,6 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                         , mem1 === after
                         , reopened1 === mem1
                         ]
-
-    modifyMaxSuccess (const 1)
-        $ before_
-            ( pendingWith
-                "flaky under load: https://github.com/paolino/kelgroups/issues/54"
-            )
-        $ prop
-            "INV-39-ATOMIC/store: an asynchronous exception at varying \
-            \points of an admission leaves the KEL tip and the group head \
-            \both advanced or both unchanged, in memory and after reopen"
-        $ forAll genMember
-        $ \a0 -> ioProperty $ withDb $ \path ->
-            withKels path $ \c kels -> do
-                hostAll kels (chEvents a0)
-                let (g, a1) = genesisOf a0
-                    gid = groupOf g
-                    pfx = chPrefix a0
-                _ <- admitOk kels g
-                table <- memberTable c
-                -- an INSERT slow enough to be interrupted inside
-                execute_ c $
-                    Query $
-                        "CREATE TRIGGER slow AFTER INSERT ON \""
-                            <> table
-                            <> "\" BEGIN SELECT count(*) FROM (WITH RECURSIVE \
-                               \c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
-                               \WHERE x < 1000000) SELECT x FROM c); END"
-                let (m, a2) = appOf gid (digestOf g) (object ["measure" .= True]) a1
-                t0 <- getMonotonicTime
-                _ <- admitOk kels m
-                t1 <- getMonotonicTime
-                let rounds = 24 :: Int
-                    span' = 2 * (t1 - t0)
-                    delayOf k = round (span' * 1e6 * fromIntegral k / fromIntegral rounds) :: Int
-                    go k (h, ch)
-                        | k >= rounds = pure []
-                        | otherwise = do
-                            let (x, xch) = appOf gid h (object ["round" .= k]) ch
-                            done <- newEmptyMVar
-                            -- the handler is installed masked: a kill at any point fills done
-                            tid <- forkFinally (admitAction kels x) (putMVar done . first show)
-                            unless (delayOf k == 0) $ threadDelay (delayOf k)
-                            killThread tid
-                            outcome <- takeMVar done
-                            tipM <- tipOf kels pfx
-                            headM <- headOf kels gid
-                            reopened <- withKels path $ \_ k' ->
-                                (,) <$> tipOf k' pfx <*> headOf k' gid
-                            let tipAdv = tipM == Just (digestOf x)
-                                headAdv = headM == Just (digestOf x)
-                                unchanged = (tipM, headM) == (Just (chTip ch), Just h)
-                                verdict =
-                                    counterexample
-                                        ( "round "
-                                            <> show k
-                                            <> " delay "
-                                            <> show (delayOf k)
-                                            <> ": "
-                                            <> show (outcome, tipM, headM, reopened)
-                                        )
-                                        $ conjoin
-                                            [ property (tipAdv == headAdv)
-                                            , property (tipAdv || unchanged)
-                                            , reopened === (tipM, headM)
-                                            , case outcome of
-                                                Right r -> property (isRight' r && tipAdv)
-                                                Left _ -> property True
-                                            ]
-                            rest <-
-                                go (k + 1) $
-                                    if tipAdv then (digestOf x, xch) else (h, ch)
-                            pure ((tipAdv, verdict) : rest)
-                outcomes <- go 0 (digestOf m, a2)
-                execute_ c "DROP TRIGGER slow"
-                let advanced = length (filter fst outcomes)
-                pure $
-                    conjoin $
-                        counterexample
-                            ( "interruptions did not vary: "
-                                <> show advanced
-                                <> " of "
-                                <> show rounds
-                                <> " advanced"
-                            )
-                            (property (advanced > 0 && advanced < rounds))
-                            : map snd outcomes
 
     modifyMaxSuccess (const 10) $ do
         prop

@@ -13,6 +13,7 @@ import GroupMembershipStoreSpec qualified
 import GroupServerSpec qualified
 import GroupSpec qualified
 import GroupStoreSpec qualified
+import InterruptionSpec qualified
 import LockedGroupSpec qualified
 import LockedSpec qualified
 import MemberKelServerSpec qualified
@@ -36,6 +37,7 @@ main = hspec $ do
     MemberKelServerSpec.spec
     GroupSpec.spec
     GroupStoreSpec.spec
+    InterruptionSpec.spec
     GroupServerSpec.spec
     GroupMembershipSpec.spec
     GroupMembershipStoreSpec.spec
