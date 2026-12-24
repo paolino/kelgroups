@@ -143,6 +143,7 @@ the text a reader signs.
 | `/kel/<prefix>[?after=<sn>]` | GET | An identity's own history, for that identity |
 | `/groups/<gid>` | GET | The [group index](#group-index), for a current member |
 | `/groups/<gid>/kel/<prefix>[?after=<sn>]` | GET | The history of an identity that is or was in the group, for a current member |
+| `/groups/<gid>/copy` | GET | The [whole group](moving-a-group.md) in one value, for a current member, also after it has moved |
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
@@ -234,6 +235,30 @@ as that is still so (`movedAway`). Why, and what a copy cannot prove, is in
 
 | Endpoint | Method | Description |
 |---|---|---|
+| `/groups` | POST | Start a group from its copy, sent by anybody, when its history ends with the move to the name the request was sent to; 200 `{"group"}` |
+
+Any other copy is a recovery and is for whoever runs the server: `startFrom` with `Recover`. A
+server that wants a say in which groups come to it puts it before this endpoint, as before the
+action that creates a group: the group's id is its founder's identifier.
+
+| Refusal | Status | `error` |
+|---|---|---|
+| not a copy of a group | 400 | `notDecodable` |
+| sent to a name that is not this server's | 421 | `wrongServerName` |
+| a history that breaks the KERI rules, with the reason | 422 | `badHistory` |
+| a history of an identity of another group, or given twice, with the identifier | 422 | `notOfThisGroup` |
+| actions that are not one line that meets the rules, with the reason | 422 | `badLine` |
+| the last action ahead of the server's clock | 422 | `copyAhead` |
+| the application refuses an action | 422 | the application's own name |
+| the history moves the group elsewhere, or nowhere; the detail is that address or empty | 403 | `notMovedHere` |
+| the group is served here | 409 | `stillServed` |
+| a history other than the one recorded here, with the identifier | 409 | `diverges` |
+
+The last three are answered only for a copy that some server would take, so that nobody learns
+from them which groups are here.
+
+| Endpoint | Method | Description |
+|---|---|---|
 | `/actions` | POST | Admit a signed group action (wire form of `POST /kel`); 200 `{"group", "head", "prefix", "sn"}`, the same body for an identical retry |
 
 A refusal stores nothing.
@@ -288,8 +313,11 @@ and re-checks everything.
  "members": ["<prefix>"], "admins": ["<prefix>"], "silent": ["<prefix>"],
  "settings": <config>, "time": 1800000000,
  "proposals": [{"id": "<digest>", "proposer": "<prefix>", "mutation": <mutation>,
-                "approvals": ["<prefix>"], "due": null}]}
+                "approvals": ["<prefix>"], "due": null}],
+ "movedTo": null}
 ```
+
+`movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
 
 `kels` lists, sorted by prefix, every identity that signed an action of the group or was added to
 it, former members included, with the tip of its history. It answers current members only

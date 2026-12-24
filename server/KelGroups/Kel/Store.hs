@@ -320,27 +320,27 @@ startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how co
             Left r -> pure (Left r)
             Right
                 (Started{startedHosted, startedChain, startedDrops, startedAdds}, app) -> do
-                uninterruptibleMask_ $ do
-                    withImmediateTransaction mksConn $ do
-                        forM_ startedDrops $
+                    uninterruptibleMask_ $ do
+                        withImmediateTransaction mksConn $ do
+                            forM_ startedDrops $
+                                execute
+                                    mksConn
+                                    "DELETE FROM member_kel_events WHERE prefix = ?"
+                                    . Only
+                            forM_ startedAdds (insertEvent mksConn)
                             execute
                                 mksConn
-                                "DELETE FROM member_kel_events WHERE prefix = ?"
-                                . Only
-                        forM_ startedAdds (insertEvent mksConn)
-                        execute
-                            mksConn
-                            "DELETE FROM group_since WHERE group_id = ?"
-                            (Only g)
-                        forM_ (Map.lookup g (hostedSince startedHosted)) $ \a ->
-                            execute
-                                mksConn
-                                "INSERT INTO group_since (group_id, address) \
-                                \VALUES (?, ?)"
-                                (g, addressText a)
-                    atomically $
-                        writeTVar mksState (startedHosted, Map.insert g app apps)
-                pure (Right (chainGroup startedChain))
+                                "DELETE FROM group_since WHERE group_id = ?"
+                                (Only g)
+                            forM_ (Map.lookup g (hostedSince startedHosted)) $ \a ->
+                                execute
+                                    mksConn
+                                    "INSERT INTO group_since (group_id, address) \
+                                    \VALUES (?, ?)"
+                                    (g, addressText a)
+                        atomically $
+                            writeTVar mksState (startedHosted, Map.insert g app apps)
+                    pure (Right (chainGroup startedChain))
   where
     g = copyGroup copy
     started now hosted = do

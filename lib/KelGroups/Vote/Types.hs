@@ -43,7 +43,7 @@ data Verdict
     | Open
     deriving stock (Eq, Ord, Show)
 
-{- | The two positions a responsabile can record. -}
+-- | The two positions a responsabile can record.
 data Ballot
     = Assent
     | Dissent

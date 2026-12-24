@@ -16,15 +16,17 @@ module MoveSpec (spec) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (forM_, void)
-import Data.Aeson (decode)
+import Data.Aeson (Value (..), decode, encode, object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Aeson.KeyMap qualified as KM
 import Data.Either (isLeft)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust)
 import Data.Text (Text)
+import Data.Text qualified as T
 import Database.SQLite.Simple (execute_, withConnection)
-import GroupFixtures (actWith)
+import GroupFixtures (actWith, testTime)
 import KelGroups.Address (Address, address, addressText)
 import KelGroups.App (noApp)
 import KelGroups.Copy
@@ -57,6 +59,7 @@ import KelGroups.Group
     )
 import KelGroups.Group qualified as Group
 import KelGroups.Kel (KelRefusal (..), replayKel)
+import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , StoreRefusal (..)
@@ -77,6 +80,14 @@ import MemberKelFixtures
     , startIn
     )
 import MemberKelStoreSpec (dumpTables, withDb)
+import ServerFixtures
+    ( Srv
+    , getSigned
+    , hostName
+    , request
+    , requestWith
+    , withServer
+    )
 import Test.Hspec
     ( Spec
     , describe
@@ -130,7 +141,11 @@ hosting c h = case chEvents c of
     [] -> error "no events"
 
 cast :: IO Cast
-cast = generate $ do
+cast = castAt 0
+
+-- | Everything at this time.
+castAt :: Integer -> IO Cast
+castAt t = generate $ do
     a <- startChain <$> genKeySet <*> genKeySet
     b <- startIn (chPrefix a) <$> genKeySet <*> genKeySet
     let alice = chPrefix a
@@ -141,8 +156,8 @@ cast = generate $ do
                 , people = Map.fromList [(alice, a), (bob, b)]
                 }
         world =
-            ok (does 0 alice (Genesis settings) w0)
-                `andThen` does 0 alice (Add bob)
+            ok (does t alice (Genesis settings) w0)
+                `andThen` does t alice (Add bob)
     pure Cast{..}
 
 ok :: (Show e) => Either e a -> a
@@ -171,6 +186,20 @@ does t who pl w = do
     let (se, c) = signed t who pl w
     Admitted{admittedState} <- admit t (server w) se
     pure w{server = admittedState, people = Map.insert who c (people w)}
+
+{- | The world with the group moved here, and every event of it in an order
+a server takes: the first ones of everybody, then the actions.
+-}
+movedTo
+    :: Address -> Integer -> Cast -> (World, [SignedEvent], [SignedEvent])
+movedTo to t Cast{alice, world} =
+    ( gone
+    , [e | c <- Map.elems (people gone), e <- take 1 (chEvents c)]
+    , map Group.signed . chainActions $
+        hostedChains (server gone) Map.! theGroup gone
+    )
+  where
+    gone = alone t alice (MoveTo to) world
 
 -- | Only what the server answers.
 answer
@@ -360,6 +389,19 @@ spec = describe "Moving a group" $ do
             void (starting (server gone) elsewhere Continue (copied parted'))
                 `shouldSatisfy` isLeft
 
+        it "tells nothing of this server to somebody without the history" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+                nothing = Copy (theGroup gone) []
+            -- made for the group by somebody it never knew
+            c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
+            forM_ [nothing, nothing{copyKels = [chEvents c]}] $ \asked ->
+                forM_ [server world, server gone] $ \held -> do
+                    void (starting none elsewhere Continue asked)
+                        `shouldSatisfy` isLeft
+                    void (starting held elsewhere Continue asked)
+                        `shouldBe` void (starting none elsewhere Continue asked)
+
         it "is written and read back the same" $ do
             Cast{..} <- cast
             let c = copied (alone 1 alice (MoveTo there) world)
@@ -441,6 +483,73 @@ spec = describe "Moving a group" $ do
                 startFrom kels (Just there) Continue (copied gone)
                     >>= (`shouldSatisfy` either (const False) (const True))
 
+    describe "over HTTP" $ do
+        it "goes from one server to the other in the hands of a member" $
+            twoServers $ \old new Cast{..} w -> do
+                let g = theGroup w
+                    path = "/groups/" <> T.unpack g
+                    b = people w Map.! bob
+                    field k = \case
+                        (200, Object o) -> KM.lookup k o
+                        _ -> Nothing
+                closed <- getSigned old b path
+                field "movedTo" closed `shouldBe` Just (String (hostName new))
+                (status', copy) <- getSigned old b (path <> "/copy")
+                status' `shouldBe` 200
+                decodeCopy copy `shouldBe` Right (copied w)
+                let (late, _) = signed testTime bob (App "x") w
+                    act srv e =
+                        request srv "POST" "/actions" . Just $
+                            encodingToLazyByteString (encodeSignedEvent e)
+                act old late >>= (`shouldBe` refusal 410 "movedAway" (hostName new))
+                request new "POST" "/groups" (Just (encode copy))
+                    `shouldReturn` (200, object ["group" .= g])
+                opened' <- getSigned new b path
+                field "movedTo" opened' `shouldBe` Just Null
+                field "head" opened' `shouldBe` field "head" closed
+                fst <$> act new late `shouldReturn` 200
+                request new "POST" "/groups" (Just (encode copy))
+                    `shouldReturn` refusal
+                        409
+                        "stillServed"
+                        "the group is served here"
+
+        it "gives the copy to members only" $
+            twoServers $ \old _ _ w -> do
+                stranger <- generate $ startChain <$> genKeySet <*> genKeySet
+                forM_ (chEvents stranger) $ \e ->
+                    request old "POST" "/kel" . Just $
+                        encodingToLazyByteString (encodeSignedEvent e)
+                let ask g = getSigned old stranger ("/groups/" <> T.unpack g <> "/copy")
+                fst <$> ask (theGroup w) `shouldReturn` 403
+                there' <- ask (theGroup w)
+                ask "Enot-a-group" `shouldReturn` there'
+                fst
+                    <$> request
+                        old
+                        "GET"
+                        ("/groups/" <> T.unpack (theGroup w) <> "/copy")
+                        Nothing
+                    `shouldReturn` 401
+
+        it "starts nothing the admins did not send there" $
+            twoServers $ \old new Cast{..} w -> do
+                let start srv headers =
+                        requestWith srv headers "POST" "/groups"
+                            . Just
+                            . encodingToLazyByteString
+                            . encodeCopy
+                start new [] (copied world)
+                    `shouldReturn` refusal 403 "notMovedHere" ""
+                start old [] (copied w)
+                    `shouldReturn` refusal 403 "notMovedHere" (hostName new)
+                fst <$> start new [("Host", "evil.example")] (copied w)
+                    `shouldReturn` 421
+                fst <$> request new "POST" "/groups" (Just "{}")
+                    `shouldReturn` 400
+                start new [] (copied w)
+                    `shouldReturn` (200, object ["group" .= theGroup w])
+
     describe "an address" $ do
         it "has one spelling" $ do
             forM_ ["a.example", "localhost:8080", "10.0.0.1:3000", "x-1.org"] $ \t ->
@@ -466,6 +575,26 @@ spec = describe "Moving a group" $ do
     eventsBy who = \case
         e : _ -> eventDigest (event e) == who
         [] -> False
+
+refusal :: Int -> Text -> Text -> (Int, Value)
+refusal code name detail =
+    (code, object ["error" .= name, "detail" .= detail])
+
+{- | A server whose group has just moved to the second one, which knows
+nothing of it yet.
+-}
+twoServers :: (Srv -> Srv -> Cast -> World -> IO a) -> IO a
+twoServers run = withServer $ \old -> withServer $ \new -> do
+    people <- castAt testTime
+    let (w, hosted, actions) = movedTo (at (hostName new)) testTime people
+        send path e = do
+            r <-
+                request old "POST" path . Just $
+                    encodingToLazyByteString (encodeSignedEvent e)
+            fst r `shouldBe` 200
+    mapM_ (send "/kel") hosted
+    mapM_ (send "/actions") actions
+    run old new people w
 
 withStore :: FilePath -> (MemberKels () -> IO a) -> IO a
 withStore = withStoreAt 9000

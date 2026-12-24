@@ -220,6 +220,7 @@ indexBody tips Seen{..} w g =
         , "settings" .= genesisConfig
         , "proposals" .= map proposal (openOf g w)
         , "time" .= testTime
+        , "movedTo" .= Null
         ]
   where
     ros = roster <$> chainOf g w

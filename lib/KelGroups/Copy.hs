@@ -39,7 +39,7 @@ import Data.Aeson.Encoding (list, pair, pairs, text)
 import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (Address)
@@ -153,6 +153,10 @@ data Started = Started
 a group that was never here are taken from the copy alone, so that
 nobody hosted beforehand can stop it; those of a group that comes back
 go on from what was recorded here.
+
+What a refusal tells of this server is only for somebody who has the
+history of the group: a copy that no server would take is refused for
+what is wrong in it, whether the group was ever here or not.
 -}
 startGroup
     :: Integer
@@ -161,7 +165,21 @@ startGroup
     -> Hosted
     -> Copy
     -> Either StartRefusal Started
-startGroup now here how hosted Copy{copyGroup, copyKels} = do
+startGroup now here how hosted copy =
+    first (`fromMaybe` anywhere) (startOn now here how hosted copy)
+  where
+    anywhere =
+        either Just (const Nothing) (startOn now Nothing Recover empty copy)
+    empty = Hosted Map.empty Map.empty Map.empty
+
+startOn
+    :: Integer
+    -> Maybe Address
+    -> How
+    -> Hosted
+    -> Copy
+    -> Either StartRefusal Started
+startOn now here how hosted Copy{copyGroup, copyKels} = do
     when (present && isNothing (movedAway hosted copyGroup)) $
         Left StillServed
     copied <- foldM one Map.empty copyKels
