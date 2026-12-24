@@ -19,7 +19,7 @@ import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Database.SQLite.Simple (withConnection)
-import GroupFixtures (actWith)
+import GroupFixtures (actWith, genMemberOf, groupOf)
 import GroupStoreSpec (insertRow, memberTable)
 import KelGroups.App
     ( AppRefusal (..)
@@ -114,14 +114,16 @@ withBench :: (Bench -> Cast -> IO a) -> IO a
 withBench k = withDb $ \path -> do
     clock <- newIORef 1000
     kels <- openMemberKels rules (readIORef clock) path
+    founder <- generate genRotChain
     cast <-
         Cast
-            <$> generate genRotChain
-            <*> generate genRotChain
+            <$> pure founder
+            <*> generate (genMemberOf (chPrefix founder))
             <*> generate genRotChain
     mapM_
         (\se -> submitMemberEvent kels se >>= either (fail . show) pure)
-        (chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast))
+        ( chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast)
+        )
     r <- k (Bench kels clock path) cast
     closeMemberKels kels
     pure r
@@ -150,11 +152,11 @@ id, its head, and the KELs after it.
 founded :: Bench -> Cast -> IO (Text, Text, Cast)
 founded b cast = do
     let (g, a1) = signing 1000 Nothing (Genesis config) (alice cast)
-        gid = eventDigest (event g)
+        gid = groupOf g
         (add, a2) =
             signing
                 1000
-                (Just (gid, gid))
+                (Just (gid, eventDigest (event g)))
                 (Add (chPrefix (bob cast)))
                 a1
     _ <- admitOk b g

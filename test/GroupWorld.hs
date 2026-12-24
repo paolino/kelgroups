@@ -30,7 +30,6 @@ module GroupWorld
       -- * Worlds
     , World (..)
     , worldOf
-    , genIds
     , hostIn
     , signAt
     , sign
@@ -42,6 +41,7 @@ module GroupWorld
     , act
     , found
     , chainOf
+    , homeIn
     , eventsOf
     , rosterOf
     , headIn
@@ -64,9 +64,10 @@ module GroupWorld
 
 import Data.Aeson (Value)
 import Data.Foldable (find)
+import Data.List (partition)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -78,6 +79,7 @@ import GroupFixtures
     , approvePayload
     , genAppData
     , genMember
+    , genMemberOf
     , genesisAnchor
     , genesisPayload
     , leavePayload
@@ -94,12 +96,12 @@ import KelGroups.Group
     , roster
     )
 import KelGroups.Group qualified as Group
-import KelGroups.Kel (replayKel)
+import KelGroups.Kel (kelHome, replayKel)
 import Keri.Event (eventDigest, eventPrefix)
 import Keri.Kel (SignedEvent (..))
 import MemberKelFixtures (Chain (..))
 import MemberKelFixtures qualified as F
-import Test.QuickCheck (Gen, chooseInt, elements, frequency, vectorOf)
+import Test.QuickCheck (Gen, chooseInt, elements, frequency)
 
 -- --------------------------------------------------------
 -- Intents
@@ -165,10 +167,6 @@ worldOf hosted unhosted =
             , wLog = []
             }
         (map chPrefix hosted)
-
--- | @n@ member KELs.
-genIds :: Int -> Gen [F.Chain]
-genIds n = vectorOf n genMember
 
 -- | Host an identity's KEL (inception and rotations) with the KERI rule.
 hostIn :: Text -> World -> World
@@ -286,7 +284,7 @@ openOf g w =
 found :: Text -> World -> (Text, World)
 found s w =
     let se = signAt "" "" s IGenesis w
-    in  (eventDigest (event se), either (error . show) id (attempt se w))
+    in  (s, either (error . show) id (attempt se w))
 
 -- | The KEL fixture events of an identity, as hosted.
 eventsOf :: Text -> World -> [SignedEvent]
@@ -295,6 +293,10 @@ eventsOf pfx = chEvents . fixture pfx
 -- | The chain of a group.
 chainOf :: Text -> World -> Maybe Group.Chain
 chainOf g = Map.lookup g . hostedChains . wHosted
+
+-- | The group an identity was made for, none when not hosted.
+homeIn :: World -> Text -> Maybe Text
+homeIn w x = kelHome <$> Map.lookup x (hostedKels (wHosted w))
 
 -- | The roster of a group, as sets.
 rosterOf :: Text -> World -> Maybe Sets
@@ -309,8 +311,8 @@ headIn g w = Group.head <$> chainOf g w
 -- --------------------------------------------------------
 
 {- | A group founded by @a@: admins @a@ and @e@, plain members @b@
-and @d@; @c@ hosted outside the group; @u@ and two more
-identities not hosted.
+and @d@; @c@ made for it and hosted, not a member; @u@ and one more not
+hosted; @f@ a hosted founder of no group yet, and one more not hosted.
 -}
 data Team = Team
     { tWorld :: World
@@ -321,6 +323,7 @@ data Team = Team
     , tD :: Text
     , tC :: Text
     , tU :: Text
+    , tF :: Text
     }
     deriving stock (Show)
 
@@ -328,16 +331,18 @@ data Team = Team
 genTeam :: Gen Team
 genTeam = do
     a <- genMember
-    e <- genMember
-    b <- genMember
-    d <- genMember
-    c <- genMember
-    u <- genMember
-    others <- genIds 2
+    let mine = genMemberOf (chPrefix a)
+    e <- mine
+    b <- mine
+    d <- mine
+    c <- mine
+    u <- mine
+    f <- genMember
+    others <- sequence [mine, genMember]
     d1 <- genAppData
     d2 <- genAppData
     k <- chooseInt (0, 2)
-    let w0 = worldOf [a, e, b, d, c] (u : others)
+    let w0 = worldOf [a, e, b, d, c, f] (u : others)
         pa = chPrefix a
         pe = chPrefix e
         pb = chPrefix b
@@ -365,6 +370,7 @@ genTeam = do
             , tD = pd
             , tC = chPrefix c
             , tU = chPrefix u
+            , tF = chPrefix f
             }
 
 -- --------------------------------------------------------
@@ -396,13 +402,14 @@ against its tip and the group's head: the first failing check, from
 proposals are those before the action.
 -}
 d4
-    :: (Text -> Bool)
+    :: (Text -> Maybe Text)
+    -> Text
     -> Text
     -> Intent
     -> Sets
     -> [Open]
     -> Maybe GroupRefusal
-d4 hosted s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
+d4 home g s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
   where
     admin = (Set.member s as, NotAnAdmin)
     survives x = (guardSets (r2 s x r), LastAdmin)
@@ -411,7 +418,8 @@ d4 hosted s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
         IGenesis -> []
         IAdd x ->
             [ admin
-            , (hosted x, MemberNotHosted)
+            , (isJust (home x), MemberNotHosted)
+            , (home x == Just g, MadeForAnotherGroup)
             , (not (Set.member x ms), AlreadyMember)
             ]
         IRemove x -> [admin, member x, survives i]
@@ -491,7 +499,7 @@ oracle actionId s i (r, open) = settle (lapsed (direct, opened))
         Just q ->
             let others = filter ((/= openId q) . openId) qs
                 valid =
-                    d4 (const True) (openBy q) (openChange q) r' others
+                    d4 (const Nothing) "" (openBy q) (openChange q) r' others
                         == Nothing
             in  settle $
                     if valid
@@ -537,17 +545,25 @@ genRun n w
             hostedIds = Map.keys (hostedKels (wHosted w))
             unhosted = filter (`notElem` hostedIds) ids
             groups = Map.keys (hostedChains (wHosted w))
+            -- a group with more members sees more actions
+            weighed g =
+                ( 1 + maybe 0 (Set.size . fst) (rosterOf g w)
+                , pure g
+                )
         pick <-
             frequency $
                 [(1, Left <$> elements unhosted) | not (null unhosted)]
                     <> [(1, pure (Right Nothing))]
-                    <> [(20, Right . Just <$> elements groups) | not (null groups)]
+                    <> [ (20, Right . Just <$> frequency (map weighed groups))
+                       | not (null groups)
+                       ]
         (op, w') <- case pick of
             Left pfx -> pure (HostOp pfx, hostIn pfx w)
             Right Nothing -> do
-                s <- elements hostedIds
+                let founders = [x | x <- hostedIds, homeIn w x == Just x]
+                s <- frequency [(3, elements founders), (1, elements hostedIds)]
                 let se = signAt "" "" s IGenesis w
-                pure $ acted (eventDigest (event se)) s IGenesis se
+                pure $ acted s s IGenesis se
             Right (Just g) -> do
                 let (ms, as) = fromMaybe (Set.empty, Set.empty) (rosterOf g w)
                 s <-
@@ -562,10 +578,18 @@ genRun n w
                             <> [(2, elements ids)]
                             <> [(2, elements unhosted) | not (null unhosted)]
                             <> [(1, pure s)]
+                -- an add names somebody made for the group, or for another, or anybody
+                let newcomers = [n' | n' <- hostedIds, Set.notMember n' ms]
+                    (ours, others) = partition ((== Just g) . homeIn w) newcomers
+                y <-
+                    frequency $
+                        [(3, elements ours) | not (null ours)]
+                            <> [(1, elements others) | not (null others)]
+                            <> [(2, pure x)]
                 d <- genAppData
                 i <-
                     elements
-                        ( [IAdd x, IRemove x, IGrant x, IRevoke x, ILeave, IApp d]
+                        ( [IAdd y, IRemove x, IGrant x, IRevoke x, ILeave, IApp d]
                             <> [IApprove (openId q) | q <- openOf g w, _ <- [1 :: Int .. 4]]
                         )
                 pure $ acted g s i (sign g s i w)

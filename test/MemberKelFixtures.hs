@@ -38,6 +38,9 @@ module MemberKelFixtures
       -- * Chains
     , Chain (..)
     , startChain
+    , startIn
+    , inceptionFor
+    , genRotFrom
     , rotateChain
     , interactChain
     , genChain
@@ -49,6 +52,7 @@ module MemberKelFixtures
 
 import Crypto.Error (CryptoFailable (..))
 import Crypto.PubKey.Ed25519 qualified as Ed
+import Data.Aeson (Value, object, (.=))
 import Data.ByteString qualified as BS
 import Data.Text (Text)
 import Keri.Cesr.DerivationCode (DerivationCode (..))
@@ -134,9 +138,13 @@ commitment = either error id . commitKey . pubKey
 -- Events
 -- --------------------------------------------------------
 
--- | Inception with current keys and committed next keys.
+-- | Inception of a founder with current keys and committed next keys.
 inceptionOf :: KeySet -> KeySet -> Event
-inceptionOf cur next =
+inceptionOf = inceptionFor [object ["t" .= ("found" :: Text)]]
+
+-- | Inception with these anchors.
+inceptionFor :: [Value] -> KeySet -> KeySet -> Event
+inceptionFor purpose cur next =
     mkInception
         InceptionConfig
             { icKeys = map pubKey (ksPairs cur)
@@ -144,7 +152,7 @@ inceptionOf cur next =
             , icNextKeys = map commitment (ksPairs next)
             , icNextThreshold = ksThreshold next
             , icConfig = []
-            , icAnchors = []
+            , icAnchors = purpose
             }
 
 -- | Rotation revealing @cur@ and committing to @next@.
@@ -277,10 +285,18 @@ data Chain = Chain
     }
     deriving stock (Show)
 
--- | A KEL holding only its inception.
+-- | The KEL of a founder, holding only its inception.
 startChain :: KeySet -> KeySet -> Chain
-startChain cur next =
-    let evt = inceptionOf cur next
+startChain = startFor [object ["t" .= ("found" :: Text)]]
+
+-- | The KEL of an identity made for this group, holding only its inception.
+startIn :: Text -> KeySet -> KeySet -> Chain
+startIn g = startFor [object ["t" .= ("join" :: Text), "group" .= g]]
+
+-- | A KEL holding only an inception with these anchors.
+startFor :: [Value] -> KeySet -> KeySet -> Chain
+startFor purpose cur next =
+    let evt = inceptionFor purpose cur next
         se = signAll (ksPairs cur) evt
     in  Chain
             { chEvents = [se]
@@ -351,7 +367,11 @@ genChain = do
 
 -- | A legitimate KEL of an inception and zero to four rotations.
 genRotChain :: Gen Chain
-genRotChain = do
-    ch0 <- startChain <$> genKeySet <*> genKeySet
+genRotChain = genRotFrom startChain
+
+-- | The same, starting so.
+genRotFrom :: (KeySet -> KeySet -> Chain) -> Gen Chain
+genRotFrom start = do
+    ch0 <- start <$> genKeySet <*> genKeySet
     nexts <- resize 4 (listOf genKeySet)
     pure $ foldl (\ch ks -> snd (rotateChain ks ch)) ch0 nexts

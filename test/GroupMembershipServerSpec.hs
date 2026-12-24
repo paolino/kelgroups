@@ -162,7 +162,7 @@ spec = describe "POST /actions (membership actions)" $
             $ forAll genTeam
             $ \Team{..} -> ioProperty $ do
                 let lone = act tGroup tA (IRevoke tE) tWorld
-                    (g1, sole) = found tA tWorld
+                    (g1, sole) = found tF tWorld
                 p1 <- withSrv $ \_ srv -> do
                     replay srv lone
                     rs <- forM [ILeave, IRevoke tA, IRemove tA] $ \i ->
@@ -172,8 +172,8 @@ spec = describe "POST /actions (membership actions)" $
                     pure $ conjoin (k : rs)
                 p2 <- withSrv $ \_ srv -> do
                     replay srv sole
-                    r1 <- postAction srv (sign g1 tA (IRevoke tA) sole)
-                    let leave = sign g1 tA ILeave sole
+                    r1 <- postAction srv (sign g1 tF (IRevoke tF) sole)
+                    let leave = sign g1 tF ILeave sole
                     r2 <- postAction srv leave
                     pure $ conjoin [refused 409 "lastAdmin" r1, admitted g1 leave r2]
                 p3 <- withSrv $ \_ srv -> do
@@ -189,19 +189,27 @@ spec = describe "POST /actions (membership actions)" $
 
         prop
             "INV-40-ADD-HOSTED/http: an admin's add of an identity with no \
-            \hosted KEL is refused 404 memberNotHosted, nothing stored; \
+            \hosted KEL is refused 404 memberNotHosted, of a founder 422 \
+            \madeForAnotherGroup, nothing stored; \
             \after that KEL is hosted the add is admitted"
             $ forAll genTeam
             $ \Team{..} -> ioProperty $ withSrv $ \_ srv -> do
                 replay srv tWorld
                 let se = sign tGroup tA (IAdd tU) tWorld
+                foreign' <- postAction srv (sign tGroup tA (IAdd tF) tWorld)
+                unfounded <- postAction srv (signAt "" "" tC IGenesis tWorld)
                 r1 <- postAction srv se
                 k <- unchanged srv tWorld tA
                 forM_ (eventsOf tU tWorld) $ postKel srv
                 r2 <- postAction srv se
                 pure $
                     conjoin
-                        [refused 404 "memberNotHosted" r1, k, admitted tGroup se r2]
+                        [ refused 422 "madeForAnotherGroup" foreign'
+                        , refused 422 "notAFounder" unfounded
+                        , refused 404 "memberNotHosted" r1
+                        , k
+                        , admitted tGroup se r2
+                        ]
 
         prop
             "INV-40-REMOVED/http: after x is removed its new action is \

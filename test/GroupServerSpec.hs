@@ -32,6 +32,7 @@ import GroupFixtures
     , genesisAnchor
     , genesisOf
     , genesisPayload
+    , groupOf
     , respellNumbers
     )
 import GroupSpec (Scene (..), genScene)
@@ -152,7 +153,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
         $ \(sc@Scene{..}, d) -> ioProperty $ withSrv $ \srv -> do
             stage srv sc
             let (legit, _) = appOf scGroup scHead d scMember
-                elsewhere = inceptionDigest scMember
+                elsewhere = inceptionDigest scOther
                 alterations =
                     [
                         ( "group id"
@@ -212,7 +213,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
         $ forAll ((,) <$> genScene <*> genAppData)
         $ \(sc@Scene{..}, d) -> ioProperty $ withSrv $ \srv -> do
             stage srv sc
-            let stale = inceptionDigest scMember
+            let stale = inceptionDigest scOther
                 staleP =
                     signAll (ksPairs (chCurrent scMember)) $
                         anchoredOf
@@ -247,7 +248,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
         $ \a0 -> ioProperty $ withSrv $ \srv -> do
             hostAll srv (chEvents a0)
             let (g, a1) = genesisOf a0
-                gid = digestOf g
+                gid = groupOf g
             admitAll srv [g]
             let go :: Int -> (Text, Chain) -> IO ([Property], Chain)
                 go i (h, ch)
@@ -280,7 +281,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                                     ( [counterexample ("round " <> show i <> ": " <> show rs) False]
                                     , ch
                                     )
-            (ps, chEnd) <- go 1 (gid, a1)
+            (ps, chEnd) <- go 1 (digestOf g, a1)
             k <- kelOf srv (chPrefix a0)
             pure $ conjoin $ ps <> [k === (200, Right (chEvents chEnd))]
 
@@ -294,8 +295,8 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
         $ \(a0, d1, d2) -> ioProperty $ withSrv $ \srv -> do
             hostAll srv (chEvents a0)
             let (g, a1) = genesisOf a0
-                gid = digestOf g
-                (x, a2) = appOf gid gid d1 a1
+                gid = groupOf g
+                (x, a2) = appOf gid (digestOf g) d1 a1
                 (y, a3) = appOf gid (digestOf x) d2 a2
                 KeySet{ksThreshold} = chCurrent a1
                 otherSet = x{signatures = take ksThreshold (signatures x)}
@@ -343,7 +344,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                     [ refused 404 "unhosted" r1
                     , refused 404 "unhosted" r2
                     , refused 404 "unhosted" k
-                    , admitted (digestOf gu) gu r3
+                    , admitted (groupOf gu) gu r3
                     ]
 
     prop
@@ -408,5 +409,5 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                            , kB === (200, Right (chEvents scOther))
                            , counterexample "well-formed action refused" $
                                 property (fst rOk == 200)
-                           , admitted (digestOf gOther) gOther rGenesis
+                           , admitted (groupOf gOther) gOther rGenesis
                            ]

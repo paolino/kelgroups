@@ -44,6 +44,7 @@ import GroupWorld
     , found
     , genRun
     , genTeam
+    , homeIn
     , hostIn
     , openOf
     , oracle
@@ -134,7 +135,7 @@ spec = describe "KelGroups.Group (membership rule)" $
             $ \Team{..} ->
                 let selfActs = [ILeave, IRevoke tA, IRemove tA]
                     lone = act tGroup tA (IRevoke tE) tWorld
-                    (g1, sole) = found tA tWorld
+                    (g1, sole) = found tF tWorld
                 in  conjoin
                         [ counterexample "other members, no other admin" $
                             conjoin
@@ -145,13 +146,13 @@ spec = describe "KelGroups.Group (membership rule)" $
                                 ]
                         , counterexample "sole member, revoke" $
                             refusedWith LastAdmin $
-                                attempt (sign g1 tA (IRevoke tA) sole) sole
+                                attempt (sign g1 tF (IRevoke tF) sole) sole
                         , counterexample "sole member, leave" $
-                            admittedThen (attempt (sign g1 tA ILeave sole) sole) $
+                            admittedThen (attempt (sign g1 tF ILeave sole) sole) $
                                 \w -> rosterOf g1 w === Just (Set.empty, Set.empty)
                         , counterexample "sole member, remove of itself"
                             $ admittedThen
-                                (Right (act g1 tA (IRemove tA) sole))
+                                (Right (act g1 tF (IRemove tF) sole))
                             $ \w -> rosterOf g1 w === Just (Set.empty, Set.empty)
                         , counterexample "second admin" $
                             conjoin
@@ -339,7 +340,7 @@ spec = describe "KelGroups.Group (membership rule)" $
                         Right a ->
                             membershipOk
                                 clockSkew
-                                (const True)
+                                (const (Right ()))
                                 emptyGroup{groupRoster = Roster [tB] [tA]}
                                 (moveOf a)
                                 === Left TargetNotMember
@@ -380,16 +381,17 @@ spec = describe "KelGroups.Group (membership rule)" $
 rosters :: World -> Map.Map Text (Set.Set Text, Set.Set Text)
 rosters w = Map.map (sets . roster) (hostedChains (wHosted w))
 
-hostedIn :: World -> Text -> Bool
-hostedIn w x = Map.member x (hostedKels (wHosted w))
-
 -- | The D4 verdict for an action of a step, from the world before it.
 expected :: World -> Text -> Text -> Intent -> Maybe GroupRefusal
 expected w g s i = case i of
-    IGenesis -> Nothing
+    IGenesis
+        | Map.member g (rosters w) -> Just GroupExists
+        | homeIn w s /= Just s -> Just NotAFounder
+        | otherwise -> Nothing
     _ ->
         d4
-            (hostedIn w)
+            (homeIn w)
+            g
             s
             i
             (Map.findWithDefault empty g (rosters w))
@@ -456,6 +458,8 @@ coverRun steps =
                     [ NotAMember
                     , NotAnAdmin
                     , MemberNotHosted
+                    , MadeForAnotherGroup
+                    , NotAFounder
                     , AlreadyMember
                     , TargetNotMember
                     , AlreadyAdmin

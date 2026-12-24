@@ -14,7 +14,7 @@ every refused variant breaks exactly one rule.
 module MemberKelSpec (spec) where
 
 import Control.Monad (foldM)
-import Data.Aeson (Value (..), decodeStrict)
+import Data.Aeson (Value (..), decodeStrict, object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
@@ -28,6 +28,8 @@ import KelGroups.Kel
     , currentKeys
     , host
     , kelEvents
+    , kelHome
+    , kelIntroduction
     , kelPrefix
     , replayKel
     , rotate
@@ -52,6 +54,7 @@ import MemberKelFixtures
     , genKeyPair
     , genKeySet
     , genKeySetSized
+    , inceptionFor
     , inceptionOf
     , interactChain
     , interactionOf
@@ -167,6 +170,53 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                     ]
 
     prop
+        "an inception says which group its identity is for, and may hold \
+        \the digest of an introduction; anything else is refused"
+        $ forAll ((,,) <$> genKeySet <*> genKeySet <*> genChain)
+        $ \(cur, next, other) ->
+            let hostedAs = host . event'
+                event' as = signAll (ksPairs cur) (inceptionFor as cur next)
+                g = chPrefix other
+                d = chTip other
+                found = "t" .= ("found" :: Text)
+                join' = "t" .= ("join" :: Text)
+                intro = "introduction" .= d
+                goodFor as home shown = case hostedAs as of
+                    Left r -> counterexample ("refused: " <> show r) False
+                    Right k ->
+                        (kelHome k, kelIntroduction k)
+                            === (fromMaybe (kelPrefix k) home, shown)
+            in  conjoin $
+                    [ goodFor [object [found]] Nothing Nothing
+                    , goodFor [object [found, intro]] Nothing (Just d)
+                    , goodFor [object [join', "group" .= g]] (Just g) Nothing
+                    , goodFor [object [join', "group" .= g, intro]] (Just g) (Just d)
+                    ]
+                        <> [ counterexample what $
+                            refusedAs NoGroupNamed (hostedAs as)
+                           | (what, as) <-
+                                [ ("nothing said", [])
+                                , ("said twice", [object [found], object [found]])
+                                , ("not an object", [String g])
+                                , ("no kind", [object ["group" .= g]])
+                                , ("unknown kind", [object ["t" .= ("visit" :: Text)]])
+                                , ("founds a group that has a name", [object [found, "group" .= g]])
+                                , ("joins no group", [object [join']])
+                                ,
+                                    ( "joins what is no digest"
+                                    , [object [join', "group" .= ("choir" :: Text)]]
+                                    )
+                                , ("joins nothing", [object [join', "group" .= Null]])
+                                ,
+                                    ( "shows what is no digest"
+                                    , [object [found, "introduction" .= ("Anna" :: Text)]]
+                                    )
+                                , ("shows nothing", [object [found, "introduction" .= Null]])
+                                , ("another key", [object [found, "name" .= ("Anna" :: Text)]])
+                                ]
+                           ]
+
+    prop
         "INV-38-ROT-REVEAL/rule: a rotation whose keys do not match \
         \the prior commitment (wrong key, wrong count, wrong order) \
         \is refused"
@@ -205,16 +255,16 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                         rotate kel (rot extraKey)
                     ]
                         <> [ counterexample ("stranger at index " <> show i) $
-                                refusedAs CommitmentNotRevealed $
-                                    rotate kel (rot (wrongAt i))
+                            refusedAs CommitmentNotRevealed $
+                                rotate kel (rot (wrongAt i))
                            | i <- [0 .. n - 1]
                            ]
                         <> [ refusedAs CommitmentNotRevealed $
-                                rotate kel (rot fewerKeys)
+                            rotate kel (rot fewerKeys)
                            | n >= 2
                            ]
                         <> [ refusedAs CommitmentNotRevealed $
-                                rotate kel (rot reordered)
+                            rotate kel (rot reordered)
                            | n >= 2
                            ]
 

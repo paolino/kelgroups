@@ -29,8 +29,10 @@ module GroupFixtures
     , anchoredOf
     , actWith
     , genesisOf
+    , groupOf
     , appOf
     , genMember
+    , genMemberOf
     , genMultiKeyMember
     ) where
 
@@ -45,20 +47,22 @@ import KelGroups.Group
     , Hosted
     , admit
     )
-import Keri.Event (Event, eventDigest)
+import Keri.Event (Event, eventDigest, eventPrefix)
 import Keri.Event.Interaction
     ( InteractionConfig (..)
     , mkInteraction
     )
-import Keri.Kel (SignedEvent)
+import Keri.Kel (SignedEvent (..))
 import MemberKelFixtures
     ( Chain (..)
     , KeySet (..)
     , genKeyPair
     , genRotChain
+    , genRotFrom
     , rotateChain
     , signAll
     , startChain
+    , startIn
     )
 import Test.QuickCheck (Gen, chooseInt, elements, oneof, vectorOf)
 
@@ -191,17 +195,25 @@ actWith as ch =
             }
         )
 
--- | A genesis action; its group id is the event's @d@.
+-- | A genesis action; its group id is the signer's identifier.
 genesisOf :: Chain -> (SignedEvent, Chain)
 genesisOf = actWith [genesisAnchor]
+
+-- | The group a genesis founds: its signer's identifier.
+groupOf :: SignedEvent -> Text
+groupOf = eventPrefix . event
 
 -- | An app action in group @g@ extending head @h@.
 appOf :: Text -> Text -> Value -> Chain -> (SignedEvent, Chain)
 appOf g h d = actWith [appAnchor g h d]
 
--- | A member KEL: an inception and zero to four rotations.
+-- | A founder's KEL: an inception and zero to four rotations.
 genMember :: Gen Chain
 genMember = genRotChain
+
+-- | The same, of an identity made for this group.
+genMemberOf :: Text -> Gen Chain
+genMemberOf = genRotFrom . startIn
 
 {- | A member KEL whose every key set has two or three keys and a
 threshold below their number, so the first @threshold@ keys and

@@ -41,8 +41,8 @@ is one of
 
 where a mutation is @{"t": "remove" | "grant" | "revoke" | "elect",
 "member": \<prefix\>}@ or @{"t": "configure", "config": \<config\>}@.
-A genesis names no group: its group id is the event's own @d@, and its
-signer is the sole member and admin.
+A genesis names no group: its group id is its signer's identifier, whose
+inception says that it founds one. The signer is the sole member and admin.
 -}
 module KelGroups.Group
     ( -- * Settings
@@ -105,6 +105,7 @@ module KelGroups.Group
     , admit
     , retried
     , chainFrom
+    , homeOf
     , rebuildChains
     ) where
 
@@ -134,6 +135,7 @@ import KelGroups.Kel
     , MemberKel
     , appendInteraction
     , kelEvents
+    , kelHome
     )
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (exactKeys)
@@ -252,7 +254,7 @@ data Action = Action
     { signer :: Text
     -- ^ The event's @i@
     , gid :: Text
-    -- ^ The anchor's group, or the event's @d@ at genesis
+    -- ^ The anchor's group, or the signer at genesis
     , p :: Text
     -- ^ The event's @p@: the signer's KEL tip it extends
     , payload :: Payload
@@ -267,12 +269,12 @@ data Action = Action
 -- | The group action an interaction carries.
 decodeAction :: SignedEvent -> Either GroupRefusal Action
 decodeAction se@SignedEvent{event} = case event of
-    Interaction InteractionData{digest, prefix, priorDigest, anchors} ->
+    Interaction InteractionData{prefix, priorDigest, anchors} ->
         case anchors of
             [anchor] -> do
                 (g, pl, h, t) <-
                     first (NotAGroupAction . T.pack) $
-                        parseEither (parseAnchor digest) anchor
+                        parseEither (parseAnchor prefix) anchor
                 pure
                     Action
                         { signer = prefix
@@ -291,7 +293,7 @@ parseAnchor
     :: Text
     -> Value
     -> Parser (Text, Payload, Maybe Text, Integer)
-parseAnchor d = withObject "group anchor" $ \o -> do
+parseAnchor founder = withObject "group anchor" $ \o -> do
     unless (KeyMap.member "time" o) $
         fail
             "group anchor without a time: recorded before actions \
@@ -301,7 +303,7 @@ parseAnchor d = withObject "group anchor" $ \o -> do
     case pl of
         Genesis _ -> do
             exactKeys "genesis anchor" ["payload", "time"] o
-            pure (d, pl, Nothing, t)
+            pure (founder, pl, Nothing, t)
         _ -> do
             exactKeys
                 "group anchor"
@@ -924,20 +926,21 @@ fresh skew now lastT t = do
 
 {- | Lean @membershipOk@, after the signer is known to be a member:
 the rules for a move against the group run forward to its time with
-the signer present. @hosted@ tells whether a KEL is hosted.
+the signer present. @ours@ refuses an identity whose KEL is not hosted or
+was made for another group.
 -}
 membershipOk
     :: Integer
-    -> (Text -> Bool)
+    -> (Text -> Either GroupRefusal ())
     -> Group
     -> Move
     -> Either GroupRefusal ()
-membershipOk skew hosted g m@Move{mover, moved} = case moved of
+membershipOk skew ours g m@Move{mover, moved} = case moved of
     Genesis c ->
         unless (configValid skew c) $ Left InvalidConfig
     Add x -> do
         byAdmin
-        unless (hosted x) $ Left MemberNotHosted
+        ours x
         when (x `elem` groupMembers g) $ Left AlreadyMember
     Propose q -> do
         unless (isElect q) byAdmin
@@ -1085,6 +1088,10 @@ data GroupRefusal
       NotAnAdmin
     | -- | An add of an identity whose KEL is not hosted
       MemberNotHosted
+    | -- | An add of an identity made for another group, or to found one
+      MadeForAnotherGroup
+    | -- | A genesis by an identity made for a group
+      NotAFounder
     | -- | An add of a current member
       AlreadyMember
     | -- | A change aimed at an identity that is no member
@@ -1126,7 +1133,7 @@ admit now Hosted{hostedKels, hostedChains} se = do
     kel' <- first KelRefused $ appendInteraction kel se
     (chain, stepped) <-
         extend
-            (`Map.member` hostedKels)
+            (homeOf hostedKels)
             (Just now)
             (Map.lookup (gid a) hostedChains)
             a
@@ -1142,6 +1149,10 @@ admit now Hosted{hostedKels, hostedChains} se = do
             , admittedStep = stepped
             }
 
+-- | Lean @home@ of an identity: none when its KEL is not hosted.
+homeOf :: Map Text MemberKel -> Text -> Maybe Text
+homeOf kels x = kelHome <$> Map.lookup x kels
+
 {- | Lean @groupOk@: the group conditions of admission for a move, and
 the step it then takes. At the server's clock the time must be
 'fresh'; replaying, without a clock, it must only not go back. The
@@ -1150,12 +1161,12 @@ genesis, and 'membershipOk' holds with the signer present.
 -}
 groupOk
     :: Integer
-    -> (Text -> Bool)
+    -> (Text -> Either GroupRefusal ())
     -> Maybe Integer
     -> Group
     -> Move
     -> Either GroupRefusal Stepped
-groupOk skew hosted clock g m@Move{mover, moveTime, moved} = do
+groupOk skew ours clock g m@Move{mover, moveTime, moved} = do
     case clock of
         Just now -> fresh skew now (lastTime g) moveTime
         Nothing ->
@@ -1163,7 +1174,7 @@ groupOk skew hosted clock g m@Move{mover, moveTime, moved} = do
     let (settled, _) = advance moveTime g
     unless (isGenesis moved || mover `elem` groupMembers settled) $
         Left NotAMember
-    membershipOk skew hosted (see mover moveTime settled) m
+    membershipOk skew ours (see mover moveTime settled) m
     pure (step skew g m)
 
 isGenesis :: Payload -> Bool
@@ -1171,17 +1182,19 @@ isGenesis = \case
     Genesis _ -> True
     _ -> False
 
-{- | A genesis of an unused id, or an existing group whose head is
+{- | A genesis of an unused id by an identity made to found it, or an
+existing group whose head is
 @prev@ and whose settled members include the signer; then 'groupOk'.
 -}
 extend
-    :: (Text -> Bool)
+    :: (Text -> Maybe Text)
     -> Maybe Integer
     -> Maybe Chain
     -> Action
     -> Either GroupRefusal (Chain, Stepped)
-extend hosted clock mchain a = case (payload a, mchain) of
+extend home clock mchain a = case (payload a, mchain) of
     (Genesis _, Nothing) -> do
+        unless (home (signer a) == Just (gid a)) $ Left NotAFounder
         stepped <- check emptyGroup
         pure (Chain a Seq.empty (stepGroup stepped), stepped)
     (Genesis _, Just _) -> Left GroupExists
@@ -1195,7 +1208,10 @@ extend hosted clock mchain a = case (payload a, mchain) of
         pure (Chain g (rest |> a) (stepGroup stepped), stepped)
   where
     check group =
-        groupOk clockSkew hosted clock group (moveOf a)
+        groupOk clockSkew ours clock group (moveOf a)
+    ours x = case home x of
+        Nothing -> Left MemberNotHosted
+        Just g -> unless (g == gid a) $ Left MadeForAnotherGroup
 
 answer :: Action -> Admission
 answer a =
@@ -1227,20 +1243,21 @@ retried Hosted{hostedKels} se = do
 
 {- | The chain of a line of actions, oldest first, genesis included,
 each meeting the group conditions of admission at its position, the
-server's clock apart: times only have to not go back. @hosted@ tells
-whether a KEL is hosted. Fails with the first action that does not.
+server's clock apart: times only have to not go back. @home@ is the group
+each identity was made for, none when its KEL is not hosted. Fails with the
+first action that does not.
 -}
 chainFrom
-    :: (Text -> Bool)
+    :: (Text -> Maybe Text)
     -> Action
     -> [Action]
     -> Either (Action, GroupRefusal) Chain
-chainFrom hosted g rest = do
+chainFrom home g rest = do
     start <- replayed Nothing g
     foldM (replayed . Just) start rest
   where
     replayed mchain a =
-        first (a,) $ fst <$> extend hosted Nothing mchain a
+        first (a,) $ fst <$> extend home Nothing mchain a
 
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
@@ -1274,7 +1291,7 @@ rebuildChains kels = do
         rest <- follow fuel (actionDigest g)
         first
             (\(a, r) -> at (signed a) <> ": " <> show r)
-            (chainFrom (`Map.member` kels) g rest)
+            (chainFrom (homeOf kels) g rest)
       where
         named = "group " <> T.unpack (gid g)
         follow n h

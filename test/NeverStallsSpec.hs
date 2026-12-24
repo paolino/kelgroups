@@ -98,7 +98,7 @@ offer
     -> Group
     -> Move
     -> Either GroupRefusal Stepped
-offer skew now = groupOk skew (const True) (Just now)
+offer skew now = groupOk skew (const (Right ())) (Just now)
 
 -- | Run moves that must all be admitted, each on time.
 run
