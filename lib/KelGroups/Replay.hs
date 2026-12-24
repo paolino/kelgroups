@@ -21,8 +21,8 @@ module KelGroups.Replay
     ) where
 
 import Control.Monad (foldM, unless)
-import Data.Foldable (foldl')
 import Data.List (sort)
+import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -57,7 +57,7 @@ import Keri.Kel (SignedEvent (..))
 -- | The application told what happened, in order.
 told :: AppRules s -> [Happening] -> s -> s
 told rules happenings s =
-    foldl' (flip (appChange rules)) s happenings
+    List.foldl' (flip (appChange rules)) s happenings
 
 {- | The application state after one step: what happened up to the
 action, then its judgement of the action's data if it carries any,
