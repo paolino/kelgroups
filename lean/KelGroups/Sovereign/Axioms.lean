@@ -6,6 +6,7 @@
 import KelGroups.Sovereign.Theorems
 import KelGroups.Sovereign.Majority
 import KelGroups.Sovereign.Replay
+import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 
 namespace KelGroups.Sovereign
@@ -93,6 +94,27 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.one_answer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms one_answer
+
+/-- info: 'KelGroups.Sovereign.no_surprise' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms no_surprise
+
+/-- info: 'KelGroups.Sovereign.return_restores' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms return_restores
+
+/-- info: 'KelGroups.Sovereign.no_early_lapse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms no_early_lapse
+
+/-- info: 'KelGroups.Sovereign.leave_admitted' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms leave_admitted
+
+/-- info: 'KelGroups.Sovereign.judge_irrelevant' depends on axioms: [propext] -/
+#guard_msgs in #print axioms judge_irrelevant
+
+/-- info: 'KelGroups.Sovereign.app_was_accepted' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms app_was_accepted
+
+/-- info: 'KelGroups.Sovereign.time_never_goes_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms time_never_goes_back
 
 /-- info: 'KelGroups.Sovereign.concrete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms concrete

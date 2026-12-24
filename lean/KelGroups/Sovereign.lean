@@ -12,6 +12,7 @@ import KelGroups.Sovereign.Invariants
 import KelGroups.Sovereign.NeverStalls
 import KelGroups.Sovereign.Majority
 import KelGroups.Sovereign.Replay
+import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Theorems
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Axioms
