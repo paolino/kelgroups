@@ -29,7 +29,7 @@ import KelGroups.Client.Kel (SyncRefusal(..), kelTip, validateKel)
 import Keri.Event (Event(..))
 import Keri.Kel (SignedEvent)
 import Test.Check (check, property)
-import Test.Fixtures (digestOf)
+import Test.Fixtures (digestOf, testTime)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen, chooseInt, elements, shuffle, vectorOf)
 import Test.World
@@ -290,7 +290,7 @@ checks =
 -- | validated tip.
 signedFollowed :: World -> String -> Payload -> Intent -> Result
 signedFollowed w s p intent = case replay w (kels w) w.head, secretOf s w of
-  Right v, Just sg -> case signAction sg v p of
+  Right v, Just sg -> case signAction sg testTime v p of
     Left r -> Failed ("not signed: " <> show r)
     Right se ->
       let

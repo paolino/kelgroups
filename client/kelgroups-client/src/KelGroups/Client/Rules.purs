@@ -1,0 +1,466 @@
+-- | The rules of a group that never stalls, as a client needs them to
+-- | replay a chain: the Lean model (`KelGroups.Sovereign`) and the
+-- | server (`KelGroups.Group`), pure.
+-- |
+-- | A group is computed only when an action is recorded. The action's
+-- | time first runs the group forward through every instant at which
+-- | someone went silent or a deadline fell, in order (`advance`); then
+-- | the signer is present and the action has its effect; then every open
+-- | proposal is judged (`step`). `admit` checks an action before the step.
+-- |
+-- | Times are seconds. `skew` is how far behind the server's clock a
+-- | signed time may be, which a deadline has to outlast; a chain is
+-- | replayed with `clockSkew`. The server's clock itself is not checked
+-- | here: a replayed history only has to not go back in time.
+module KelGroups.Client.Rules
+  ( ThresholdRule(..)
+  , Config
+  , Mutation(..)
+  , Payload(..)
+  , Roster(..)
+  , Proposal
+  , State
+  , Move
+  , clockSkew
+  , emptyState
+  , thresholdValid
+  , configValid
+  , presentAdmins
+  , presentMembers
+  , guardOk
+  , advance
+  , step
+  , membershipOk
+  , admit
+  ) where
+
+import Prelude
+
+import Data.Argonaut.Core (Json)
+import Data.Array as Array
+import Data.Either (Either(..))
+import Data.Foldable (foldl, minimum)
+import Data.Map (Map)
+import Data.Map as Map
+import Data.Maybe (Maybe(..), fromMaybe, isNothing)
+import Data.Set (Set)
+import Data.Set as Set
+import KelGroups.Client.Kel (Digest, Prefix)
+
+-- | How many of `n` voters an application question needs.
+data ThresholdRule
+  = AtLeast Number Number
+  | MoreThan Number Number
+
+derive instance eqThresholdRule :: Eq ThresholdRule
+
+instance showThresholdRule :: Show ThresholdRule where
+  show = case _ of
+    AtLeast n d -> "AtLeast " <> show n <> "/" <> show d
+    MoreThan n d -> "MoreThan " <> show n <> "/" <> show d
+
+-- | The parameters of a group, chosen at creation and changed by vote.
+type Config = { silence :: Number, wait :: Number, threshold :: ThresholdRule }
+
+-- | A change that has to be voted.
+data Mutation
+  = Remove Prefix
+  | Grant Prefix
+  | Revoke Prefix
+  | Configure Config
+  | Elect Prefix
+
+derive instance eqMutation :: Eq Mutation
+
+instance showMutation :: Show Mutation where
+  show = case _ of
+    Remove x -> "Remove " <> x
+    Grant x -> "Grant " <> x
+    Revoke x -> "Revoke " <> x
+    Configure c -> "Configure " <> show c
+    Elect x -> "Elect " <> x
+
+-- | Lean `Payload`. A proposal's id is the digest of the action that
+-- | opens it.
+data Payload
+  = Genesis Config
+  | Add Prefix
+  | Propose Mutation
+  | Approve Digest
+  | Leave
+  | Present
+  | App Json
+
+derive instance eqPayload :: Eq Payload
+
+instance showPayload :: Show Payload where
+  show = case _ of
+    Genesis c -> "Genesis " <> show c
+    Add x -> "Add " <> x
+    Propose m -> "Propose (" <> show m <> ")"
+    Approve i -> "Approve " <> i
+    Leave -> "Leave"
+    Present -> "Present"
+    App _ -> "App"
+
+-- | Members and admins.
+newtype Roster = Roster { members :: Array Prefix, admins :: Array Prefix }
+
+derive instance eqRoster :: Eq Roster
+
+instance showRoster :: Show Roster where
+  show (Roster r) = "Roster " <> show r
+
+-- | A change waiting for approvals; `due` is the instant it takes effect
+-- | if nothing stops it.
+type Proposal =
+  { id :: Digest
+  , proposer :: Prefix
+  , mutation :: Mutation
+  , approvals :: Array Prefix
+  , due :: Maybe Number
+  }
+
+-- | The replayed state of a group.
+type State =
+  { roster :: Roster
+  , seen :: Map Prefix Number
+  , here :: Set Prefix
+  , config :: Config
+  , proposals :: Array Proposal
+  , lastTime :: Number
+  }
+
+-- | What an action is to the group.
+type Move = { id :: Digest, signer :: Prefix, time :: Number, payload :: Payload }
+
+-- | The seconds an action's signed time may be behind the server's clock;
+-- | a deadline is `time + clockSkew + wait`.
+clockSkew :: Number
+clockSkew = 300.0
+
+-- | The state before a genesis, which brings its own parameters.
+emptyState :: State
+emptyState =
+  { roster: Roster { members: [], admins: [] }
+  , seen: Map.empty
+  , here: Set.empty
+  , config: { silence: 0.0, wait: 0.0, threshold: AtLeast 0.0 0.0 }
+  , proposals: []
+  , lastTime: 0.0
+  }
+
+-- | A rule asks for between 1 and `n` approvals for every positive `n`.
+thresholdValid :: ThresholdRule -> Boolean
+thresholdValid = case _ of
+  AtLeast n d -> 0.0 < n && n <= d
+  MoreThan n d -> n < d
+
+-- | Both periods exceed the clock skew `skew` and the threshold is valid.
+configValid :: Number -> Config -> Boolean
+configValid skew c =
+  c.silence > skew && c.wait > skew && thresholdValid c.threshold
+
+members :: State -> Array Prefix
+members { roster: Roster r } = r.members
+
+admins :: State -> Array Prefix
+admins { roster: Roster r } = r.admins
+
+-- | The admins present.
+presentAdmins :: State -> Array Prefix
+presentAdmins s = Array.filter (\x -> Set.member x s.here) (admins s)
+
+-- | The members present.
+presentMembers :: State -> Array Prefix
+presentMembers s = Array.filter (\x -> Set.member x s.here) (members s)
+
+see :: Prefix -> Number -> State -> State
+see x t s = s { seen = Map.insert x t s.seen, here = Set.insert x s.here }
+
+majority :: Int -> Int
+majority n = (n + 1) / 2
+
+-- | Approvals of `p` among the voters; the proposer's own counts only
+-- | when `own` holds.
+counted :: Array Prefix -> Proposal -> Boolean -> Int
+counted voters p own =
+  Array.length
+    ( Array.filter
+        (\x -> Array.elem x p.approvals && (x /= p.proposer || own))
+        voters
+    )
+
+isElect :: Mutation -> Boolean
+isElect = case _ of
+  Elect _ -> true
+  _ -> false
+
+-- | Present admins approve it by a majority of all admins.
+passesFull :: State -> Proposal -> Boolean
+passesFull s p =
+  not (isElect p.mutation)
+    && not (Array.null as)
+    && majority (Array.length as)
+      <= counted (presentAdmins s) p (Array.all (_ == p.proposer) as)
+  where
+  as = admins s
+
+reaches :: Array Prefix -> Proposal -> Boolean
+reaches voters p =
+  not (Array.null voters)
+    && majority (Array.length voters)
+      <= counted voters p (Array.all (_ == p.proposer) voters)
+
+-- | Passes among those present: the admins, or, for an election, the
+-- | members while no admin is present.
+passesPresent :: State -> Proposal -> Boolean
+passesPresent s p
+  | isElect p.mutation =
+      Array.null (presentAdmins s) && reaches (presentMembers s) p
+  | otherwise = reaches (presentAdmins s) p
+
+-- | No members, or an admin.
+guardOk :: Roster -> Boolean
+guardOk (Roster r) = Array.null r.members || not (Array.null r.admins)
+
+without :: Prefix -> Roster -> Roster
+without x (Roster r) = Roster
+  { members: Array.filter (_ /= x) r.members
+  , admins: Array.filter (_ /= x) r.admins
+  }
+
+applyMutation :: Number -> Mutation -> State -> State
+applyMutation t m s = case m of
+  Remove x -> s { roster = without x s.roster }
+  Grant x -> promote x
+  Revoke x ->
+    let
+      Roster r = s.roster
+    in
+      s { roster = Roster r { admins = Array.filter (_ /= x) r.admins } }
+  Configure c -> s { config = c }
+  Elect x -> promote x
+  where
+  promote x =
+    let
+      Roster r = s.roster
+    in
+      see x t s { roster = Roster r { admins = Array.cons x r.admins } }
+
+-- | Whether the change makes sense on the group, checked when it is
+-- | proposed and again when it takes effect.
+validAt :: State -> Mutation -> Either String Unit
+validAt s m = do
+  case m of
+    Remove x -> member x
+    Grant x -> member x *> notAdmin x
+    Revoke x ->
+      unless (Array.elem x (admins s)) $ Left "targetNotAdmin"
+    Configure _ -> pure unit
+    Elect x -> do
+      member x
+      notAdmin x
+      unless (Set.member x s.here) $ Left "candidateSilent"
+      unless (Array.null (presentAdmins s)) $ Left "adminPresent"
+  unless (guardOk (applyMutation 0.0 m s).roster) $ Left "lastAdmin"
+  where
+  member x = unless (Array.elem x (members s)) $ Left "targetNotMember"
+  notAdmin x = when (Array.elem x (admins s)) $ Left "alreadyAdmin"
+
+keeps :: State -> Proposal -> Boolean
+keeps s p
+  | isElect p.mutation =
+      Array.elem p.proposer (members s) && Array.null (presentAdmins s)
+  | otherwise = Array.elem p.proposer (admins s)
+
+-- | Drop the proposals that lost their standing, and the approvals of
+-- | whoever may no longer vote on them.
+cleanup :: State -> State
+cleanup s = s { proposals = map forget (Array.filter (keeps s) s.proposals) }
+  where
+  forget p = p { approvals = Array.filter (\x -> Array.elem x (voters p)) p.approvals }
+  voters p
+    | isElect p.mutation = members s
+    | otherwise = admins s
+
+-- | These go silent together, and their approvals are dropped.
+hush :: Array Prefix -> State -> State
+hush who s
+  | Array.null who = s
+  | otherwise = s
+      { here = foldl (flip Set.delete) s.here who
+      , proposals = map
+          (\p -> p { approvals = Array.filter (\x -> not (Array.elem x who)) p.approvals })
+          s.proposals
+      }
+
+seenAt :: State -> Prefix -> Number
+seenAt s x = fromMaybe 0.0 (Map.lookup x s.seen)
+
+lapse :: Number -> State -> State
+lapse t s =
+  hush (Array.filter (\x -> seenAt s x + s.config.silence < t) (presentMembers s)) s
+
+-- | Take the proposal off the open ones at `t`, apply its change if it is
+-- | still valid, drop what lost its standing with it, and silence whoever
+-- | new settings leave behind.
+enact :: Number -> Proposal -> State -> State
+enact t p s = case validAt s0 p.mutation of
+  Left _ -> s0
+  Right _ -> lapse t (cleanup (applyMutation t p.mutation s0))
+  where
+  s0 = s { proposals = Array.filter (\q -> q.id /= p.id) s.proposals }
+
+-- | Enact, one at a time, what a majority of all admins approved.
+enactFull :: Number -> State -> State
+enactFull t s = case Array.find (passesFull s) s.proposals of
+  Nothing -> s
+  Just p -> enactFull t (enact t p s)
+
+-- | The next thing to happen by itself.
+data Tick
+  = Silence (Array Prefix)
+  | Deadline Proposal
+
+-- | The next thing to happen up to `t`; at equal instants silence comes
+-- | before a deadline, and an older proposal before a newer one.
+nextTick :: Number -> Number -> State -> Maybe { at :: Number, tick :: Tick }
+nextTick now t s = case quiet, deadline of
+  Just q, Just d
+    | d.at < q.at -> Just d
+    | otherwise -> Just q
+  Just q, Nothing -> Just q
+  Nothing, d -> d
+  where
+  silences = Array.filter (\e -> e.at <= t)
+    ( map (\x -> { x, at: max now (seenAt s x + s.config.silence + 1.0) })
+        (presentMembers s)
+    )
+  quiet = minimum (map _.at silences) <#> \i ->
+    { at: i, tick: Silence (map _.x (Array.filter (\e -> e.at == i) silences)) }
+  deadlines = Array.mapMaybe
+    ( \p -> p.due >>= \d ->
+        let
+          i = max now d
+        in
+          if i <= t then Just { p, at: i } else Nothing
+    )
+    s.proposals
+  deadline = minimum (map _.at deadlines) >>= \i ->
+    Array.find (\e -> e.at == i) deadlines <#> \e ->
+      { at: i, tick: Deadline e.p }
+
+-- | Run the group forward to `t`.
+advance :: Number -> State -> State
+advance t s0 = go s0.lastTime s0
+  where
+  go now s = case nextTick now t s of
+    Nothing -> s
+    Just { at, tick: Silence who } -> go at (hush who s)
+    Just { at, tick: Deadline p } -> go at (enactFull at (enact at p s))
+
+direct :: Move -> State -> State
+direct m s = case m.payload of
+  Genesis c -> s
+    { roster = Roster { members: [ m.signer ], admins: [ m.signer ] }
+    , config = c
+    }
+  Add x ->
+    let
+      Roster r = s.roster
+    in
+      see x m.time s { roster = Roster r { members = Array.cons x r.members } }
+  Leave -> s { roster = without m.signer s.roster }
+  Propose mutation -> s
+    { proposals = Array.snoc s.proposals
+        { id: m.id, proposer: m.signer, mutation, approvals: [], due: Nothing }
+    }
+  Approve i -> s
+    { proposals = map
+        ( \p ->
+            if p.id == i then p { approvals = Array.snoc p.approvals m.signer }
+            else p
+        )
+        s.proposals
+    }
+  Present -> s
+  App _ -> s
+
+mark :: Number -> Number -> State -> Proposal -> Proposal
+mark skew t s p
+  | passesPresent s p =
+      p { due = Just (fromMaybe (t + skew + s.config.wait) p.due) }
+  | otherwise = p { due = Nothing }
+
+judge :: Number -> Number -> State -> State
+judge skew t s =
+  let
+    s' = enactFull t (cleanup s)
+  in
+    s' { proposals = map (mark skew t s') s'.proposals }
+
+-- | Lean `Group.step`: run forward to the action's time, mark the signer
+-- | present, apply the action and judge the open proposals. It checks
+-- | nothing; `admit` does.
+step :: Number -> State -> Move -> State
+step skew s m =
+  let
+    -- any admin's signature cancels an election, whatever it goes on to do
+    s1 = cleanup (see m.signer m.time (advance m.time s))
+    s2 = direct m s1
+  in
+    (judge skew m.time s2) { lastTime = m.time }
+
+-- | Lean `membershipOk`, after the signer is known to be a member: the
+-- | rules for a move against the group run forward to its time with the
+-- | signer present. `hosted` tells whether a KEL is among the validated
+-- | ones. A refusal is the server's class.
+membershipOk
+  :: Number -> (Prefix -> Boolean) -> State -> Move -> Either String Unit
+membershipOk skew hosted s m = case m.payload of
+  Genesis c -> unless (configValid skew c) $ Left "invalidConfig"
+  Add x -> do
+    byAdmin
+    unless (hosted x) $ Left "memberNotHosted"
+    when (Array.elem x (members s)) $ Left "alreadyMember"
+  Propose q -> do
+    unless (isElect q) byAdmin
+    case q of
+      Configure c -> unless (configValid skew c) $ Left "invalidConfig"
+      _ -> pure unit
+    validAt s q
+  Approve i -> do
+    let found = Array.find (\p -> p.id == i) s.proposals
+    when (isNothing found) $ Left "noSuchProposal"
+    case found of
+      Nothing -> pure unit
+      Just p -> do
+        when (Array.elem m.signer p.approvals) $ Left "alreadyApproved"
+        let voters = if isElect p.mutation then presentMembers s else presentAdmins s
+        if isElect p.mutation then
+          unless (Array.null (presentAdmins s)) $ Left "adminPresent"
+        else byAdmin
+        when (m.signer == p.proposer && voters /= [ m.signer ]) $ Left "ownProposal"
+  Leave -> unless (guardOk (direct m s).roster) $ Left "lastAdmin"
+  Present -> pure unit
+  App _ -> pure unit
+  where
+  byAdmin = unless (Array.elem m.signer (admins s)) $ Left "notAnAdmin"
+
+-- | Lean `groupOk` as a replay checks it: the time does not go back, the
+-- | signer is a member once what was due has happened (or the move is a
+-- | genesis), and `membershipOk` holds with the signer present. Gives the
+-- | group after the step, or the server's refusal class.
+admit
+  :: Number -> (Prefix -> Boolean) -> State -> Move -> Either String State
+admit skew hosted s m = do
+  unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
+  let
+    settled = advance m.time s
+    genesis = case m.payload of
+      Genesis _ -> true
+      _ -> false
+  unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
+  membershipOk skew hosted (see m.signer m.time settled) m
+  pure (step skew s m)

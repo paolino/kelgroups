@@ -15,6 +15,7 @@ import Test.Env (lookupEnv)
 import Test.GroupSpec as GroupSpec
 import Test.JwkSpec as JwkSpec
 import Test.KelSpec as KelSpec
+import Test.RulesSpec as RulesSpec
 import Test.SyncSpec as SyncSpec
 
 main :: Effect Unit
@@ -35,4 +36,4 @@ main = do
       JwkSpec.run
       log ""
       log "=== Client validation, replay, fold and sync ==="
-      launchAff_ $ void $ checkAll (KelSpec.checks <> GroupSpec.checks <> SyncSpec.checks)
+      launchAff_ $ void $ checkAll (KelSpec.checks <> RulesSpec.checks <> GroupSpec.checks <> SyncSpec.checks)

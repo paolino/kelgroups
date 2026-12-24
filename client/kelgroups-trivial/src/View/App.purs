@@ -16,7 +16,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import KelGroups.Client.Api (httpTransport)
-import KelGroups.Client.Group (GroupView, viewRecord, Payload(..), Roster(..))
+import KelGroups.Client.Group (GroupView, viewRecord, Mutation(..), Payload(..), Roster(..))
 import KelGroups.Client.Kel (SyncRefusal(..))
 import KelGroups.Client.Sync (sync)
 
@@ -93,13 +93,21 @@ view gv =
 
 payload :: Payload -> String
 payload = case _ of
-  Genesis -> "genesis"
+  Genesis _ -> "genesis"
   Add x -> "add " <> x
+  Propose m -> "propose " <> mutation m
+  Approve i -> "approve " <> i
+  Leave -> "leave"
+  Present -> "present"
+  App _ -> "app"
+
+mutation :: Mutation -> String
+mutation = case _ of
   Remove x -> "remove " <> x
   Grant x -> "grant " <> x
   Revoke x -> "revoke " <> x
-  Leave -> "leave"
-  App _ -> "app"
+  Elect x -> "elect " <> x
+  Configure _ -> "new settings"
 
 refusal :: SyncRefusal -> String
 refusal = case _ of

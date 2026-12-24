@@ -22,7 +22,7 @@ import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref as Ref
 import FFI.Fetch as Fetch
-import KelGroups.Client.Api (httpTransport)
+import KelGroups.Client.Api (httpTransport, systemClock)
 import KelGroups.Client.Group (GroupView, Payload(..), Signer, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
 import KelGroups.Client.Sync (Submission(..), act, sync)
@@ -33,7 +33,7 @@ import Test.GroupSpec (matches)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
 import Test.Transports (dropEvent, kelCalls, losing, newCalls, omitPrefix, posts, recording, reverseIndex)
-import Test.World (Intent(..), Team, World, genTeam, ident, rotateIn, signerOf)
+import Test.World (Intent(..), Team, World, genTeamAt, ident, rotateIn, signerOf)
 import Test.World as W
 
 -- --------------------------------------------------------
@@ -54,20 +54,21 @@ admitted what r =
 -- | `POST /actions`.
 serverTeam :: String -> Aff Team
 serverTeam base = do
-  t <- liftEffect (randomSampleOne genTeam)
+  now <- liftEffect systemClock
+  t <- liftEffect (randomSampleOne (genTeamAt now))
   for_ [ t.a, t.b, t.c, t.u ] \p -> case ident p t.world >>= \id -> Array.head id.events of
     Just icp -> postTo base "/kel" icp >>= admitted "inception"
     Nothing -> throwError (error "no inception")
   for_ t.world.log \l -> postTo base "/actions" l.event >>= admitted "setup action"
   pure t
 
--- | An action signed by the scenario and admitted by the server.
+-- | A change signed by the scenario, every action of it admitted by the
+-- | server.
 serverAct :: String -> String -> Intent -> World -> Aff World
 serverAct base s i w = do
   let w' = W.act s i w
-  case Array.last w'.log of
-    Just l -> postTo base "/actions" l.event >>= admitted "action"
-    Nothing -> throwError (error "no action")
+  for_ (Array.drop (Array.length w.log) w'.log) \l ->
+    postTo base "/actions" l.event >>= admitted "action"
   pure w'
 
 -- | A rotation hosted by the server.
@@ -198,7 +199,7 @@ checks base =
             p1 <- posts fresh
             stale <- newCalls
             sa <- signer t.a w
-            r2 <- act (recording stale (dropEvent x http)) sa before (App (fromString "z"))
+            r2 <- act systemClock (recording stale (dropEvent x http)) sa before (App (fromString "z"))
             p2 <- posts stale
             pure
               [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
@@ -217,7 +218,7 @@ checks base =
             p1 <- posts fresh
             stale <- newCalls
             sa <- signer t.a w
-            r2 <- act (recording stale (omitPrefix t.b http)) sa before (App (fromString "z"))
+            r2 <- act systemClock (recording stale (omitPrefix t.b http)) sa before (App (fromString "z"))
             p2 <- posts stale
             pure
               [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
@@ -234,7 +235,7 @@ checks base =
             sa <- signer t.a t.world
             lose <- liftEffect (Ref.new 1)
             calls <- newCalls
-            r <- act (recording calls (losing lose http)) sa view (App (fromString "retry"))
+            r <- act systemClock (recording calls (losing lose http)) sa view (App (fromString "retry"))
             sent <- posts calls
             let d = maybe' "" (map postedDigest (Array.head sent))
             one <- sync http t.world.group Nothing >>= viewOf
@@ -256,9 +257,9 @@ checks base =
             vb <- sync http t.world.group Nothing >>= viewOf
             sa <- signer t.a t.world
             sb <- signer t.b t.world
-            ra <- act http sa va (App (fromString "a wins"))
+            ra <- act systemClock http sa va (App (fromString "a wins"))
             calls <- newCalls
-            rb <- act (recording calls http) sb vb (App (fromString "b re-signs"))
+            rb <- act systemClock (recording calls http) sb vb (App (fromString "b re-signs"))
             sent <- posts calls
             fetched <- kelCalls calls
             one <- sync http t.world.group Nothing >>= viewOf
@@ -281,20 +282,21 @@ checks base =
         "an own action is history only once a sync sees it; until then the next p is the validated tip"
         [ effectful "after a 200 and after lost answers" do
             t <- serverTeam base
+            now <- liftEffect systemClock
             v0 <- sync http t.world.group Nothing >>= viewOf
             sa <- signer t.a t.world
-            r1 <- act http sa v0 (App (fromString "one"))
+            r1 <- act systemClock http sa v0 (App (fromString "one"))
             let
               d1 = either' "" admittedHead r1
-              next0 = signAction sa v0 (App (fromString "next"))
+              next0 = signAction sa now v0 (App (fromString "next"))
             v1 <- sync http t.world.group (Just v0) >>= viewOf
             lose <- liftEffect (Ref.new 3)
             calls <- newCalls
-            r2 <- act (recording calls (losing lose http)) sa v1 (App (fromString "lost"))
+            r2 <- act systemClock (recording calls (losing lose http)) sa v1 (App (fromString "lost"))
             sent <- posts calls
             let
               d2 = maybe' "" (map postedDigest (Array.head sent))
-              next1 = signAction sa v1 (App (fromString "next"))
+              next1 = signAction sa now v1 (App (fromString "next"))
             v2 <- sync http t.world.group (Just v1) >>= viewOf
             pure
               [ Tuple "after a 200 the next p is the validated tip, not the answered action"

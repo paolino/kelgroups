@@ -23,13 +23,21 @@ module Test.Fixtures
   , resaid
   , withEvent
   , lastEvent
+  , testTime
   , genesisAnchor
+  , genesisAnchorAt
   , actionAnchor
   , addP
-  , removeP
-  , grantP
-  , revokeP
+  , proposeP
+  , approveP
+  , removeM
+  , grantM
+  , revokeM
+  , electM
+  , configureM
+  , configJ
   , leaveP
+  , presentP
   , appP
   , digestOf
   , snOf
@@ -38,7 +46,7 @@ module Test.Fixtures
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromObject, fromString)
+import Data.Argonaut.Core (Json, fromNumber, fromObject, fromString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (fromRight)
@@ -221,14 +229,44 @@ resaid = case _ of
 obj :: Array (Tuple String Json) -> Json
 obj = fromObject <<< Object.fromFoldable
 
--- | `{"payload": {"t": "genesis"}}`
-genesisAnchor :: Json
-genesisAnchor = obj [ Tuple "payload" (obj [ Tuple "t" (fromString "genesis") ]) ]
+-- | The time the scenarios that need no server sign with.
+testTime :: Number
+testTime = 1000.0
 
--- | `{"group": g, "payload": pl, "prev": h}`
-actionAnchor :: String -> String -> Json -> Json
-actionAnchor g h pl =
-  obj [ Tuple "group" (fromString g), Tuple "payload" pl, Tuple "prev" (fromString h) ]
+-- | A genesis at 'testTime' with the scenario settings.
+genesisAnchor :: Json
+genesisAnchor = genesisAnchorAt testTime
+
+-- | `{"payload": {"config": c, "t": "genesis"}, "time": t}`, the group
+-- | remembering a signer for longer than any scenario runs.
+genesisAnchorAt :: Number -> Json
+genesisAnchorAt time = obj
+  [ Tuple "payload"
+      (obj [ Tuple "config" (configJ 1000000000.0 600.0), Tuple "t" (fromString "genesis") ])
+  , Tuple "time" (fromNumber time)
+  ]
+
+-- | `{"group": g, "payload": pl, "prev": h, "time": t}`
+actionAnchor :: Number -> String -> String -> Json -> Json
+actionAnchor time g h pl = obj
+  [ Tuple "group" (fromString g)
+  , Tuple "payload" pl
+  , Tuple "prev" (fromString h)
+  , Tuple "time" (fromNumber time)
+  ]
+
+configJ :: Number -> Number -> Json
+configJ silence wait = obj
+  [ Tuple "silence" (fromNumber silence)
+  , Tuple "threshold"
+      ( obj
+          [ Tuple "den" (fromNumber 2.0)
+          , Tuple "num" (fromNumber 1.0)
+          , Tuple "t" (fromString "moreThan")
+          ]
+      )
+  , Tuple "wait" (fromNumber wait)
+  ]
 
 memberP :: String -> String -> Json
 memberP t x = obj [ Tuple "member" (fromString x), Tuple "t" (fromString t) ]
@@ -236,17 +274,32 @@ memberP t x = obj [ Tuple "member" (fromString x), Tuple "t" (fromString t) ]
 addP :: String -> Json
 addP = memberP "add"
 
-removeP :: String -> Json
-removeP = memberP "remove"
+proposeP :: Json -> Json
+proposeP m = obj [ Tuple "mutation" m, Tuple "t" (fromString "propose") ]
 
-grantP :: String -> Json
-grantP = memberP "grant"
+approveP :: String -> Json
+approveP i = obj [ Tuple "proposal" (fromString i), Tuple "t" (fromString "approve") ]
 
-revokeP :: String -> Json
-revokeP = memberP "revoke"
+removeM :: String -> Json
+removeM = memberP "remove"
+
+grantM :: String -> Json
+grantM = memberP "grant"
+
+revokeM :: String -> Json
+revokeM = memberP "revoke"
+
+electM :: String -> Json
+electM = memberP "elect"
+
+configureM :: Json -> Json
+configureM c = obj [ Tuple "config" c, Tuple "t" (fromString "configure") ]
 
 leaveP :: Json
 leaveP = obj [ Tuple "t" (fromString "leave") ]
+
+presentP :: Json
+presentP = obj [ Tuple "t" (fromString "present") ]
 
 appP :: Json -> Json
 appP d = obj [ Tuple "data" d, Tuple "t" (fromString "app") ]

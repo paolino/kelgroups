@@ -12,7 +12,7 @@
 -- |
 -- | `submit` posts a signed action and, when no answer arrives, resends
 -- | the identical bytes, at most three times in all. `act` signs a
--- | payload against a view, submits it and, on a 409 for a stale head or
+-- | payload against a view at the clock's time, submits it and, on a 409 for a stale head or
 -- | tip, refreshes, re-validates and signs again against the new view,
 -- | at most five rounds. Nothing local changes on an answer: an own
 -- | action becomes history only when a later sync sees it in the server's
@@ -37,7 +37,9 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Effect (Effect)
 import Effect.Aff (Aff, attempt)
+import Effect.Class (liftEffect)
 import Effect.Exception (message)
 import Foreign.Object as Object
 import KelGroups.Client.Group
@@ -209,18 +211,29 @@ answer { status, body } = case status, parsed of
 -- | refresh and sign again against the new view; five rounds at most,
 -- | the last outcome returned. A refusal of the refresh stops it: nothing
 -- | more is signed or sent.
-act :: Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
-act t s view0 p = go 5 view0
+-- |
+-- | `clock` gives the seconds to sign with; the server refuses a time
+-- | ahead of its own clock or too far behind it.
+act
+  :: Effect Number
+  -> Transport
+  -> Signer
+  -> GroupView
+  -> Payload
+  -> Aff (Either SyncRefusal Submission)
+act clock t s view0 p = go 5 view0
   where
-  go n view = case signAction s view p of
-    Left r -> pure (Left r)
-    Right se -> do
-      outcome <- submit t se
-      case outcome of
-        Refused { status: 409, error }
-          | n > 1 && (error == "prevNotHead" || error == "notTipSuccessor") -> do
-              r <- sync t (viewRecord view).group (Just view)
-              case r of
-                Left refusal -> pure (Left refusal)
-                Right view' -> go (n - 1) view'
-        _ -> pure (Right outcome)
+  go n view = do
+    now <- liftEffect clock
+    case signAction s now view p of
+      Left r -> pure (Left r)
+      Right se -> do
+        outcome <- submit t se
+        case outcome of
+          Refused { status: 409, error }
+            | n > 1 && (error == "prevNotHead" || error == "notTipSuccessor") -> do
+                r <- sync t (viewRecord view).group (Just view)
+                case r of
+                  Left refusal -> pure (Left refusal)
+                  Right view' -> go (n - 1) view'
+          _ -> pure (Right outcome)

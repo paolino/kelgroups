@@ -11,7 +11,7 @@ module Test.KelSpec (checks) where
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromObject, fromString, jsonEmptyObject, stringify)
+import Data.Argonaut.Core (Json, fromObject, fromString, jsonEmptyObject, stringify, fromNumber)
 import Data.Argonaut.Parser (jsonParser)
 import Data.Array as Array
 import Data.Either (Either(..))
@@ -53,6 +53,7 @@ import Test.Fixtures
   , digestOf
   , genKeysN
   , genesisAnchor
+  , testTime
   , incept
   , interact
   , pubKey
@@ -430,6 +431,7 @@ checks =
                       [ Tuple "group" (fromString "g")
                       , Tuple "payload" (appP (fromString "z"))
                       , Tuple "prev" (fromString "h")
+                      , Tuple "time" (fromNumber testTime)
                       , Tuple "extra" jsonEmptyObject
                       ]
                   ]
@@ -439,6 +441,7 @@ checks =
                       [ Tuple "group" (fromString "g")
                       , Tuple "payload" (obj [ Tuple "t" (fromString "bogus") ])
                       , Tuple "prev" (fromString "h")
+                      , Tuple "time" (fromNumber testTime)
                       ]
                   ]
             ]

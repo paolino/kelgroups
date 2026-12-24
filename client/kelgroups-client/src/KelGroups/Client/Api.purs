@@ -1,15 +1,21 @@
 -- | The HTTP transport of the client: `GET /groups/<gid>`,
 -- | `GET /kel/<prefix>[?after=<sn>]` and `POST /actions` against a server
--- | base URL (empty for the page's own origin).
+-- | base URL (empty for the page's own origin), and the system clock to
+-- | sign with.
 module KelGroups.Client.Api
   ( httpTransport
+  , systemClock
   ) where
 
 import Prelude
 
 import Data.Maybe (Maybe(..))
+import Effect (Effect)
 import FFI.Fetch as Fetch
 import KelGroups.Client.Sync (Transport)
+
+-- | Seconds since the epoch.
+foreign import systemClock :: Effect Number
 
 -- | The transport over `fetch` to a server at `base`.
 httpTransport :: String -> Transport
