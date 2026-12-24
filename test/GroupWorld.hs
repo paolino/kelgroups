@@ -439,8 +439,9 @@ d4 hosted s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
 {- | The group after an admitted action, everybody being present: the
 direct effect of an add or a leave, a new proposal or approval, and
 then, one at a time, every proposal a majority of all admins has
-approved. A proposer's approval counts only as the sole admin, and a
-proposal or approval lapses with its signer's admin role.
+approved. A proposer's approval counts only as the sole admin, the
+admin a removal or revocation is about has no say among three or more,
+and a proposal or approval lapses with its signer's admin role.
 -}
 oracle
     :: Text
@@ -473,14 +474,18 @@ oracle actionId s i (r, open) = settle (lapsed (direct, opened))
         )
     passes (_, as) q =
         let sole = Set.toList as == [openBy q]
+            voters = case openChange q of
+                IRemove x | Set.size as >= 3 -> Set.delete x as
+                IRevoke x | Set.size as >= 3 -> Set.delete x as
+                _ -> as
             yes =
                 [ a
-                | a <- Set.toList as
+                | a <- Set.toList voters
                 , a `elem` openYes q
                 , a /= openBy q || sole
                 ]
-        in  not (Set.null as)
-                && length yes >= (Set.size as + 1) `div` 2
+        in  not (Set.null voters)
+                && length yes >= (Set.size voters + 1) `div` 2
     settle (r', qs) = case find (passes r') qs of
         Nothing -> (r', qs)
         Just q ->

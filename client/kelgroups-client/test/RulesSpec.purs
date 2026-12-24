@@ -220,9 +220,8 @@ checks =
             full = run (founded (four month))
               [ sign 31 carol, propose 31 alice "5" (Remove dave), approve 31 bob "5" ]
           in
-            [ Tuple "two of three: waits" (dues g === due 40)
-            , Tuple "not yet" (adminsOf (run g [ sign 39 alice ]) === who [ carol, bob, alice ])
-            , Tuple "then" (adminsOf (run g [ sign 40 alice ]) === who [ bob, alice ])
+            [ Tuple "one of three is removed on the other's approval" (dues g === Right [])
+            , Tuple "at once" (adminsOf g === who [ bob, alice ])
             , Tuple "two of four: waits for nothing yet" (dues full === Right [ Nothing ])
             , Tuple "three of four takes effect at once"
                 (adminsOf (run full [ approve 32 carol "5" ]) === who [ carol, bob, alice ])
@@ -232,8 +231,8 @@ checks =
       "an approval is dropped when its signer goes silent, leaves or loses the admin role"
       [ examples
           let
-            back = run (founded (five month))
-              [ propose 1 alice "9" (Remove erin)
+            back = run (founded (five month <> [ add 0 alice "frank" ]))
+              [ propose 1 alice "9" (Remove "frank")
               , approve 1 bob "9"
               , approve 1 carol "9"
               , sign 25 alice
@@ -247,7 +246,6 @@ checks =
               , propose 1 alice "8" (Revoke bob)
               , approve 1 carol "8"
               , approve 1 dave "8"
-              , approve 1 erin "8"
               ]
             left = run (founded (five month))
               [ propose 1 alice "9" (Remove erin)
@@ -259,6 +257,94 @@ checks =
             , Tuple "demoted: dropped" (approvalsOf demoted === Right [ [] ])
             , Tuple "left: dropped" (approvalsOf left === Right [ [] ])
             ]
+      ]
+  , check "never-stalls/concerned"
+      "with three or more admins, the admin concerned has no say on their own removal"
+      [ examples
+          let
+            trio = founded (three month)
+            withDave = founded (three month <> [ add 0 alice dave ])
+            against = run withDave [ propose 1 alice "5" (Remove carol) ]
+            bobs = run against [ approve 1 bob "5" ]
+            hers = run against [ approve 1 carol "5" ]
+            revoked = run trio [ propose 1 alice "5" (Revoke carol), approve 1 bob "5" ]
+            plain = run withDave [ propose 1 alice "5" (Remove dave), approve 1 bob "5" ]
+          in
+            [ Tuple "removed on the other admin's approval" (adminsOf bobs === who [ bob, alice ])
+            , Tuple "and no longer a member" (membersOf bobs === who [ dave, bob, alice ])
+            , Tuple "may approve" (approvalsOf hers === Right [ [ carol ] ])
+            , Tuple "without being counted" (adminsOf hers === who [ carol, bob, alice ])
+            , Tuple "the proposer alone is not enough"
+                (refusal against (approve 1 alice "5") === Just "ownProposal")
+            , Tuple "the end of an admin role too" (adminsOf revoked === who [ bob, alice ])
+            , Tuple "a plain member still takes two of three"
+                (membersOf plain === who [ dave, carol, bob, alice ])
+            ]
+      , examples
+          let
+            four4 = run (founded (four month))
+              [ propose 1 alice "5" (Remove dave), approve 1 bob "5" ]
+            five5 = run (founded (five month))
+              [ propose 1 alice "5" (Remove erin), approve 1 bob "5" ]
+          in
+            [ Tuple "four: one of the three others is not enough"
+                (adminsOf four4 === who [ dave, carol, bob, alice ])
+            , Tuple "four: the concerned one adds nothing"
+                (adminsOf (run four4 [ approve 1 dave "5" ]) === who [ dave, carol, bob, alice ])
+            , Tuple "four: two are"
+                (adminsOf (run four4 [ approve 1 carol "5" ]) === who [ carol, bob, alice ])
+            , Tuple "five: one is not enough"
+                (adminsOf five5 === who [ erin, dave, carol, bob, alice ])
+            , Tuple "five: two of the four others are"
+                (adminsOf (run five5 [ approve 1 carol "5" ]) === who [ dave, carol, bob, alice ])
+            ]
+      , examples
+          let
+            trio = founded (three month)
+            consented = run trio [ propose 1 alice "5" (Remove carol), approve 1 carol "5" ]
+            unanswered = run trio [ propose 1 alice "5" (Remove carol), move 2 bob Leave ]
+            silentBob = run trio
+              [ sign 25 alice, sign 25 carol, propose 31 alice "5" (Remove carol) ]
+            alone = run trio [ propose 31 alice "5" (Remove carol), approve 31 alice "5" ]
+            stepping = run trio [ propose 31 alice "5" (Revoke alice), approve 31 alice "5" ]
+          in
+            [ Tuple "two admins left: the approval given now counts"
+                (membersOf (run consented [ move 2 bob Leave ]) === who [ alice ])
+            , Tuple "two admins left: an unanswered removal stays open" (dues unanswered === Right [ Nothing ])
+            , Tuple "and is theirs to accept"
+                (membersOf (run unanswered [ approve 3 carol "5" ]) === who [ alice ])
+            , Tuple "with one admin silent, the concerned one still counts as present"
+                (refusal silentBob (approve 31 alice "5") === Just "ownProposal")
+            , Tuple "until the silent one returns"
+                (adminsOf (run silentBob [ approve 40 bob "5" ]) === who [ bob, alice ])
+            , Tuple "with both silent, it waits" (dues alone === due 39)
+            , Tuple "and then removes" (adminsOf (run alone [ sign 39 alice ]) === who [ bob, alice ])
+            , Tuple "alone, one cannot end their own role" (dues stepping === Right [ Nothing ])
+            , Tuple "but can leave"
+                (adminsOf (run stepping [ move 32 alice Leave ]) === who [ carol, bob ])
+            ]
+      , examples
+          ( [ Remove carol, Revoke carol ] >>= \mu ->
+              let
+                trio = founded (three month)
+                daveSilent approval = run (founded (four month))
+                  [ sign 25 bob, sign 25 carol, propose 31 alice "5" mu, approval ]
+                waiting = daveSilent (approve 31 bob "5")
+                alone = run trio [ propose 31 alice "5" mu, approve 31 alice "5" ]
+                present = run trio
+                  [ sign 25 carol, propose 31 alice "5" mu, approve 31 carol "5" ]
+              in
+                [ Tuple "left out of the majority of those present" (dues waiting === due 39)
+                , Tuple "and then decided"
+                    (adminsOf (run waiting [ sign 39 alice ]) === who [ dave, bob, alice ])
+                , Tuple "their approval adds nothing among those present"
+                    (dues (daveSilent (approve 31 carol "5")) === Right [ Nothing ])
+                , Tuple "alone, the wait starts" (dues alone === due 39)
+                , Tuple "their coming back cancels it"
+                    (dues (run alone [ sign 32 carol ]) === Right [ Nothing ])
+                , Tuple "their presence is no approval" (dues present === Right [ Nothing ])
+                ]
+          )
       ]
   , check "never-stalls/settings"
       "settings change by vote, under the old wait, and invalid ones are refused"

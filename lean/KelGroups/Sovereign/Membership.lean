@@ -115,23 +115,37 @@ def majority (n : Nat) : Nat := (n + 1) / 2
 def counted (B : List Ident) (p : Proposal) (own : Bool) : Nat :=
   (B.filter fun x => p.approvals.contains x && (x != p.proposer || own)).length
 
-/-- Present admins approve it by a majority of ALL admins. A proposer who is
-    the only admin approves alone. An election never passes this way. -/
+/-- Those of `B` who have a say on `m`. With three or more admins, the admin a
+    removal or a revocation is about has none. -/
+def Group.withSay (g : Group) (m : Mutation) (B : List Ident) : List Ident :=
+  match m with
+  | .remove x | .revoke x => if 3 ≤ g.admins.length then B.filter (· != x) else B
+  | _ => B
+
+/-- Present admins approve it by a majority of ALL admins, both counted among
+    those with a say. A proposer who is the only admin approves alone. An
+    election never passes this way. -/
 def passesFull (g : Group) (p : Proposal) : Bool :=
-  !p.mutation.isElect && !g.admins.isEmpty &&
-    decide (majority g.admins.length ≤
-      counted g.presentAdmins p (g.admins.all (· == p.proposer)))
+  !p.mutation.isElect && !(g.withSay p.mutation g.admins).isEmpty &&
+    decide (majority (g.withSay p.mutation g.admins).length ≤
+      counted (g.withSay p.mutation g.presentAdmins) p
+        (g.admins.all (· == p.proposer)))
 
-/-- A majority of a non-empty set of present voters, the proposer alone if
-    nobody else is among them. -/
-def reaches (B : List Ident) (p : Proposal) : Bool :=
-  !B.isEmpty && decide (majority B.length ≤ counted B p (B.all (· == p.proposer)))
+/-- A majority of a non-empty set of voters. The proposer's own approval counts
+    only when `own` holds. -/
+def reaches (B : List Ident) (own : Bool) (p : Proposal) : Bool :=
+  !B.isEmpty && decide (majority B.length ≤ counted B p own)
 
-/-- Passes among those present: the admins, or, for an election, the members
-    while no admin is present. -/
+/-- Passes among those present: the admins with a say, or, for an election, the
+    members while no admin is present. The proposer approves alone only when
+    nobody else is present, the admin concerned included. -/
 def passesPresent (g : Group) (p : Proposal) : Bool :=
-  if p.mutation.isElect then g.presentAdmins.isEmpty && reaches g.presentMembers p
-  else reaches g.presentAdmins p
+  if p.mutation.isElect then
+    g.presentAdmins.isEmpty &&
+      reaches g.presentMembers (g.presentMembers.all (· == p.proposer)) p
+  else
+    reaches (g.withSay p.mutation g.presentAdmins)
+      (g.presentAdmins.all (· == p.proposer)) p
 
 /-! ## Changes -/
 

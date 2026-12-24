@@ -536,32 +536,55 @@ isElect = \case
     Elect _ -> True
     _ -> False
 
-{- | Present admins approve it by a majority of all admins. An
-election never passes this way.
+{- | Those of the voters who have a say on a change. With three or
+more admins, the admin a removal or a revocation is about has none.
+-}
+withSay :: Group -> Mutation -> [Text] -> [Text]
+withSay g change' voters = case change' of
+    Remove x -> others x
+    Revoke x -> others x
+    _ -> voters
+  where
+    others x
+        | length (groupAdmins g) >= 3 = filter (/= x) voters
+        | otherwise = voters
+
+{- | Present admins approve it by a majority of all admins, both
+counted among those with a say. An election never passes this way.
 -}
 passesFull :: Group -> Proposal -> Bool
 passesFull g q =
     not (isElect (mutation q))
-        && not (null as)
-        && majority (length as)
-            <= counted (presentAdmins g) q (all (== proposer q) as)
+        && not (null voters)
+        && majority (length voters)
+            <= counted present q (all (== proposer q) as)
   where
     as = groupAdmins g
+    voters = withSay g (mutation q) as
+    present = withSay g (mutation q) (presentAdmins g)
 
-reaches :: [Text] -> Proposal -> Bool
-reaches voters q =
+{- | A majority of a non-empty set of voters. The proposer's own
+approval counts only when @own@ holds.
+-}
+reaches :: [Text] -> Bool -> Proposal -> Bool
+reaches voters own q =
     not (null voters)
-        && majority (length voters)
-            <= counted voters q (all (== proposer q) voters)
+        && majority (length voters) <= counted voters q own
 
-{- | Passes among those present: the admins, or, for an election, the
-members while no admin is present.
+{- | Passes among those present: the admins with a say, or, for an
+election, the members while no admin is present. The proposer approves
+alone only when nobody else is present, the admin concerned included.
 -}
 passesPresent :: Group -> Proposal -> Bool
 passesPresent g q
     | isElect (mutation q) =
-        null (presentAdmins g) && reaches (presentMembers g) q
-    | otherwise = reaches (presentAdmins g) q
+        null admins' && reaches members' (ownOnly members') q
+    | otherwise =
+        reaches (withSay g (mutation q) admins') (ownOnly admins') q
+  where
+    admins' = presentAdmins g
+    members' = presentMembers g
+    ownOnly = all (== proposer q)
 
 -- --------------------------------------------------------
 -- Changes

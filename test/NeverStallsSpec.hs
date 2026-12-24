@@ -12,7 +12,7 @@ histories that mirror the statements about them.
 -}
 module NeverStallsSpec (spec) where
 
-import Data.Foldable (foldl')
+import Data.Foldable (foldl', forM_)
 import Data.List (nub)
 import Data.Maybe (isJust)
 import Data.Text (Text)
@@ -52,13 +52,15 @@ import Test.Hspec hiding (after, before)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 
-alice, bob, carol, dave, erin, frank :: Text
+alice, bob, carol, dave, erin, frank, gina, hank :: Text
 alice = "alice"
 bob = "bob"
 carol = "carol"
 dave = "dave"
 erin = "erin"
 frank = "frank"
+gina = "gina"
+hank = "hank"
 
 cfg :: Integer -> Integer -> Config
 cfg s w = Config s w (MoreThan 1 2)
@@ -203,6 +205,7 @@ five c =
 spec :: Spec
 spec = describe "a group that never stalls" $ do
     scenarios
+    concernedSpec
     applicationSpec
     wireSpec
     properties
@@ -297,7 +300,7 @@ scenarios = do
                 `shouldBe` Right [alice]
 
     describe "dead admins among three and four" $ do
-        it "waits without a majority of all" $ do
+        it "removes one of three on the other's approval" $ do
             let g =
                     run
                         1
@@ -305,11 +308,8 @@ scenarios = do
                         [ propose 31 alice "5" (Remove carol)
                         , approve 32 bob "5"
                         ]
-            dues g `shouldBe` Right [Just 40]
-            adminsOf (run 1 g [sign 39 alice])
-                `shouldBe` Right [carol, bob, alice]
-            adminsOf (run 1 g [sign 40 alice])
-                `shouldBe` Right [bob, alice]
+            dues g `shouldBe` Right []
+            adminsOf g `shouldBe` Right [bob, alice]
         it "takes effect at once with a majority of all" $ do
             let g =
                     run
@@ -368,32 +368,50 @@ scenarios = do
                 `shouldBe` Right [bob, alice]
 
     describe "a proposal judged against the admins of the moment" $ do
-        let revoking i x =
+        let seven =
+                five month
+                    <> [ add 0 alice gina
+                       , propose 0 alice "6" (Grant gina)
+                       , approve 0 bob "6"
+                       , approve 0 carol "6"
+                       , approve 0 dave "6"
+                       , add 0 alice hank
+                       , propose 0 alice "7" (Grant hank)
+                       , approve 0 bob "7"
+                       , approve 0 carol "7"
+                       , approve 0 dave "7"
+                       ]
+            revoking i x second =
                 [ propose 31 alice i (Revoke x)
                 , approve 31 bob i
-                , approve 31 carol i
+                , approve 31 second i
                 ]
             dwindling =
-                run 1 (founded 1 (five month <> [add 0 alice frank])) $
+                run 1 (founded 1 (seven <> [add 0 alice frank])) $
                     [ sign 25 alice
                     , sign 25 bob
                     , sign 25 carol
-                    , propose 31 alice "5" (Remove frank)
-                    , approve 31 bob "5"
+                    , sign 25 dave
+                    , propose 31 alice "10" (Remove frank)
+                    , approve 31 bob "10"
                     ]
-                        <> revoking "6" dave
-                        <> revoking "7" erin
-                        <> revoking "8" carol
-        it "does not wait while one of three present approves" $
+                        <> revoking "11" erin carol
+                        <> revoking "12" gina carol
+                        <> revoking "13" hank carol
+                        <> revoking "14" carol dave
+                        <> revoking "15" dave carol
+        it "does not wait while one of four present approves" $
             dues dwindling
-                `shouldBe` Right [Nothing, Just 39, Just 39, Just 39]
+                `shouldBe` Right (Nothing : replicate 5 (Just 39))
         it "cannot be stopped by the target signing" $
             membersOf (run 1 dwindling [sign 32 frank, sign 38 frank])
-                `shouldBe` Right [frank, erin, dave, carol, bob, alice]
+                `shouldBe` Right
+                    [frank, hank, gina, erin, dave, carol, bob, alice]
         it "passes once the admins are two" $ do
             let after39 = run 1 dwindling [sign 39 alice]
             membersOf after39
-                `shouldBe` Right [erin, dave, carol, bob, alice]
+                `shouldBe` Right
+                    [hank, gina, erin, dave, carol, bob, alice]
             adminsOf after39 `shouldBe` Right [bob, alice]
             refusal 1 dwindling (sign 39 frank)
                 `shouldBe` Just NotAMember
@@ -497,7 +515,6 @@ scenarios = do
                     approved
                     [ propose 2 alice "6" (Revoke bob)
                     , approve 2 carol "6"
-                    , approve 2 bob "6"
                     ]
                 )
                 `shouldBe` Right [[]]
@@ -565,18 +582,6 @@ scenarios = do
                     run 300 stale [leave 602 bob, sign 603 carol]
             membersOf back `shouldBe` Right [carol, alice]
             presentOf back `shouldBe` Right [carol, alice]
-        it "a target's consent counts like any other" $
-            membersOf
-                ( run
-                    1
-                    (founded 1 (three month))
-                    [ propose 1 alice "5" (Remove carol)
-                    , approve 1 carol "5"
-                    , approve 1 bob "5"
-                    ]
-                )
-                `shouldBe` Right [bob, alice]
-
     describe "the whole wait after the group can see it" $ do
         let duo = founded 300 (two (cfg 600 301))
             stamped t g m =
@@ -609,8 +614,8 @@ scenarios = do
         let fading =
                 run
                     1
-                    (founded 1 (five (cfg 10 5)))
-                    [ propose 0 alice "5" (Remove dave)
+                    (founded 1 (five (cfg 10 5) <> [add 0 alice frank]))
+                    [ propose 0 alice "5" (Remove frank)
                     , approve 0 bob "5"
                     , approve 0 carol "5"
                     , sign 10 alice
@@ -621,7 +626,7 @@ scenarios = do
         approvalsOf fading `shouldBe` Right [[erin]]
         dues fading `shouldBe` Right [Nothing]
         membersOf fading
-            `shouldBe` Right [erin, dave, carol, bob, alice]
+            `shouldBe` Right [frank, erin, dave, carol, bob, alice]
 
     it "never brings a silent member back by new settings" $ do
         let lengthened =
@@ -666,6 +671,178 @@ scenarios = do
         configOf (signs [22, 23, 24]) `shouldBe` Right stricter
 
     what'sToldSpec
+
+concernedSpec :: Spec
+concernedSpec = describe "the admin concerned has no say" $ do
+    let trio = founded 1 (three month)
+        withDave = founded 1 (three month <> [add 0 alice dave])
+        against =
+            run 1 withDave [propose 1 alice "5" (Remove carol)]
+        daveSilent mu approvals =
+            run 1 (founded 1 (four month)) $
+                [ sign 25 bob
+                , sign 25 carol
+                , propose 31 alice "5" mu
+                ]
+                    <> approvals
+    it "is removed on the other admin's approval" $ do
+        let g = run 1 against [approve 1 bob "5"]
+        adminsOf g `shouldBe` Right [bob, alice]
+        membersOf g `shouldBe` Right [dave, bob, alice]
+    it "may approve, without being counted" $ do
+        let g = run 1 against [approve 1 carol "5"]
+        approvalsOf g `shouldBe` Right [[carol]]
+        adminsOf g `shouldBe` Right [carol, bob, alice]
+        adminsOf (run 1 g [approve 1 bob "5"])
+            `shouldBe` Right [bob, alice]
+    it "still needs somebody besides the proposer" $
+        refusal 1 against (approve 1 alice "5")
+            `shouldBe` Just OwnProposal
+    it "has no say on the end of their admin role either" $
+        adminsOf
+            ( run
+                1
+                trio
+                [ propose 1 alice "5" (Revoke carol)
+                , approve 1 bob "5"
+                ]
+            )
+            `shouldBe` Right [bob, alice]
+    it "leaves the removal of a plain member as it was" $
+        membersOf
+            ( run
+                1
+                withDave
+                [ propose 1 alice "5" (Remove dave)
+                , approve 1 bob "5"
+                ]
+            )
+            `shouldBe` Right [dave, carol, bob, alice]
+    it "takes a majority of the three others among four" $ do
+        let g =
+                run
+                    1
+                    (founded 1 (four month))
+                    [ propose 1 alice "5" (Remove dave)
+                    , approve 1 bob "5"
+                    ]
+        adminsOf g `shouldBe` Right [dave, carol, bob, alice]
+        adminsOf (run 1 g [approve 1 dave "5"])
+            `shouldBe` Right [dave, carol, bob, alice]
+        adminsOf (run 1 g [approve 1 carol "5"])
+            `shouldBe` Right [carol, bob, alice]
+    it "takes two of the four others among five" $ do
+        let g =
+                run
+                    1
+                    (founded 1 (five month))
+                    [ propose 1 alice "5" (Remove erin)
+                    , approve 1 bob "5"
+                    ]
+        adminsOf g `shouldBe` Right [erin, dave, carol, bob, alice]
+        adminsOf (run 1 g [approve 1 carol "5"])
+            `shouldBe` Right [dave, carol, bob, alice]
+    it "has its say again when the admins are two" $ do
+        let consented =
+                run
+                    1
+                    trio
+                    [ propose 1 alice "5" (Remove carol)
+                    , approve 1 carol "5"
+                    ]
+            unanswered =
+                run
+                    1
+                    trio
+                    [ propose 1 alice "5" (Remove carol)
+                    , leave 2 bob
+                    ]
+        membersOf (run 1 consented [leave 2 bob])
+            `shouldBe` Right [alice]
+        dues unanswered `shouldBe` Right [Nothing]
+        membersOf unanswered `shouldBe` Right [carol, alice]
+        membersOf (run 1 unanswered [approve 3 carol "5"])
+            `shouldBe` Right [alice]
+    it "counts as present while another admin is silent" $ do
+        let silentBob =
+                run
+                    1
+                    trio
+                    [ sign 25 alice
+                    , sign 25 carol
+                    , propose 31 alice "5" (Remove carol)
+                    ]
+        refusal 1 silentBob (approve 31 alice "5")
+            `shouldBe` Just OwnProposal
+        adminsOf (run 1 silentBob [approve 40 bob "5"])
+            `shouldBe` Right [bob, alice]
+    it "is removed after the wait when silent with the others" $ do
+        let lone =
+                run
+                    1
+                    trio
+                    [ propose 31 alice "5" (Remove carol)
+                    , approve 31 alice "5"
+                    ]
+        dues lone `shouldBe` Right [Just 39]
+        adminsOf (run 1 lone [sign 39 alice])
+            `shouldBe` Right [bob, alice]
+        dues (run 1 lone [sign 33 carol]) `shouldBe` Right [Nothing]
+        dues (run 1 lone [sign 33 bob]) `shouldBe` Right [Nothing]
+    it "is left out of the majority of those present" $
+        forM_ [Remove carol, Revoke carol] $ \mu -> do
+            let present = daveSilent mu [approve 31 bob "5"]
+            dues present `shouldBe` Right [Just 39]
+            adminsOf (run 1 present [sign 39 alice])
+                `shouldBe` Right [dave, bob, alice]
+    it "adds no approval among those present" $
+        forM_ [Remove carol, Revoke carol] $ \mu ->
+            dues (daveSilent mu [approve 31 carol "5"])
+                `shouldBe` Right [Nothing]
+    it "cancels a wait by coming back, say or no say" $
+        forM_ [Remove carol, Revoke carol] $ \mu -> do
+            let proposer =
+                    run
+                        1
+                        trio
+                        [ propose 31 alice "5" mu
+                        , approve 31 alice "5"
+                        ]
+            dues proposer `shouldBe` Right [Just 39]
+            dues (run 1 proposer [sign 32 carol])
+                `shouldBe` Right [Nothing]
+    it "does not turn their presence into an approval" $
+        forM_ [Remove carol, Revoke carol] $ \mu ->
+            dues
+                ( run
+                    1
+                    trio
+                    [ sign 25 carol
+                    , propose 31 alice "5" mu
+                    , approve 31 carol "5"
+                    ]
+                )
+                `shouldBe` Right [Nothing]
+    it "cannot end their own admin role alone, only leave" $ do
+        let stepping =
+                run
+                    1
+                    trio
+                    [ propose 31 alice "5" (Revoke alice)
+                    , approve 31 alice "5"
+                    ]
+        dues stepping `shouldBe` Right [Nothing]
+        adminsOf (run 1 stepping [leave 32 alice])
+            `shouldBe` Right [carol, bob]
+        adminsOf
+            ( run
+                1
+                trio
+                [ propose 1 alice "5" (Revoke alice)
+                , approve 1 bob "5"
+                ]
+            )
+            `shouldBe` Right [carol, bob]
 
 what'sToldSpec :: Spec
 what'sToldSpec = describe "what the application is told" $ do
@@ -940,23 +1117,28 @@ the groups the properties look at are often of those kinds.
 -}
 genHistory :: Gen History
 genHistory = do
-    c <- genConfig
-    founder <- elements people
-    size <- choose (15, 80)
     stop <-
         frequency
             [(1, pure (const True)), (2, pure waiting), (2, pure leaderless)]
+    genHistoryUntil stop
+
+-- | A history that goes on until @stop@ holds, if it can.
+genHistoryUntil :: (Group -> Bool) -> Gen History
+genHistoryUntil stop = do
+    c <- genConfig
+    founder <- elements people
+    size <- choose (15, 80)
     let start =
             either (error . show) id $
                 founded skew1 [create 0 founder c]
-    walk stop size (200 :: Int) (History start False False)
+    walk size (200 :: Int) (History start False False)
   where
-    walk stop n fuel h@History{reached = g}
+    walk n fuel h@History{reached = g}
         | null (members (groupRoster g)) = pure h
         | n <= 0 && (stop g || fuel <= 0) = pure h
         | otherwise = do
             m <- genMove g fuel
-            walk stop (n - 1 :: Int) (fuel - 1) $
+            walk (n - 1 :: Int) (fuel - 1) $
                 case offer skew1 (moveTime m) g m of
                     Left _ -> h
                     Right s@Stepped{stepGroup} ->
@@ -967,6 +1149,25 @@ genHistory = do
                                 || passedVacant s
                                 || leaderless stepGroup
                             )
+
+-- | The admin a change is about, when it could take their role away.
+concernedBy :: Mutation -> Maybe Text
+concernedBy = \case
+    Remove x -> Just x
+    Revoke x -> Just x
+    _ -> Nothing
+
+-- | The removal of an admin among three or more has a deadline.
+concernedWaits :: Group -> Bool
+concernedWaits g =
+    length as >= 3
+        && or
+            [ x `elem` as
+            | Proposal{due = Just _, mutation} <- proposals g
+            , Just x <- [concernedBy mutation]
+            ]
+  where
+    as = admins (groupRoster g)
 
 genReachable :: Gen Group
 genReachable = reached <$> genHistory
@@ -1118,6 +1319,37 @@ properties = modifyMaxSuccess (const 2000) $ do
                                         | Proposal{due = Just d} <-
                                             proposals g
                                         ]
+                                ]
+    prop "an admin's removal never waits on their own approval" $
+        checkCoverage $
+            forAll (genHistoryUntil concernedWaits) $
+                \History{reached = g} ->
+                    let waitingOnThem =
+                            [ (x, q)
+                            | q@Proposal{due = Just _, mutation} <-
+                                proposals g
+                            , Just x <- [concernedBy mutation]
+                            , x `elem` admins (groupRoster g)
+                            , length (admins (groupRoster g)) >= 3
+                            ]
+                    in  cover
+                            5
+                            (not (null waitingOnThem))
+                            "an admin's removal waits"
+                            $ conjoin
+                                [ counterexample (show q) $
+                                    any
+                                        ( \v ->
+                                            v /= x
+                                                && v
+                                                    `elem` approvals q
+                                                && ( v /= proposer q
+                                                        || presentAdmins g
+                                                            == [v]
+                                                   )
+                                        )
+                                        (presentAdmins g)
+                                | (x, q) <- waitingOnThem
                                 ]
     prop "a signer is present after any admitted move" $
         forAll genReachable $ \g ->

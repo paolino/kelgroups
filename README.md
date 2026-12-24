@@ -16,7 +16,8 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   one group anchor with the time it was signed: genesis, add, propose,
   approve, leave, sign of presence or application data
 - **Voted changes** — removing a member, the admin role and the settings are
-  decided by majority; a majority of those present decides after a wait
+  decided by majority; a majority of those present decides after a wait. Among
+  three or more admins, the one concerned by a removal does not vote on it
 - **Elections** — with no admin present, the members present can elect one
 - **No server identity** — the server holds no key; every action is signed
   by a member

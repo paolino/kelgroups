@@ -169,8 +169,13 @@ actAt prev s i w = case mutationOf i of
         let
           proposed = sign prev s (payloadOf i) w
           n = Set.size w.admins
-          others = Array.filter (_ /= s) (Set.toUnfoldable w.admins)
-          voters = if n == 1 then [ s ] else Array.take ((n + 1) / 2) others
+          -- with three or more, the admin concerned has no say
+          say = case i of
+            IRemove x | n >= 3 -> Set.delete x w.admins
+            IRevoke x | n >= 3 -> Set.delete x w.admins
+            _ -> w.admins
+          others = Array.filter (_ /= s) (Set.toUnfoldable say)
+          voters = if n == 1 then [ s ] else Array.take ((Set.size say + 1) / 2) others
           voted = foldl (\v x -> sign v.head x (approveP proposed.head) v) proposed voters
         in
           effect s i voted

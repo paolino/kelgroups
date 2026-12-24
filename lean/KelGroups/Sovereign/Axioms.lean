@@ -89,6 +89,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.passesPresent_needs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms passesPresent_needs
 
+/-- info: 'KelGroups.Sovereign.admin_concerned_cannot_decide' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms admin_concerned_cannot_decide
+
 /-- info: 'KelGroups.Sovereign.advance_decides' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms advance_decides
 

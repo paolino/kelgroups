@@ -13,6 +13,7 @@ merely away gets a chance to object.
 | A member | stay counted | sign anything, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
 | An admin | bring someone in | add their identity | their member KEL is not hosted, or they are a member already |
 | An admin | remove someone, grant or revoke the admin role, change the settings | propose it, then other admins approve | you may not approve your own proposal while another admin is present |
+| An admin, among three or more | remove a fellow admin who does not agree | propose it, then the others approve; the one concerned has no say | their approval is recorded and not counted |
 | A member whose admins are all silent | get an admin again | propose electing a present member, then members approve | an admin is present, so there is no election |
 | An admin who was away | be counted before a decision is made without you | sign before its deadline; it is cancelled if that costs it its majority | after the deadline it has happened |
 | Any member | leave | sign a leave | you are the last admin and others remain |
@@ -86,6 +87,36 @@ only when no other admin is present. So an admin whose one fellow admin is
 silent can propose a removal and approve it, and it waits for its deadline: it
 does not take effect at once, although one is half of two.
 
+### The admin concerned has no say
+
+When three or more hold the admin role, silent or not, a proposal to remove one
+of them, or to end their role, is decided by the others. The admin concerned is
+counted neither among the admins the majority is taken from nor among the
+approvals, also one they gave before. With two admins nothing changes, or either
+could remove the other alone. Removing somebody who is not an admin, elections
+and settings are not affected.
+
+| Admins | A removal of one of them needs, besides the proposal |
+|---|---|
+| 2 | the approval of the admin being removed |
+| 3 | the approval of the one other admin |
+| 4 | the approvals of both other admins |
+| 5 | the approvals of two of the three other admins |
+
+The table is for a proposer who is not the one concerned, with everybody present.
+The admin concerned still counts as present: while they are, a proposer cannot
+approve alone. So with three admins and one silent, a proposer cannot remove the
+other present admin unless the silent one comes back and approves, or the one
+concerned falls silent too.
+
+With three or more admins, one who is present alone cannot end their own admin
+role by proposal while the others are silent: they wait for one of them, or
+leave the group.
+
+### When it takes effect
+
+The admins counted below are those with a say.
+
 - With the approvals of a majority of **all** admins, the change takes effect at
   once.
 - With the approvals of a majority of the admins **present**, it waits. Its
@@ -111,9 +142,10 @@ stateDiagram-v2
 A proposal is open, waiting on a deadline, done or dropped.
 
 **An open proposal is judged against the admins the group has at that moment.**
-A removal that had one approval of five admins has a majority once only two
-admins are left, and then takes effect. Waiting or not, a removal of you that is
-still open can pass.
+A removal of a plain member that had one approval of five admins has a majority
+once only two admins are left, and then takes effect. When three admins become
+two, the one concerned has their say again, and an approval they gave before
+counts. Waiting or not, a removal of you that is still open can pass.
 
 An approval is dropped when its signer goes silent, leaves, is removed or loses
 the admin role, and does not come back with them. A proposal is dropped when its
@@ -152,8 +184,9 @@ dropped. This works for a member with no removal of them open.
 - There is no upper limit on `silence`. A group can vote itself a period of
   years, and then a lost admin is counted for years.
 - With two admins who are both present, a removal of one that the other proposes
-  takes effect only with the target's own approval. With three, it needs the
-  approval of both admins who did not propose it, the target included.
+  takes effect only with the target's own approval.
+- With three or more admins, enough of the others remove an admin at once,
+  without that admin's consent and without a wait.
 - The server's clock decides which signed times are acceptable.
 - A removal already waiting stops only if its majority is lost. Signing
   restores you to the count; it does not by itself cancel a removal that still
