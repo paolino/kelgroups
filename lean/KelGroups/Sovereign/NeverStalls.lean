@@ -69,8 +69,8 @@ theorem majority_pos {l : List Ident} (h : l.isEmpty = false) :
   | nil => cases h
   | cons x xs => unfold majority; simp; omega
 
-theorem reaches_none {B : List Ident} {p : Proposal} (h : p.approvals = []) :
-    reaches B p = false := by
+theorem reaches_none {B : List Ident} {own : Bool} {p : Proposal}
+    (h : p.approvals = []) : reaches B own p = false := by
   unfold reaches
   cases hb : B.isEmpty
   · have := majority_pos hb
@@ -80,7 +80,7 @@ theorem reaches_none {B : List Ident} {p : Proposal} (h : p.approvals = []) :
 theorem passesFull_none {g : Group} {p : Proposal} (h : p.approvals = []) :
     passesFull g p = false := by
   unfold passesFull
-  cases hb : g.admins.isEmpty
+  cases hb : (g.withSay p.mutation g.admins).isEmpty
   · have := majority_pos hb
     simp [counted_none h]; omega
   · simp
@@ -1072,7 +1072,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       else m ∈ (group C skew (s.chain gid)).admins)
     (hconf : mu.configOk skew = true)
     (hvalid : mu.validAt (group C skew (s.chain gid)) = true)
-    (hsafe : mu ≠ .remove m) :
+    (hsafe : mu ≠ .remove m)
+    (hown : mu = .revoke m → (group C skew (s.chain gid)).admins.length < 3) :
     ∃ s' u, OwnRun C skew judge m gid s s' ∧ Inv C skew s' ∧
       u ≤ t + skew + (group C skew (s.chain gid)).config.wait ∧ t ≤ u ∧
       Done m u mu (group C skew (s'.chain gid)) := by
@@ -1359,7 +1360,22 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         have : (cleanup e₂).presentAdmins = [m] := by
           show e₂.admins.filter e₂.here = [m]
           rw [e₂m.2.1, e₂m.2.2.1]; exact only
-        simp [p₁, this, counted, majority]
+        have say : (cleanup e₂).withSay mu [m] = [m] := by
+          have same : (cleanup e₂).admins = g.admins := e₂m.2.1
+          cases hm : mu with
+          | remove x =>
+            have : m ≠ x := fun e => hsafe (by rw [hm, e])
+            simp [Group.withSay, this]
+          | revoke x =>
+            by_cases e : m = x
+            · subst e
+              have := hown hm
+              simp [Group.withSay, same, Nat.not_le.mpr this]
+            · simp [Group.withSay, e]
+          | grant x => rfl
+          | configure c => rfl
+          | elect x => rfl
+        simp [p₁, this, say, counted, majority]
       · have none := noAdmins he
         have pa : (cleanup e₂).presentAdmins = [] := by
           show e₂.admins.filter e₂.here = []
@@ -1494,20 +1510,22 @@ theorem becomes_admin {skew : Nat} {judge : Judge} {s : State}
         noAdmins, calm₁.here, calm₁.member, hadmin]
     obtain ⟨s₂, u, run₂, hi₂, hu, _, done⟩ :=
       enact_alone C (judge := judge) hi₁ hk gid calm₁ (.elect m) (by simpa using hadmin)
-        rfl valid (by intro h; cases h)
+        rfl valid (by intro h; cases h) (by intro h; cases h)
     refine ⟨s₂, u, run₁.trans run₂, hi₂, done.calm (fun _ h => by cases h), done.effect, ?_⟩
     simp only [H, S] at hu ⊢; omega
 
 /-- Never stalls, second half. Once alone and admin, `m` can have any valid
     removal of someone else, grant, revocation or settings change enacted by
-    their own actions, within one wait. -/
+    their own actions, within one wait. The one exception: with three or more
+    admins, `m` has no say on the end of their own admin role. -/
 theorem admin_enacts {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     {m : Ident} (hk : KeyWorks C m) (gid : GroupId) {t : Nat}
     (c : Calm m t (group C skew (s.chain gid)))
     (hadmin : m ∈ (group C skew (s.chain gid)).admins) (mu : Mutation)
     (hmu : mu.isElect = false) (hconf : mu.configOk skew = true)
     (hvalid : mu.validAt (group C skew (s.chain gid)) = true)
-    (hsafe : mu ≠ .remove m) :
+    (hsafe : mu ≠ .remove m)
+    (hown : mu = .revoke m → (group C skew (s.chain gid)).admins.length < 3) :
     ∃ s' u, OwnRun C skew judge m gid s s' ∧ Inv C skew s' ∧
       u ≤ t + skew + (group C skew (s.chain gid)).config.wait ∧
       Effect (group C skew (s'.chain gid)) mu ∧
@@ -1515,7 +1533,7 @@ theorem admin_enacts {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s
       (group C skew (s'.chain gid)).last = u := by
   obtain ⟨s', u, run, hi', hu, _, done⟩ :=
     enact_alone C (judge := judge) hi hk gid c mu (by simpa [hmu] using hadmin)
-      hconf hvalid hsafe
+      hconf hvalid hsafe hown
   exact ⟨s', u, run, hi', hu, done.effect, done.member, done.last⟩
 
 end

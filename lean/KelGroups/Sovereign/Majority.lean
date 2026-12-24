@@ -52,46 +52,129 @@ theorem majority_of_counted {n : Nat} {A B : List Ident} {p : Proposal}
     simp only [bne_self_eq_false, Bool.false_or, Bool.and_eq_true] at this
     simpa using List.all_eq_true.mp this.2 y hy
 
-/-- Passing at once takes the approvals of a majority of all the admins, by
-    admins who are present. -/
+theorem withSay_sublist (g : Group) (m : Mutation) (B : List Ident) :
+    (g.withSay m B).Sublist B := by
+  unfold Group.withSay
+  split
+  · split
+    · exact List.filter_sublist
+    · exact List.Sublist.refl _
+  · split
+    · exact List.filter_sublist
+    · exact List.Sublist.refl _
+  · exact List.Sublist.refl _
+
+/-- Passing at once takes the approvals of a majority of all the admins with a
+    say, by admins who are present. -/
 theorem passesFull_needs {g : Group} {p : Proposal} (s : Sound g)
     (h : passesFull g p = true) :
     p.mutation.isElect = false ∧ g.admins ≠ [] ∧
-      ∃ V, Majority g.admins.length g.admins g.presentAdmins p V := by
+      ∃ V, Majority (g.withSay p.mutation g.admins).length g.admins
+        (g.withSay p.mutation g.presentAdmins) p V := by
   simp only [passesFull, Bool.and_eq_true, Bool.not_eq_true',
     decide_eq_true_eq] at h
-  refine ⟨h.1.1, by simpa using h.1.2, ?_⟩
-  exact majority_of_counted (s.admins_nodup.sublist List.filter_sublist) h.2
+  have some : g.withSay p.mutation g.admins ≠ [] := by simpa using h.1.2
+  refine ⟨h.1.1, fun e => some ?_, ?_⟩
+  · exact List.sublist_nil.mp (e ▸ withSay_sublist g p.mutation g.admins)
+  exact majority_of_counted
+    ((s.admins_nodup.sublist List.filter_sublist).sublist
+      (withSay_sublist ..)) h.2
+
+/-- Who is around when `p` is judged among those present: the admins, or for an
+    election the members. -/
+def Group.around (g : Group) (p : Proposal) : List Ident :=
+  if p.mutation.isElect then g.presentMembers else g.presentAdmins
 
 /-- Who votes on `p` among those present. -/
 def Group.electorate (g : Group) (p : Proposal) : List Ident :=
-  if p.mutation.isElect then g.presentMembers else g.presentAdmins
+  g.withSay p.mutation (g.around p)
 
-/-- Passing among those present takes the approvals of a majority of them: of
-    the admins, or for an election of the members while no admin is present. -/
+/-- Passing among those present takes the approvals of a majority of those who
+    vote: of the admins, or for an election of the members while no admin is
+    present. -/
 theorem passesPresent_needs {g : Group} {p : Proposal} (s : Sound g)
     (h : passesPresent g p = true) :
     (p.mutation.isElect = true → g.presentAdmins = []) ∧
       g.electorate p ≠ [] ∧
-      ∃ V, Majority (g.electorate p).length (g.electorate p)
+      ∃ V, Majority (g.electorate p).length (g.around p)
         (g.electorate p) p V := by
-  have of : ∀ B : List Ident, B.Nodup → reaches B p = true →
-      B ≠ [] ∧ ∃ V, Majority B.length B B p V := by
-    intro B nd hr
+  have of : ∀ A B : List Ident, B.Nodup →
+      reaches B (A.all (· == p.proposer)) p = true →
+      B ≠ [] ∧ ∃ V, Majority B.length A B p V := by
+    intro A B nd hr
     simp only [reaches, Bool.and_eq_true, Bool.not_eq_true',
       decide_eq_true_eq] at hr
     exact ⟨by simpa using hr.1, majority_of_counted nd hr.2⟩
   unfold passesPresent at h
-  unfold Group.electorate
+  unfold Group.electorate Group.around
   cases he : p.mutation.isElect
   · rw [he] at h
     simp only [Bool.false_eq_true, if_false] at h ⊢
-    exact ⟨False.elim,
-      of _ (s.admins_nodup.sublist List.filter_sublist) h⟩
+    exact ⟨False.elim, of _ _
+      ((s.admins_nodup.sublist List.filter_sublist).sublist
+        (withSay_sublist ..)) h⟩
   · rw [he] at h
+    have all : g.withSay p.mutation g.presentMembers = g.presentMembers := by
+      cases hm : p.mutation <;> rw [hm] at he <;> first | rfl | cases he
     simp only [if_true, Bool.and_eq_true] at h ⊢
+    rw [all]
     exact ⟨fun _ => by simpa using h.1,
-      of _ (s.members_nodup.sublist List.filter_sublist) h.2⟩
+      of _ _ (s.members_nodup.sublist List.filter_sublist) h.2⟩
+
+/-! ## The admin concerned -/
+
+/-- With three or more admins, a removal or a revocation of one of them passes,
+    at once or among those present, only with an approval from a present admin
+    other than the one concerned; and that admin is not the proposer unless no
+    other admin is present. -/
+theorem admin_concerned_cannot_decide {g : Group} {p : Proposal} {x : Ident}
+    (s : Sound g) (three : 3 ≤ g.admins.length)
+    (about : p.mutation = .remove x ∨ p.mutation = .revoke x)
+    (h : passesFull g p = true ∨ passesPresent g p = true) :
+    ∃ v ∈ g.presentAdmins, v ≠ x ∧ v ∈ p.approvals ∧
+      (v = p.proposer → ∀ y ∈ g.presentAdmins, y = p.proposer) := by
+  have notElect : p.mutation.isElect = false := by
+    rcases about with e | e <;> rw [e] <;> rfl
+  have without : ∀ B : List Ident, g.withSay p.mutation B = B.filter (· != x) := by
+    intro B
+    rcases about with e | e <;> simp [Group.withSay, e, three]
+  have two : ∀ B : List Ident, B.Nodup → B.length - 1 ≤ (B.filter (· != x)).length := by
+    intro B nd
+    induction B with
+    | nil => simp
+    | cons b B ih =>
+      rw [List.nodup_cons] at nd
+      by_cases hb : b = x
+      · subst hb
+        have : B.filter (· != b) = B := List.filter_eq_self.mpr fun y hy => by
+          simp only [bne_iff_ne, ne_eq]; rintro rfl; exact nd.1 hy
+        simp [this]
+      · have := ih nd.2
+        simp [hb]; omega
+  rcases h with h | h
+  · obtain ⟨_, _, V, m⟩ := passesFull_needs s h
+    rw [without, without] at m
+    have := two g.admins s.admins_nodup
+    have : 0 < V.length := by
+      have := m.enough; unfold majority at this; omega
+    obtain ⟨v, hv⟩ := List.exists_mem_of_length_pos this
+    have hB := List.mem_filter.mp (m.voters v hv)
+    refine ⟨v, hB.1, by simpa using hB.2, m.approved v hv, fun e y hy => ?_⟩
+    exact m.proposer (e ▸ hv) y (List.mem_filter.mp hy).1
+  · obtain ⟨_, ne, V, m⟩ := passesPresent_needs s h
+    have around : g.around p = g.presentAdmins := by simp [Group.around, notElect]
+    have voters : g.electorate p = g.presentAdmins.filter (· != x) := by
+      rw [Group.electorate, around, without]
+    rw [voters] at m ne
+    rw [around] at m
+    have : 0 < V.length := by
+      have := m.enough
+      have := List.length_pos_iff.mpr ne
+      unfold majority at *; omega
+    obtain ⟨v, hv⟩ := List.exists_mem_of_length_pos this
+    have hB := List.mem_filter.mp (m.voters v hv)
+    exact ⟨v, hB.1, by simpa using hB.2, m.approved v hv,
+      fun e y hy => m.proposer (e ▸ hv) y hy⟩
 
 /-! ## The only ways a vote takes effect -/
 

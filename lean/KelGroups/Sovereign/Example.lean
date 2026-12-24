@@ -252,6 +252,9 @@ def bob : Ident := 2
 def carol : Ident := 3
 def dave : Ident := 4
 def erin : Ident := 5
+def frank : Ident := 6
+def gina : Ident := 7
+def hank : Ident := 8
 
 def cfg (silence wait : Nat) : Config := ⟨silence, wait, .moreThan 1 2⟩
 
@@ -362,14 +365,12 @@ def contested : Option Group :=
 
 /-! ### One of three, and one of four, admins dies -/
 
--- Three: the two living are no majority of three without the proposer, so the
--- removal waits.
+-- Three: the dead one has no say, so the other admin's approval is enough.
 def three₁ : Option Group :=
   run 1 (founded 1 (three month))
     [propose 31 alice 5 (.remove carol), approve 32 bob 5]
-#guard dues three₁ == some [some 40]
-#guard admins (run 1 three₁ [sign 39 alice]) == some [carol, bob, alice]
-#guard admins (run 1 three₁ [sign 40 alice]) == some [bob, alice]
+#guard dues three₁ == some []
+#guard admins three₁ == some [bob, alice]
 
 -- Four: one approval of the three living is not enough, two are a majority of
 -- all and take effect at once.
@@ -462,7 +463,7 @@ def approved : Option Group :=
 #guard approvals (run 1 approved [leave 2 bob]) == some [[]]
 -- Bob loses the admin role.
 #guard approvals (run 1 approved [propose 2 alice 6 (.revoke bob),
-  approve 2 carol 6, approve 2 bob 6]) == some [[]]
+  approve 2 carol 6]) == some [[]]
 
 /-! ## The cases of the design audit -/
 
@@ -498,10 +499,6 @@ def stale : Option Group :=
 #guard presentAdmins (run 300 stale [leave 602 bob, sign 603 carol])
   == some [carol, alice]
 
--- A target's consent is an approval like any other.
-#guard members (run 1 trio [propose 1 alice 5 (.remove carol), approve 1 carol 5,
-  approve 1 bob 5]) == some [bob, alice]
-
 /-! ### The whole wait after the group can see it
 
 A signed time may be `skew` behind the server's clock. -/
@@ -522,15 +519,16 @@ def late : Option Group :=
 
 /-! ### Silent votes do not beat the present ones
 
-Five admins. Two approve a removal and go silent; their approvals are dropped. -/
+Five admins and Frank, a plain member. Two approve removing him and go silent;
+their approvals are dropped. -/
 
 def fading : Option Group :=
-  run 1 (founded 1 (five (cfg 10 5)))
-    [propose 0 alice 5 (.remove dave), approve 0 bob 5, approve 0 carol 5,
+  run 1 (founded 1 (five (cfg 10 5) ++ [add 0 alice frank]))
+    [propose 0 alice 5 (.remove frank), approve 0 bob 5, approve 0 carol 5,
      sign 10 alice, sign 10 dave, sign 10 erin, approve 11 erin 5]
 #guard approvals fading == some [[erin]]
 #guard dues fading == some [none]
-#guard members fading == some [erin, dave, carol, bob, alice]
+#guard members fading == some [frank, erin, dave, carol, bob, alice]
 
 /-! ### Settings never bring a silent member back -/
 
@@ -591,30 +589,126 @@ def retuned : Option Group :=
 
 /-! ### A proposal is judged against the admins of the moment
 
-Five admins and Frank, a plain member; Dave and Erin are silent. Alice and
-Bob approve removing Frank, one of the three present, so nothing waits. Then
-the revocations of Dave, Erin and Carol start to wait. When they pass, the
-admins are Bob and Alice, one approval is a majority of all of them, and
-Frank is removed at the same instant. -/
+Seven admins and Frank, a plain member; Erin, Gina and Hank are silent. Alice
+and Bob approve removing Frank, one of the four present, so nothing waits. Then
+the revocations of Erin, Gina, Hank, Carol and Dave start to wait. When they
+pass, the admins are Bob and Alice, one approval is a majority of all of them,
+and Frank is removed at the same instant. -/
 
-def frank : Ident := 6
+def seven (c : Config) : List Action :=
+  five c ++
+    [add 0 alice gina, propose 0 alice 6 (.grant gina), approve 0 bob 6,
+     approve 0 carol 6, approve 0 dave 6,
+     add 0 alice hank, propose 0 alice 7 (.grant hank), approve 0 bob 7,
+     approve 0 carol 7, approve 0 dave 7]
 
 def shrinking : Option Group :=
-  run 1 (founded 1 (five month ++ [add 0 alice frank]))
-    [sign 25 alice, sign 25 bob, sign 25 carol,
-     propose 31 alice 5 (.remove frank), approve 31 bob 5,
-     propose 31 alice 6 (.revoke dave), approve 31 bob 6, approve 31 carol 6,
-     propose 31 alice 7 (.revoke erin), approve 31 bob 7, approve 31 carol 7,
-     propose 31 alice 8 (.revoke carol), approve 31 bob 8, approve 31 carol 8]
+  run 1 (founded 1 (seven month ++ [add 0 alice frank]))
+    [sign 25 alice, sign 25 bob, sign 25 carol, sign 25 dave,
+     propose 31 alice 10 (.remove frank), approve 31 bob 10,
+     propose 31 alice 11 (.revoke erin), approve 31 bob 11, approve 31 carol 11,
+     propose 31 alice 12 (.revoke gina), approve 31 bob 12, approve 31 carol 12,
+     propose 31 alice 13 (.revoke hank), approve 31 bob 13, approve 31 carol 13,
+     propose 31 alice 14 (.revoke carol), approve 31 bob 14, approve 31 dave 14,
+     propose 31 alice 15 (.revoke dave), approve 31 bob 15, approve 31 carol 15]
 
-#guard dues shrinking == some [none, some 39, some 39, some 39]
+#guard dues shrinking ==
+  some [none, some 39, some 39, some 39, some 39, some 39]
 -- Frank is under no waiting removal, and signing does not stop it.
 #guard members (run 1 shrinking [sign 32 frank, sign 38 frank])
-  == some [frank, erin, dave, carol, bob, alice]
+  == some [frank, hank, gina, erin, dave, carol, bob, alice]
 #guard members (run 1 shrinking [sign 39 alice])
-  == some [erin, dave, carol, bob, alice]
+  == some [hank, gina, erin, dave, carol, bob, alice]
 #guard admins (run 1 shrinking [sign 39 alice]) == some [bob, alice]
 #guard refused 1 shrinking (sign 39 frank)
+
+/-! ## The admin concerned has no say
+
+Alice, Bob and Carol are admins, Dave a member. Alice proposes removing
+Carol. -/
+
+def against : Option Group :=
+  run 1 (founded 1 (three month ++ [add 0 alice dave]))
+    [propose 1 alice 5 (.remove carol)]
+
+-- Bob's approval is enough.
+#guard admins (run 1 against [approve 1 bob 5]) == some [bob, alice]
+#guard members (run 1 against [approve 1 bob 5]) == some [dave, bob, alice]
+-- Carol may approve; it is not counted.
+#guard approvals (run 1 against [approve 1 carol 5]) == some [[carol]]
+#guard admins (run 1 against [approve 1 carol 5]) == some [carol, bob, alice]
+#guard admins (run 1 against [approve 1 carol 5, approve 1 bob 5])
+  == some [bob, alice]
+-- Alice cannot approve her own proposal while another admin is present.
+#guard refused 1 against (approve 1 alice 5)
+-- The end of an admin role is decided the same way.
+#guard admins (run 1 trio [propose 1 alice 5 (.revoke carol), approve 1 bob 5])
+  == some [bob, alice]
+-- A member who is not an admin still takes two of the three.
+#guard members (run 1 (founded 1 (three month ++ [add 0 alice dave]))
+    [propose 1 alice 5 (.remove dave), approve 1 bob 5])
+  == some [dave, carol, bob, alice]
+
+/-! ### Four and five admins -/
+
+-- Four: a majority of the three others.
+def fourAgainst : Option Group :=
+  run 1 (founded 1 (four month))
+    [propose 1 alice 5 (.remove dave), approve 1 bob 5]
+#guard admins fourAgainst == some [dave, carol, bob, alice]
+#guard admins (run 1 fourAgainst [approve 1 dave 5])
+  == some [dave, carol, bob, alice]
+#guard admins (run 1 fourAgainst [approve 1 carol 5]) == some [carol, bob, alice]
+
+-- Five: a majority of the four others, two.
+def fiveAgainst : Option Group :=
+  run 1 (founded 1 (five month))
+    [propose 1 alice 5 (.remove erin), approve 1 bob 5]
+#guard admins fiveAgainst == some [erin, dave, carol, bob, alice]
+#guard admins (run 1 fiveAgainst [approve 1 carol 5])
+  == some [dave, carol, bob, alice]
+
+/-! ### Three admins become two while a removal is open
+
+With two, both have a say again, and an approval already given counts. -/
+
+def consented : Option Group :=
+  run 1 trio [propose 1 alice 5 (.remove carol), approve 1 carol 5]
+#guard members (run 1 consented [leave 2 bob]) == some [alice]
+
+def unanswered : Option Group :=
+  run 1 trio [propose 1 alice 5 (.remove carol), leave 2 bob]
+#guard dues unanswered == some [none]
+#guard members unanswered == some [carol, alice]
+#guard members (run 1 unanswered [approve 3 carol 5]) == some [alice]
+
+/-! ### One of three admins is silent -/
+
+def silentBob : Option Group :=
+  run 1 trio [sign 25 alice, sign 25 carol, propose 31 alice 5 (.remove carol)]
+-- Carol counts as present, so Alice cannot remove her alone.
+#guard refused 1 silentBob (approve 31 alice 5)
+-- Bob comes back and approves.
+#guard admins (run 1 silentBob [approve 40 bob 5]) == some [bob, alice]
+
+-- With Carol silent too, Alice is alone: she approves, and it waits.
+def alone : Option Group :=
+  run 1 trio [propose 31 alice 5 (.remove carol), approve 31 alice 5]
+#guard dues alone == some [some 39]
+#guard admins (run 1 alone [sign 39 alice]) == some [bob, alice]
+#guard dues (run 1 alone [sign 33 carol]) == some [none]
+#guard dues (run 1 alone [sign 33 bob]) == some [none]
+
+/-! ### An admin ending their own role -/
+
+-- They have no say either: somebody else approves.
+#guard admins (run 1 trio [propose 1 alice 5 (.revoke alice), approve 1 bob 5])
+  == some [carol, bob]
+-- Alone they cannot; they can still leave the group.
+def stepping : Option Group :=
+  run 1 trio [propose 31 alice 5 (.revoke alice), approve 31 alice 5]
+#guard dues stepping == some [none]
+#guard admins (run 1 stepping [leave 32 alice]) == some [carol, bob]
 
 end Scenario
 
