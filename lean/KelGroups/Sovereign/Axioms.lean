@@ -104,6 +104,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.no_early_lapse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms no_early_lapse
 
+/-- info: 'KelGroups.Sovereign.no_early_lapse_reachable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms no_early_lapse_reachable
+
 /-- info: 'KelGroups.Sovereign.leave_admitted' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms leave_admitted
 

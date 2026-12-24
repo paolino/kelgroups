@@ -192,6 +192,96 @@ theorem enactFull_since {x : Ident} {s S t i : Nat} (recent : t ≤ s + S)
       exact ih ((enact acc.1 i p).1, acc.2 ++ (enact acc.1 i p).2)
         (enact_since h low mem recent le due) (low.later (later_enact mem))
 
+theorem enactFull_seen_le {t H : Nat} (ht : t ≤ H) (x : Ident) :
+    ∀ (n : Nat) (acc : Group × List Happening), acc.1.seen x ≤ H →
+      (enactFull t n acc).1.seen x ≤ H := by
+  intro n
+  induction n with
+  | zero => intro _ h; exact h
+  | succ n ih =>
+    intro acc h
+    unfold enactFull
+    split
+    · exact h
+    · rename_i p _
+      refine ih ((enact acc.1 t p).1, acc.2 ++ (enact acc.1 t p).2) ?_
+      show (enact acc.1 t p).1.seen x ≤ H
+      rcases enact_seen acc.1 t p x with e | e
+      · rw [e]; exact h
+      · rw [e]; exact ht
+
+theorem advance_seen_le {g : Group} {t : Nat} {x : Ident} (h : g.seen x ≤ t) :
+    (advance g t).1.seen x ≤ t := by
+  suffices ∀ (n now : Nat) (g' : Group), g'.seen x ≤ t →
+      (advanceFrom t n now g').1.seen x ≤ t from this _ _ g h
+  intro n
+  induction n with
+  | zero => intro _ _ h; exact h
+  | succ n ih =>
+    intro now g' h
+    unfold advanceFrom
+    split
+    · exact h
+    · rename_i i k hk
+      refine ih i _ ?_
+      rcases nextTick_some hk with ⟨who, rfl, _⟩ | ⟨p, rfl, hp⟩
+      · show (hush g' i who).1.seen x ≤ t
+        rw [(hush_keeps _ _ _).2.2.2.1]; exact h
+      · obtain ⟨_, _, _, _, due⟩ := mem_deadlines.mp hp
+        refine enactFull_seen_le due x _ _ ?_
+        show (enact g' i p).1.seen x ≤ t
+        rcases enact_seen g' i p x with e | e
+        · rw [e]; exact h
+        · rw [e]; exact due
+
+/-- In a history whose times never go back, nobody was last seen after the
+    group's last recorded time. -/
+theorem seen_le_last (skew : Nat) (chain : List Action)
+    (times : chain.Pairwise fun a b => a.time ≤ b.time) (x : Ident) :
+    (group C skew chain).seen x ≤ (group C skew chain).last ∧
+      ∀ t, (∀ a ∈ chain, a.time ≤ t) → (group C skew chain).last ≤ t := by
+  suffices ∀ rev : List Action,
+      (rev.reverse.Pairwise fun a b => a.time ≤ b.time) →
+      (group C skew rev.reverse).seen x ≤ (group C skew rev.reverse).last ∧
+        ∀ t, (∀ a ∈ rev.reverse, a.time ≤ t) →
+          (group C skew rev.reverse).last ≤ t by
+    have := this chain.reverse (by rwa [List.reverse_reverse])
+    rwa [List.reverse_reverse] at this
+  intro rev
+  induction rev with
+  | nil =>
+    intro _
+    exact ⟨Nat.le_refl _, fun _ _ => Nat.zero_le _⟩
+  | cons a rev ih =>
+    rw [List.reverse_cons]
+    generalize rev.reverse = c at ih ⊢
+    intro sorted
+    rw [List.pairwise_append] at sorted
+    obtain ⟨old, _, before⟩ := sorted
+    obtain ⟨seen, bound⟩ := ih old
+    have le : (group C skew c).last ≤ a.time :=
+      bound _ fun b hb => before b hb a (.head _)
+    rw [group_append, step_group]
+    refine ⟨?_, fun t h => h a (List.mem_append_right _ (.head _))⟩
+    have ran : (advance (group C skew c) a.time).1.seen x ≤ a.time :=
+      advance_seen_le (Nat.le_trans seen le)
+    have ready : ((group C skew c).ready a).seen x ≤ a.time := by
+      show upd (advance (group C skew c) a.time).1.seen a.signer a.time x ≤ _
+      by_cases hx : x = a.signer
+      · subst hx; exact Nat.le_of_eq (upd_same _ _ _)
+      · rw [upd_other _ _ hx]; exact ran
+    have acted : (direct (idOf C a) ((group C skew c).ready a) a).seen x ≤
+        a.time := by
+      unfold direct
+      cases a.payload with
+      | add y =>
+        show upd ((group C skew c).ready a).seen y a.time x ≤ _
+        by_cases hx : x = y
+        · subst hx; exact Nat.le_of_eq (upd_same _ _ _)
+        · rw [upd_other _ _ hx]; exact ready
+      | _ => exact ready
+    exact enactFull_seen_le (Nat.le_refl _) x _ (cleanup _, []) acted
+
 /-- Nobody is treated as silent before a silence period has passed since they
     were last seen: with every period in force or proposed at least `S`, a
     present signer is still present `S` later. -/
@@ -242,6 +332,16 @@ theorem no_early_lapse {g : Group} {x : Ident} {S t : Nat}
           exact ⟨leI, enactFull_since recent leI due _ _ after
             (low.later (later_enact mem))⟩
       exact ih i _ next.1 (low.later (later_tick hk)) next.2
+
+/-- The same for any group the server holds. -/
+theorem no_early_lapse_reachable {s : State} (h : Reachable C skew judge s)
+    (g : GroupId) {x : Ident} {S t : Nat}
+    (low : AtLeastSilence S (group C skew (s.chain g)))
+    (here : (group C skew (s.chain g)).here x = true)
+    (recent : t ≤ (group C skew (s.chain g)).seen x + S) :
+    (advance (group C skew (s.chain g)) t).1.here x = true :=
+  no_early_lapse low here
+    (seen_le_last C skew _ ((inv_reachable C h).times g) x).1 recent
 
 /-! ## Leaving, the application, and time -/
 
