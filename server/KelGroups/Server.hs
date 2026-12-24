@@ -242,12 +242,13 @@ groupFields
         , "time" .= lastTime
         ]
       where
-        settings Config{silence, wait, threshold} =
-            object
+        settings Config{silence, wait, threshold, rulesVersion} =
+            object $
                 [ "silence" .= silence
                 , "wait" .= wait
                 , "threshold" .= rule threshold
                 ]
+                    <> ["rules" .= rulesVersion | rulesVersion /= 1]
         rule = \case
             AtLeast n d -> ruled "atLeast" n d
             MoreThan n d -> ruled "moreThan" n d
@@ -342,6 +343,11 @@ groupRefusalStatus = \case
     AdminPresent -> status409
     CandidateSilent -> status409
     AlreadyThere -> status409
+    OlderRules -> status409
+    NotLocked -> status422
+    InClear -> status422
+    KeyNeeded -> status409
+    KeyNotForThem -> status409
     MovedAway _ -> status410
     ApplicationRefused _ -> status422
 
@@ -375,6 +381,11 @@ groupRefusalName = \case
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
     AlreadyThere -> "alreadyThere"
+    OlderRules -> "olderRules"
+    NotLocked -> "notLocked"
+    InClear -> "inClear"
+    KeyNeeded -> "keyNeeded"
+    KeyNotForThem -> "keyNotForThem"
     MovedAway _ -> "movedAway"
     ApplicationRefused r -> refusalClass r
 

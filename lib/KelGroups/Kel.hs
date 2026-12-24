@@ -54,6 +54,7 @@ module KelGroups.Kel
     , replayKel
     , tip
     , currentKeys
+    , everyKey
     , signedByCurrentKey
     ) where
 
@@ -171,6 +172,15 @@ tip = kelTip
 -- | The controlling keys and signing threshold.
 currentKeys :: MemberKel -> ([Text], Int)
 currentKeys kel = (kelKeys kel, kelThreshold kel)
+
+-- | Every controlling key the identity has had.
+everyKey :: MemberKel -> [Text]
+everyKey = concatMap (revealed . event) . kelEvents
+  where
+    revealed = \case
+        Inception InceptionData{keys} -> keys
+        Rotation RotationData{keys} -> keys
+        _ -> []
 
 {- | Whether one of the current controlling keys signed these bytes,
 whatever threshold the identity needs for its events.

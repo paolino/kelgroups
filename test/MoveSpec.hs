@@ -55,6 +55,7 @@ import KelGroups.Group
     , chainGroup
     , groupRoster
     , movedAway
+    , noLocking
     , proposals
     )
 import KelGroups.Group qualified as Group
@@ -114,7 +115,7 @@ elsewhere = at "elsewhere.example:8443"
 behind the clock.
 -}
 settings :: Config
-settings = Config 400 400 (AtLeast 1 2)
+settings = Config 400 400 (AtLeast 1 2) 1
 
 -- | What a server holds, and everybody's keys.
 data World = World
@@ -173,7 +174,7 @@ theGroup = fst . fromJust . Map.lookupMin . hostedChains . server
 -- | What a member signs on what the server has.
 signed :: Integer -> Text -> Payload -> World -> (SignedEvent, Chain)
 signed t who pl World{server, people} =
-    actWith [actionAnchor t place pl] (people Map.! who)
+    actWith [actionAnchor t place pl noLocking] (people Map.! who)
   where
     place = case (pl, Map.lookupMin (hostedChains server)) of
         (Genesis _, _) -> Nothing

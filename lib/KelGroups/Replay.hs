@@ -47,7 +47,6 @@ import KelGroups.Group
     , clockSkew
     , decodeAction
     , emptyGroup
-    , homeOf
     , moveOf
     , step
     )
@@ -153,7 +152,7 @@ replayGroup rules kels g h = do
         either
             (\(a, r) -> Left (ReplayRuleBroken (actionDigest a) r))
             Right
-            (chainFrom (homeOf kels) genesis line)
+            (chainFrom (`Map.lookup` kels) genesis line)
     either
         (\(d, r) -> Left (ReplayAppRefused d r))
         Right

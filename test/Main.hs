@@ -13,6 +13,7 @@ import GroupMembershipStoreSpec qualified
 import GroupServerSpec qualified
 import GroupSpec qualified
 import GroupStoreSpec qualified
+import LockedGroupSpec qualified
 import LockedSpec qualified
 import MemberKelServerSpec qualified
 import MemberKelSpec qualified
@@ -46,6 +47,7 @@ main = hspec $ do
     VotePropertySpec.spec
     NeverStallsSpec.spec
     MoveSpec.spec
+    LockedGroupSpec.spec
     LockedSpec.spec
     ServerRulesSpec.spec
     WaitingSpec.spec

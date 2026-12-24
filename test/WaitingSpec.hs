@@ -28,6 +28,7 @@ import KelGroups.Group
     , Payload (..)
     , ThresholdRule (..)
     , actionAnchor
+    , noLocking
     )
 import KelGroups.Kel (KelRefusal (..))
 import KelGroups.Kel.Store
@@ -63,7 +64,7 @@ withGroup act = withDb $ \path -> do
     kels <- openMemberKelsWith small noApp (readIORef clock) path
     alice <- generate (startChain <$> genKeySet <*> genKeySet)
     host kels alice `shouldReturn` Nothing
-    let (g, alice') = says Nothing (Genesis (Config 1000 600 (MoreThan 1 2))) alice
+    let (g, alice') = says Nothing (Genesis (Config 1000 600 (MoreThan 1 2) 1)) alice
     Right founded <- admitAction kels g
     r <-
         act (Bench kels clock path (groupOf g) (admittedHead founded) alice')
@@ -71,7 +72,7 @@ withGroup act = withDb $ \path -> do
     pure r
 
 says :: Maybe (Text, Text) -> Payload -> Chain -> (SignedEvent, Chain)
-says at pl = actWith [actionAnchor 1000 at pl]
+says at pl = actWith [actionAnchor 1000 at pl noLocking]
 
 submit :: MemberKels s -> SignedEvent -> IO (Maybe KelRefusal)
 submit kels se = either Just (const Nothing) <$> submitMemberEvent kels se
@@ -221,7 +222,7 @@ spec = describe "identities that are in no group" $ do
             js <- joiners (chPrefix alice) 4
             forM_ (alice : take 3 js) $ \c -> host kels c `shouldReturn` Nothing
             let (g, _) =
-                    says Nothing (Genesis (Config 1000 600 (MoreThan 1 2))) alice
+                    says Nothing (Genesis (Config 1000 600 (MoreThan 1 2) 1)) alice
             isRight <$> admitAction kels g `shouldReturn` True
             -- One too many came before the group: they stay, no more is taken
             host kels (js !! 3) `shouldReturn` Just TooManyWaiting
