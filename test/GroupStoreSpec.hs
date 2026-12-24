@@ -138,9 +138,9 @@ chainOf kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 -- | The single table a fresh database gets from 'openMemberKels'.
 memberTable :: Connection -> IO Text
 memberTable c =
-    tableNames c >>= \case
+    tableNames c >>= \ts -> case filter (/= "group_since") ts of
         [t] -> pure t
-        ts -> fail ("expected one table, got " <> show ts)
+        _ -> fail ("expected one member KEL table, got " <> show ts)
 
 -- | Store a signed event as a row, bypassing admission.
 insertRow :: Connection -> Text -> SignedEvent -> IO ()
@@ -510,7 +510,10 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                             , chains1 === expectChains1
                             , counterexample "the setup holds two groups" $
                                 length (filter isJust chains0) === 2
-                            , appended === [(n, 1, True) | (n, _) <- dump0]
+                            , appended
+                                === [ (n, if n == "group_since" then 0 else 1, True)
+                                    | (n, _) <- dump0
+                                    ]
                             , kels2 === [Just (chEvents a3), Just (chEvents b2)]
                             , chains2 === chains1
                             ]

@@ -129,6 +129,7 @@ hostedOf chs =
     Hosted
         { hostedKels = Map.fromList [(chPrefix c, kelOf c) | c <- chs]
         , hostedChains = Map.empty
+        , hostedSince = Map.empty
         }
   where
     kelOf c = case chEvents c of

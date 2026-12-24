@@ -104,6 +104,7 @@ module KelGroups.Group
     , GroupRefusal (..)
     , admit
     , retried
+    , movedAway
     , chainFrom
     , homeOf
     , rebuildChains
@@ -124,6 +125,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import KelGroups.Address (Address, address, addressText)
 import KelGroups.App
     ( AppRefusal
     , Change (..)
@@ -229,6 +231,8 @@ data Mutation
       Configure Config
     | -- | Members make one of them an admin while none is present
       Elect Text
+    | -- | Move the group to the server at this address
+      MoveTo Address
     deriving stock (Show, Eq)
 
 -- | Lean @Payload@.
@@ -365,6 +369,10 @@ parseMutation = withObject "mutation" $ \o -> do
         "configure" -> do
             exactKeys "mutation" ["t", "config"] o
             Configure <$> (o .: "config" >>= parseConfig)
+        "move" -> do
+            exactKeys "mutation" ["t", "to"] o
+            to <- o .: "to"
+            either (fail . T.unpack . ("to: " <>)) (pure . MoveTo) (address to)
         other -> fail ("unknown mutation " <> show other)
 
 parseConfig :: Value -> Parser Config
@@ -403,6 +411,7 @@ encodePayload = \case
         Revoke x -> tagged "revoke" ["member" .= x]
         Elect x -> tagged "elect" ["member" .= x]
         Configure c -> tagged "configure" ["config" .= config' c]
+        MoveTo a -> tagged "move" ["to" .= addressText a]
     config' Config{silence, wait, threshold} =
         object
             [ "silence" .= silence
@@ -460,6 +469,8 @@ data Group = Group
     -- ^ Open proposals, oldest first
     , lastTime :: Integer
     -- ^ Time of the last recorded action
+    , place :: Maybe Address
+    -- ^ Where the admins last moved the group
     }
     deriving stock (Show, Eq)
 
@@ -475,6 +486,7 @@ emptyGroup =
         , config = Config 0 0 (AtLeast 0 0)
         , proposals = []
         , lastTime = 0
+        , place = Nothing
         }
 
 groupMembers, groupAdmins :: Group -> [Text]
@@ -615,6 +627,7 @@ applyMutation t m g = case m of
                     }
             }
     Configure c -> g{config = c}
+    MoveTo a -> g{place = Just a}
     Elect x -> promote x
   where
     promote x =
@@ -626,6 +639,7 @@ mutationChange = \case
     Grant x -> Granted x
     Revoke x -> Revoked x
     Configure _ -> Configured
+    MoveTo _ -> Configured
     Elect x -> Granted x
 
 {- | Whether the change makes sense on the group: checked when it is
@@ -639,6 +653,7 @@ validAt g m = do
         Revoke x ->
             unless (x `elem` groupAdmins g) $ Left TargetNotAdmin
         Configure _ -> pure ()
+        MoveTo a -> when (place g == Just a) $ Left AlreadyThere
         Elect x -> do
             member x
             notAdmin x
@@ -1034,12 +1049,14 @@ groupIndex kels chain =
 -- Admission
 -- --------------------------------------------------------
 
-{- | Lean @State@: hosted member KELs by prefix and group chains by
-group id.
+{- | Lean @Server@: hosted member KELs by prefix, group chains by group
+id, and for each group the address its admins had last moved it to when
+it was started here; none for a group founded here.
 -}
 data Hosted = Hosted
     { hostedKels :: Map Text MemberKel
     , hostedChains :: Map Text Chain
+    , hostedSince :: Map Text Address
     }
     deriving stock (Show, Eq)
 
@@ -1112,6 +1129,10 @@ data GroupRefusal
       AdminPresent
     | -- | An election of a silent member
       CandidateSilent
+    | -- | A move to the address the group was last moved to
+      AlreadyThere
+    | -- | The group is no longer here: its admins moved it to this address
+      MovedAway Address
     | -- | The application refuses its own data
       ApplicationRefused AppRefusal
     deriving stock (Show, Eq)
@@ -1125,7 +1146,7 @@ admit
     -> Hosted
     -> SignedEvent
     -> Either GroupRefusal Admitted
-admit now Hosted{hostedKels, hostedChains} se = do
+admit now Hosted{hostedKels, hostedChains, hostedSince} se = do
     a <- decodeAction se
     kel <-
         maybe (Left (KelRefused Unhosted)) Right $
@@ -1134,7 +1155,7 @@ admit now Hosted{hostedKels, hostedChains} se = do
     (chain, stepped) <-
         extend
             (homeOf hostedKels)
-            (Just now)
+            (Just (Server now (Map.lookup (gid a) hostedSince)))
             (Map.lookup (gid a) hostedChains)
             a
     pure
@@ -1143,6 +1164,7 @@ admit now Hosted{hostedKels, hostedChains} se = do
                 Hosted
                     { hostedKels = Map.insert (signer a) kel' hostedKels
                     , hostedChains = Map.insert (gid a) chain hostedChains
+                    , hostedSince
                     }
             , admission = answer a
             , admittedMove = moveOf a
@@ -1182,17 +1204,54 @@ isGenesis = \case
     Genesis _ -> True
     _ -> False
 
+-- | What the rules ask of the server an action reaches.
+data Server = Server
+    { serverClock :: Integer
+    , serverSince :: Maybe Address
+    -- ^ 'hostedSince' of the action's group
+    }
+
+{- | Where the group is now, when that is no longer the server that was
+given it at this address.
+-}
+awayFrom :: Maybe Address -> Group -> Maybe Address
+awayFrom since g
+    | place g == since = Nothing
+    | otherwise = place g
+
+{- | Where the group is now, when its admins moved it away from this
+server: nothing more of it, nor of the identities made for it, is
+recorded here.
+-}
+movedAway :: Hosted -> Text -> Maybe Address
+movedAway Hosted{hostedChains, hostedSince} g = do
+    chain <- Map.lookup g hostedChains
+    awayFrom (Map.lookup g hostedSince) (chainGroup chain)
+
+{- | Lean @Server.takes@. The group is as it was recorded and as it is
+run forward to the action's time. When a move that was waiting has
+come to its instant, only a bare sign of presence is taken, by which
+the move is recorded.
+-}
+stillHere
+    :: Server -> Group -> Group -> Payload -> Either GroupRefusal ()
+stillHere Server{serverSince} recorded settled moved = do
+    mapM_ (Left . MovedAway) (awayFrom serverSince recorded)
+    unless (moved == Present) $
+        mapM_ (Left . MovedAway) (awayFrom serverSince settled)
+
 {- | A genesis of an unused id by an identity made to found it, or an
 existing group whose head is
-@prev@ and whose settled members include the signer; then 'groupOk'.
+@prev@ and whose settled members include the signer; then 'groupOk'. At a
+server, the group must also be 'stillHere'.
 -}
 extend
     :: (Text -> Maybe Text)
-    -> Maybe Integer
+    -> Maybe Server
     -> Maybe Chain
     -> Action
     -> Either GroupRefusal (Chain, Stepped)
-extend home clock mchain a = case (payload a, mchain) of
+extend home server mchain a = case (payload a, mchain) of
     (Genesis _, Nothing) -> do
         unless (home (signer a) == Just (gid a)) $ Left NotAFounder
         stepped <- check emptyGroup
@@ -1203,12 +1262,13 @@ extend home clock mchain a = case (payload a, mchain) of
         let (settled, _) = advance (time a) group
         unless (signer a `elem` groupMembers settled) $
             Left NotAMember
+        mapM_ (\s -> stillHere s group settled (payload a)) server
         unless (prev a == Just (head chain)) $ Left PrevNotHead
         stepped <- check group
         pure (Chain g (rest |> a) (stepGroup stepped), stepped)
   where
     check group =
-        groupOk clockSkew ours clock group (moveOf a)
+        groupOk clockSkew ours (serverClock <$> server) group (moveOf a)
     ours x = case home x of
         Nothing -> Left MemberNotHosted
         Just g -> unless (g == gid a) $ Left MadeForAnotherGroup

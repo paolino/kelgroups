@@ -34,6 +34,7 @@ import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import KelGroups.Address (addressText)
 import KelGroups.App (AppRefusal (..))
 import KelGroups.Group
     ( Admission (..)
@@ -77,6 +78,7 @@ import Network.HTTP.Types
     , status403
     , status404
     , status409
+    , status410
     , status422
     )
 import Network.Wai
@@ -137,7 +139,7 @@ handlePostKel kels req respond = do
                     refusalResponse
                         (refusalStatus refusal)
                         (refusalName refusal)
-                        (T.pack (show refusal))
+                        (kelRefusalDetail refusal)
                 Right kel ->
                     responseLBS status200 jsonHeaders $
                         encode $
@@ -333,6 +335,8 @@ groupRefusalStatus = \case
     OwnProposal -> status403
     AdminPresent -> status409
     CandidateSilent -> status409
+    AlreadyThere -> status409
+    MovedAway _ -> status410
     ApplicationRefused _ -> status422
 
 {- | Stable machine-readable name of a group action refusal; the
@@ -364,18 +368,23 @@ groupRefusalName = \case
     OwnProposal -> "ownProposal"
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
+    AlreadyThere -> "alreadyThere"
+    MovedAway _ -> "movedAway"
     ApplicationRefused r -> refusalClass r
 
 -- | What the refusal answers as its detail.
 groupRefusalDetail :: GroupRefusal -> Text
 groupRefusalDetail = \case
     ApplicationRefused r -> refusalDetail r
+    MovedAway a -> addressText a
+    KelRefused r -> kelRefusalDetail r
     other -> T.pack (show other)
 
 -- | HTTP status of a refusal (data model D4).
 refusalStatus :: KelRefusal -> Status
 refusalStatus = \case
     Unhosted -> status404
+    GroupMovedAway _ -> status410
     AlreadyHosted -> status409
     NotTipSuccessor -> status409
     ForeignPrefix -> status409
@@ -407,6 +416,15 @@ refusalName = \case
     InvalidSignatures -> "invalidSignatures"
     AlreadyHosted -> "alreadyHosted"
     Unhosted -> "unhosted"
+    GroupMovedAway _ -> "movedAway"
+
+{- | What the refusal answers as its detail: the new address of a moved
+group, for a program to follow.
+-}
+kelRefusalDetail :: KelRefusal -> Text
+kelRefusalDetail = \case
+    GroupMovedAway a -> addressText a
+    other -> T.pack (show other)
 
 -- | @{"error": <class>, "detail": <text>}@.
 refusalResponse :: Status -> Text -> Text -> Response

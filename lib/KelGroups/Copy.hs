@@ -1,0 +1,222 @@
+{-# LANGUAGE NamedFieldPuns #-}
+
+{- |
+Module      : KelGroups.Copy
+Description : A whole group, taken to another server
+Copyright   : (c) 2026 Paolo Veronelli
+License     : Apache-2.0
+
+A copy of a group is the history of everyone who acted in it or was
+added to it. Nothing in it is taken on trust: a server that is given one
+checks every signature and performs every action of it by the same rules
+as if they reached it one at a time, and the group it ends up with is a
+group like any other (Lean @Server.start@).
+
+The wire form is
+
+> {"copy": "kelgroups 1", "group": <id>, "kels": [[<signed event>, ..], ..]}
+
+A copy says nothing of whether it is the latest. A server continues a
+group when its recorded history reaches a move of its admins to the
+address of that server. Anything else is a recovery: whoever runs the
+server asks for it, knowing that another server may still have the
+group.
+-}
+module KelGroups.Copy
+    ( Copy (..)
+    , encodeCopy
+    , decodeCopy
+    , copyOf
+    , How (..)
+    , StartRefusal (..)
+    , Started (..)
+    , startGroup
+    ) where
+
+import Control.Monad (foldM, forM, unless, when)
+import Data.Aeson (Encoding, Value, withObject, (.:))
+import Data.Aeson.Encoding (list, pair, pairs, text)
+import Data.Aeson.Types (parseEither)
+import Data.Bifunctor (first)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust, isNothing, mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as T
+import KelGroups.Address (Address)
+import KelGroups.Group
+    ( Chain
+    , Group (..)
+    , GroupIndex (..)
+    , Hosted (..)
+    , chainGroup
+    , groupIndex
+    , movedAway
+    , rebuildChains
+    )
+import KelGroups.Kel
+    ( KelRefusal
+    , MemberKel
+    , kelEvents
+    , kelHome
+    , kelPrefix
+    , replayKel
+    )
+import KelGroups.Kel.Codec
+    ( decodeSignedEvent
+    , encodeSignedEvent
+    , exactKeys
+    )
+import Keri.Event (eventDigest)
+import Keri.Kel (SignedEvent (..))
+
+-- | The histories of the identities of one group.
+data Copy = Copy
+    { copyGroup :: Text
+    , copyKels :: [[SignedEvent]]
+    }
+    deriving stock (Show, Eq)
+
+format :: Text
+format = "kelgroups 1"
+
+encodeCopy :: Copy -> Encoding
+encodeCopy Copy{copyGroup, copyKels} =
+    pairs $
+        pair "copy" (text format)
+            <> pair "group" (text copyGroup)
+            <> pair "kels" (list (list encodeSignedEvent) copyKels)
+
+decodeCopy :: Value -> Either String Copy
+decodeCopy v = do
+    (g, kels) <- parseEither fields v
+    Copy g <$> traverse (traverse decodeSignedEvent) kels
+  where
+    fields = withObject "copy of a group" $ \o -> do
+        exactKeys "copy of a group" ["copy", "group", "kels"] o
+        f <- o .: "copy"
+        unless (f == format) $
+            fail ("copy: not " <> show format)
+        (,) <$> o .: "group" <*> o .: "kels"
+
+-- | The copy of a hosted group.
+copyOf :: Hosted -> Text -> Maybe Copy
+copyOf Hosted{hostedKels, hostedChains} g = do
+    chain <- Map.lookup g hostedChains
+    pure
+        Copy
+            { copyGroup = g
+            , copyKels =
+                map kelEvents $
+                    mapMaybe
+                        ((`Map.lookup` hostedKels) . fst)
+                        (indexKels (groupIndex hostedKels chain))
+            }
+
+-- | Whether a start is what the admins voted or was asked for regardless.
+data How
+    = -- | Only at the address the recorded history moves the group to
+      Continue
+    | -- | Wherever its history ends, by whoever runs the server
+      Recover
+    deriving stock (Show, Eq)
+
+-- | Why a copy is refused. A refused copy changes nothing.
+data StartRefusal
+    = -- | The group is being served here
+      StillServed
+    | -- | A history that breaks the KERI rule
+      BadHistory KelRefusal
+    | -- | A history of an identity made for another group, or given twice
+      NotOfThisGroup Text
+    | -- | A history that parts from what this server recorded of it
+      Diverges Text
+    | -- | The actions are not one line that meets the rules
+      BadLine String
+    | -- | The last action is ahead of the server's clock
+      CopyAhead
+    | -- | The history moves the group to another address, or to none
+      NotMovedHere (Maybe Address)
+    deriving stock (Show, Eq)
+
+-- | What a start leads to.
+data Started = Started
+    { startedHosted :: Hosted
+    , startedChain :: Chain
+    , startedDrops :: [Text]
+    -- ^ Identities whose history here is replaced
+    , startedAdds :: [SignedEvent]
+    -- ^ The events to store, each history in order
+    }
+
+{- | Lean @Server.start@ at the clock @now@ on the server reached at
+@here@. Refused while the group is served here. The identities made for
+a group that was never here are taken from the copy alone, so that
+nobody hosted beforehand can stop it; those of a group that comes back
+go on from what was recorded here.
+-}
+startGroup
+    :: Integer
+    -> Maybe Address
+    -> How
+    -> Hosted
+    -> Copy
+    -> Either StartRefusal Started
+startGroup now here how hosted Copy{copyGroup, copyKels} = do
+    when (present && isNothing (movedAway hosted copyGroup)) $
+        Left StillServed
+    copied <- foldM one Map.empty copyKels
+    grown <- forM copied $ \kel -> case Map.lookup (kelPrefix kel) kept of
+        Nothing -> pure (kel, kelEvents kel)
+        Just old -> continued old kel
+    let ofGroup = Map.union (Map.map fst grown) kept
+    chains <- first BadLine (rebuildChains ofGroup)
+    chain <-
+        maybe (Left (BadLine "no genesis of the group")) Right $
+            Map.lookup copyGroup chains
+    let Group{lastTime, place} = chainGroup chain
+    unless (lastTime <= now) $ Left CopyAhead
+    unless (how == Recover || (isJust place && place == here)) $
+        Left (NotMovedHere place)
+    pure
+        Started
+            { startedHosted =
+                Hosted
+                    { hostedKels = Map.union ofGroup others
+                    , hostedChains =
+                        Map.insert copyGroup chain (hostedChains hosted)
+                    , hostedSince =
+                        Map.alter (const place) copyGroup (hostedSince hosted)
+                    }
+            , startedChain = chain
+            , startedDrops = if present then [] else Map.keys mine
+            , startedAdds = concatMap snd grown
+            }
+  where
+    present = Map.member copyGroup (hostedChains hosted)
+    (mine, others) =
+        Map.partition ((== copyGroup) . kelHome) (hostedKels hosted)
+    kept = if present then mine else Map.empty
+    one seen events = do
+        kel <- case events of
+            [] -> Left (NotOfThisGroup T.empty)
+            e : es -> first BadHistory (replayKel e es)
+        let pfx = kelPrefix kel
+        when (kelHome kel /= copyGroup || Map.member pfx seen) $
+            Left (NotOfThisGroup pfx)
+        pure (Map.insert pfx kel seen)
+
+{- | The longer of two histories of one identity, and what it adds to the
+first, or a refusal when neither continues the other.
+-}
+continued
+    :: MemberKel
+    -> MemberKel
+    -> Either StartRefusal (MemberKel, [SignedEvent])
+continued old new = do
+    unless (and (zipWith same (kelEvents old) (kelEvents new))) $
+        Left (Diverges (kelPrefix old))
+    pure $ case drop (length (kelEvents old)) (kelEvents new) of
+        [] -> (old, [])
+        more -> (new, more)
+  where
+    same a b = eventDigest (event a) == eventDigest (event b)

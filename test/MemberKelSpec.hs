@@ -193,7 +193,7 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                     , goodFor [object [join', "group" .= g, intro]] (Just g) (Just d)
                     ]
                         <> [ counterexample what $
-                            refusedAs NoGroupNamed (hostedAs as)
+                                refusedAs NoGroupNamed (hostedAs as)
                            | (what, as) <-
                                 [ ("nothing said", [])
                                 , ("said twice", [object [found], object [found]])
@@ -255,16 +255,16 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                         rotate kel (rot extraKey)
                     ]
                         <> [ counterexample ("stranger at index " <> show i) $
-                            refusedAs CommitmentNotRevealed $
-                                rotate kel (rot (wrongAt i))
+                                refusedAs CommitmentNotRevealed $
+                                    rotate kel (rot (wrongAt i))
                            | i <- [0 .. n - 1]
                            ]
                         <> [ refusedAs CommitmentNotRevealed $
-                            rotate kel (rot fewerKeys)
+                                rotate kel (rot fewerKeys)
                            | n >= 2
                            ]
                         <> [ refusedAs CommitmentNotRevealed $
-                            rotate kel (rot reordered)
+                                rotate kel (rot reordered)
                            | n >= 2
                            ]
 

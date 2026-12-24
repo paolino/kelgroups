@@ -85,13 +85,16 @@ import GroupFixtures
     , leavePayload
     , memberPayload
     )
+import KelGroups.Address (Address)
 import KelGroups.Group
     ( GroupRefusal (..)
     , Hosted (..)
     , Mutation (..)
+    , Payload (Propose)
     , Proposal (..)
     , Roster (..)
     , chainGroup
+    , encodePayload
     , proposals
     , roster
     )
@@ -116,6 +119,8 @@ data Intent
     | IRevoke Text
     | ILeave
     | IApprove Text
+    | -- | Move the group to this address
+      IMoveTo Address
     | IApp Value
     deriving stock (Show, Eq)
 
@@ -127,6 +132,7 @@ intentPayload = \case
     IRemove x -> memberPayload "remove" x
     IGrant x -> memberPayload "grant" x
     IRevoke x -> memberPayload "revoke" x
+    IMoveTo a -> encodePayload (Propose (MoveTo a))
     ILeave -> leavePayload
     IApprove i -> approvePayload i
     IApp d -> appPayload d
@@ -163,7 +169,7 @@ worldOf hosted unhosted =
         (flip hostIn)
         World
             { wIds = Map.fromList [(chPrefix c, c) | c <- hosted <> unhosted]
-            , wHosted = Hosted Map.empty Map.empty
+            , wHosted = Hosted Map.empty Map.empty Map.empty
             , wLog = []
             }
         (map chPrefix hosted)
@@ -235,6 +241,7 @@ act g s i w = case i of
     IRemove _ -> decided
     IGrant _ -> decided
     IRevoke _ -> decided
+    IMoveTo _ -> decided
     _ -> one s i w
   where
     one s' i' w' =
@@ -279,6 +286,7 @@ openOf g w =
         Revoke x -> IRevoke x
         Elect x -> IGrant x
         Configure _ -> error "openOf: no test configures"
+        MoveTo a -> IMoveTo a
 
 -- | A genesis by @s@ and the group id it founds.
 found :: Text -> World -> (Text, World)
@@ -392,6 +400,7 @@ r2 s i (ms, as) = case i of
     IRemove x -> (Set.delete x ms, Set.delete x as)
     IGrant x -> (ms, Set.insert x as)
     IRevoke x -> (ms, Set.delete x as)
+    IMoveTo _ -> (ms, as)
     ILeave -> (Set.delete s ms, Set.delete s as)
     IApprove _ -> (ms, as)
     IApp _ -> (ms, as)
@@ -430,6 +439,7 @@ d4 home g s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
             ]
         IRevoke x ->
             [admin, (Set.member x as, TargetNotAdmin), survives i]
+        IMoveTo _ -> [admin]
         IApprove p -> case find ((== p) . openId) open of
             Nothing -> [(False, NoSuchProposal)]
             Just q ->

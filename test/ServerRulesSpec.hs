@@ -122,8 +122,7 @@ withBench k = withDb $ \path -> do
             <*> generate genRotChain
     mapM_
         (\se -> submitMemberEvent kels se >>= either (fail . show) pure)
-        ( chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast)
-        )
+        (chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast))
     r <- k (Bench kels clock path) cast
     closeMemberKels kels
     pure r
