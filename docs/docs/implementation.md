@@ -343,8 +343,38 @@ Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 checked against (`Example`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
-The theorems in `Theorems`, `Invariants` and `Axioms` were proved for the previous rules. They
-are not built until they are restated and proved for these.
+`lake build` also checks the proofs, and `Axioms` fails the build if one of the theorems it lists
+depends on anything but Lean's standard axioms. They hold of the model for any digests and
+signatures that satisfy the stated assumptions.
+
+### What is proved
+
+| What a member can count on | Theorems |
+|---|---|
+| **The group never stalls.** From every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
+| **No decision on fewer approvals than its majority.** A vote takes effect with a majority of all admins at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
+| **No surprise.** A deadline is at least `wait` after the action that set it, and a later change of `wait` does not move it | `no_surprise`, `waited` |
+| **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
+| **A return is counted.** A silent admin who signs is among the admins present | `return_restores` |
+| **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
+| **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
+| Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
+| Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
+
+Becoming a present admin takes at most until the latest instant the group has recorded, plus the
+longest silence period and the longest wait in force or proposed, plus the clock skew and two
+seconds. Each further change takes at most the clock skew plus `wait`.
+
+### What no longer holds, and what is not proved
+
+- A leave does not necessarily change only the leaver: votes that fell due happen first, and
+  judging the open proposals afterwards can enact one that had no majority while the leaver counted.
+- Removing, granting and revoking are votes, so no single admitted action does them.
+- Who is an admin is judged when the action arrives, after what was due by then has happened.
+- A member with a removal of them open is not promised anything by the first theorem: that removal
+  can pass while they act.
+- Approvers may fall silent between the last recorded action and a deadline; the deadline stands.
+- That the Haskell server and the PureScript client follow the model is checked by tests, not proved.
 
 ## Tests
 
