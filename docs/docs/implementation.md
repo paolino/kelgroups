@@ -88,7 +88,10 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
   indices, and meet the threshold of the controlling keys: an inception and a rotation its own
   `k`/`kt` (a rotation also the prior `nt` over the same revealed keys), an interaction the
   current keys;
-- it has no witnesses.
+- it has no witnesses;
+- KERI programs read it as it is written: its version string declares its size in bytes, an
+  inception has no configuration traits, and its anchors hold only whole numbers and no text
+  with a backspace or form feed, which those programs write in another way.
 
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
@@ -135,6 +138,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | SAID mismatch, `i` != `d`, inception `s` not 0 | 422 | `saidMismatch`, `prefixNotSaid`, `inceptionNotFirst` |
 | an inception that does not say, and only say, what its identity is for | 422 | `noGroupNamed` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
+| a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |

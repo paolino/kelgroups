@@ -4,4 +4,4 @@ workspace:
   extraPackages:
     keri-purs:
       git: https://github.com/paolino/keri-purs.git
-      ref: 0cefd055c49db064715edeca1df0d25fa1f1e61a
+      ref: a2f4dde32d853264a3788473aa8e3cac5459f853

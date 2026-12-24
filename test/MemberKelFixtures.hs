@@ -26,6 +26,7 @@ module MemberKelFixtures
     , rotationOf
     , interactionOf
     , resaid
+    , sizedAs
     , mapInception
     , mapRotation
     , mapInteraction
@@ -185,11 +186,17 @@ interactionOf pfx sn prior =
 the keri-hs constructors do (an inception's prefix is its SAID).
 -}
 resaid :: Event -> Event
-resaid evt = finish (said withVersion)
+resaid = sizedAs 0
+
+-- | The same, declaring so many bytes more than it has.
+sizedAs :: Int -> Event -> Event
+sizedAs more evt = finish (said withVersion)
   where
     blank = setVersion versionPlaceholder (clearDigest evt)
     withVersion =
-        setVersion (mkVersion (BS.length (serializeEvent blank))) blank
+        setVersion
+            (mkVersion (more + BS.length (serializeEvent blank)))
+            blank
     said = computeSaid . serializeEvent
     finish d = case withVersion of
         Inception InceptionData{..} ->

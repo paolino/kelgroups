@@ -172,3 +172,9 @@ export const canonical = (json) => {
     "}"
   );
 };
+
+export const plain = (text) => {
+  const bare = text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const escapes = text.match(/\\(?:u[0-9a-f]{4}|.)/g) ?? [];
+  return !/\d[.e]/.test(bare) && !escapes.some((e) => e === "\\u0008" || e === "\\u000c");
+};
