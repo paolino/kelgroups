@@ -58,11 +58,11 @@ export const randomImpl = (n) => () => nacl.randomBytes(n);
 export const fingerprintImpl = (p, k) =>
   derive("kelgroups key name 1", [k, placed(p)]);
 
-export const copyForImpl = (p, k, who, signing) => {
+export const copyForImpl = (p, k, signing) => {
   const none = new Uint8Array(80);
   const theirs = montgomery(signing);
   if (!theirs) return none;
-  const own = derive("kelgroups key copy 1", [k, placed(p), text.encode(who), signing]);
+  const own = derive("kelgroups key copy 1", [k, placed(p)]);
   const once = nacl.scalarMult.base(own);
   const shared = agreed(own, theirs);
   if (!shared) return none;

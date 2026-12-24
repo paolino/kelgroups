@@ -189,17 +189,15 @@ placeOf a = Place (gid a) (fromMaybe "" (prev a))
 -- | Lean @Change.make@: what an honest member writes for a new key.
 make :: Place -> Maybe Held -> [Holder] -> GroupKey -> Maybe KeyChange
 make place before holders k = do
-    keyCopies <- traverse copy holders
+    signing <- traverse (rawKey . snd) holders
     pure
         KeyChange
             { keyPrint = text64 (fingerprint place k)
-            , keyCopies
+            , keyCopies = zipWith copy holders (copiesFor place k signing)
             , keyBack = back <$> before
             }
   where
-    copy (who, key) = do
-        signing <- rawKey key
-        pure (KeyCopy who key (text64 (copyFor place k who signing)))
+    copy (who, key) = KeyCopy who key . text64
     back Held{heldAt, heldKey} =
         KeyBack heldAt (text64 (lockBefore place k heldKey))
 

@@ -18,6 +18,7 @@ import Data.ByteArray (convert)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
+import Data.Foldable (fold)
 import Data.Maybe (fromJust)
 import Data.Text.Encoding qualified as TE
 import KelGroups.Locked
@@ -28,6 +29,7 @@ import Test.QuickCheck
     , choose
     , forAll
     , vector
+    , vectorOf
     , (.&&.)
     , (=/=)
     , (===)
@@ -44,6 +46,10 @@ place = Place "EGroup" "EHead"
 
 key :: GroupKey
 key = fromJust (groupKey (from 1 32))
+
+-- | For one member alone.
+copyFor :: Place -> GroupKey -> ByteString -> ByteString
+copyFor p k = fold . copiesFor p k . pure
 
 signs :: ByteString -> ByteString
 signs = convert . Ed25519.toPublic . throwCryptoError . Ed25519.secretKey
@@ -68,10 +74,10 @@ spec = describe "the key of a group" $ do
             `shouldBe` "2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d"
         hex (fingerprint place key)
             `shouldBe` "9d5798b27ae0fb02a5242447357c4fc2649d31498e0e45e8ad3177bd188d5848"
-        hex (copyFor place key "EAnna" anna)
-            `shouldBe` "ab1497bef41f19e35b2951d58714f317ba316bd526fa808d961c9c4e3274ef0d\
-                       \d1bef91a73fbe4db1f01bc5d0842217fdb8f0d1e10007dfdb4ffb4d9024a3458\
-                       \244250431e9771d259efb1135fe24455"
+        hex (copyFor place key anna)
+            `shouldBe` "a79d2904eb8a8e807808f5e4248221d35855639abb9185ae5ff31197339aa828\
+                       \cd2a1d0c267dd2fcf02e98c36881bb61c51eca22231cb3b003fbb7f88e4e59ec\
+                       \0b4350dba2c153a0f969c0544c8e1165"
         hex (lockBefore place key (fromJust (groupKey (from 200 32))))
             `shouldBe` "dea4dc23bad7caaf966057ad9cb00970ba12c7a81ed8a00e12f99a1330bccbbe\
                        \71b2325297cc2d483ceb9464bad8aa68"
@@ -84,22 +90,29 @@ spec = describe "the key of a group" $ do
         forAll ((,,) <$> bytes 32 <*> bytes 32 <*> bytes 32) $
             \(k, mine, other) ->
                 let group = fromJust (groupKey k)
-                    copy = copyFor place group "EAnna" (signs mine)
+                    copy = copyFor place group (signs mine)
                 in  forAll (altered copy) $ \wrong ->
                         (groupKeyBytes <$> openCopy mine copy) === Just k
                             .&&. (groupKeyBytes <$> openCopy other copy) === Nothing
                             .&&. (groupKeyBytes <$> openCopy mine wrong) === Nothing
 
-    it "has other copies for another place, member, key or group key" $
+    it "has other copies for another place, key or group key" $
         forAll ((,) <$> bytes 32 <*> bytes 32) $
             \(k, mine) ->
                 let group = fromJust (groupKey k)
-                    copy = copyFor place group "EAnna" (signs mine)
-                in  copy =/= copyFor (Place "EGroup" "ELater") group "EAnna" (signs mine)
-                        .&&. copy =/= copyFor (Place "EOther" "EHead") group "EAnna" (signs mine)
-                        .&&. copy =/= copyFor place group "EBruno" (signs mine)
-                        .&&. copy =/= copyFor place group "EAnna" (signs k)
-                        .&&. copy =/= copyFor place key "EAnna" (signs mine)
+                    copy = copyFor place group (signs mine)
+                in  copy =/= copyFor (Place "EGroup" "ELater") group (signs mine)
+                        .&&. copy =/= copyFor (Place "EOther" "EHead") group (signs mine)
+                        .&&. copy =/= copyFor place group (signs k)
+                        .&&. copy =/= copyFor place key (signs mine)
+
+    it "is the same for a member alone and among others"
+        $ forAll
+            ((,) <$> bytes 32 <*> (choose (0, 9) >>= \n -> vectorOf n (bytes 32)))
+        $ \(k, seeds) ->
+            let group = fromJust (groupKey k)
+                them = map signs seeds
+            in  copiesFor place group them === map (copyFor place group) them
 
     it "has a copy, of zeros, for a key nothing can be locked with" $ do
         let none = B.replicate 80 0
@@ -108,7 +121,17 @@ spec = describe "the key of a group" $ do
                 , B.replicate 32 0
                 , B.cons 0xec (B.replicate 30 255) <> "\DEL"
                 ]
-        map (copyFor place key "EAnna") weak `shouldBe` [none, none, none]
+        copiesFor place key weak `shouldBe` [none, none, none]
+        -- and it is nobody else's trouble
+        let anna = signs (from 64 32)
+        copiesFor place key (anna : weak <> [anna, B.replicate 31 7])
+            `shouldBe` [ copyFor place key anna
+                       , none
+                       , none
+                       , none
+                       , copyFor place key anna
+                       , none
+                       ]
         fmap groupKeyBytes (openCopy (from 64 32) none) `shouldBe` Nothing
 
     it "is agreed on as crypton does" $

@@ -37,7 +37,7 @@ type Place = { group :: String, head :: String }
 
 foreign import randomImpl :: Int -> Effect Uint8Array
 foreign import fingerprintImpl :: Fn2 Place Uint8Array Uint8Array
-foreign import copyForImpl :: Fn4 Place Uint8Array String Uint8Array Uint8Array
+foreign import copyForImpl :: Fn3 Place Uint8Array Uint8Array Uint8Array
 foreign import openCopyImpl :: Fn2 Uint8Array Uint8Array (Nullable Uint8Array)
 foreign import lockBeforeImpl :: Fn3 Place Uint8Array Uint8Array Uint8Array
 foreign import openBeforeImpl :: Fn3 Place Uint8Array Uint8Array (Nullable Uint8Array)
@@ -58,9 +58,9 @@ groupKeyBytes (GroupKey b) = b
 fingerprint :: Place -> GroupKey -> Uint8Array
 fingerprint p (GroupKey k) = runFn2 fingerprintImpl p k
 
--- | For the member of this identifier who signs with this Ed25519 key.
-copyFor :: Place -> GroupKey -> String -> Uint8Array -> Uint8Array
-copyFor p (GroupKey k) = runFn4 copyForImpl p k
+-- | For the member who signs with this Ed25519 key.
+copyFor :: Place -> GroupKey -> Uint8Array -> Uint8Array
+copyFor p (GroupKey k) = runFn3 copyForImpl p k
 
 -- | With the seed of the key the member signs with.
 openCopy :: Uint8Array -> Uint8Array -> Maybe GroupKey

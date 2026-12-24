@@ -24,7 +24,7 @@ module KelGroups.Locked
     , groupKeyBytes
     , Place (..)
     , fingerprint
-    , copyFor
+    , copiesFor
     , openCopy
     , lockBefore
     , openBefore
@@ -63,19 +63,21 @@ data Place = Place {placeGroup :: Text, placeHead :: Text}
 fingerprint :: Place -> GroupKey -> ByteString
 fingerprint p (GroupKey k) = derive "kelgroups key name 1" [k, placed p]
 
-{- | The copy for the member of this identifier who signs with this Ed25519
-public key: 80 bytes.
+{- | The copies for the members who sign with these Ed25519 public keys, 80
+bytes each and in the same order. What each of them agrees on is agreed with
+one key made for all, and the slowest step of the recipe is taken once for
+all: a reader makes the copies of every key the group ever had.
 -}
-copyFor :: Place -> GroupKey -> Text -> ByteString -> ByteString
-copyFor p (GroupKey k) who signing = fromMaybe (B.replicate 80 0) $ do
-    theirs <- montgomery signing
-    let once =
-            derive
-                "kelgroups key copy 1"
-                [k, placed p, TE.encodeUtf8 who, signing]
-    once' <- publicOf once
-    shared <- agreed once theirs
-    pure (once' <> box (copyKey shared once' theirs) noNonce k)
+copiesFor :: Place -> GroupKey -> [ByteString] -> [ByteString]
+copiesFor p (GroupKey k) = map (fromMaybe none . (>>= copy)) . montgomery
+  where
+    none = B.replicate 80 0
+    once = derive "kelgroups key copy 1" [k, placed p]
+    public = publicOf once
+    copy theirs = do
+        once' <- public
+        shared <- agreed once theirs
+        pure (once' <> box (copyKey shared once' theirs) noNonce k)
 
 -- | With the seed of the key the member signs with.
 openCopy :: ByteString -> ByteString -> Maybe GroupKey
@@ -162,28 +164,43 @@ agreed own theirs = do
     shared <- agree own theirs
     shared <$ guard (B.any (/= 0) shared)
 
-{- | The key to agree with of who signs with this Ed25519 key:
+{- | The keys to agree with of who signs with these Ed25519 keys:
 @u = (1 + y) / (1 - y)@.
 -}
-montgomery :: ByteString -> Maybe ByteString
-montgomery signing = do
-    guard (B.length signing == 32)
-    let y =
-            little (B.init signing <> B.singleton (B.last signing `clearBit` 7))
-                `mod` p
-        below = (1 - y) `mod` p
-    guard (below /= 0)
-    pure $ bytes ((1 + y) * power below (p - 2) `mod` p)
+montgomery :: [ByteString] -> [Maybe ByteString]
+montgomery signing = fill ys (inverses [below y | Just y <- ys])
   where
-    p = 2 ^ (255 :: Int) - 19 :: Integer
+    ys = map (\b -> do y <- height b; y <$ guard (below y /= 0)) signing
+    below y = (1 - y) `mod` prime
+    fill (Just y : more) (i : is) =
+        Just (bytes ((1 + y) * i `mod` prime)) : fill more is
+    fill (_ : more) is = Nothing : fill more is
+    fill [] _ = []
+    height b = do
+        guard (B.length b == 32)
+        pure
+            (little (B.init b <> B.singleton (B.last b `clearBit` 7)) `mod` prime)
     little = B.foldr' (\b n -> n `shiftL` 8 + fromIntegral b) 0
     bytes n = B.pack [fromIntegral (n `shiftR` (8 * i)) | i <- [0 .. 31]]
+
+prime :: Integer
+prime = 2 ^ (255 :: Int) - 19
+
+{- | One over each of these, none of which is zero: of their product, which is
+one power instead of one each, and back from there.
+-}
+inverses :: [Integer] -> [Integer]
+inverses xs = snd (foldr back (power (last upTo) (prime - 2), []) (zip upTo xs))
+  where
+    upTo = scanl (\a x -> a * x `mod` prime) 1 xs
+    back (before, x) (i, done) = (i * x `mod` prime, i * before `mod` prime : done)
+    power :: Integer -> Integer -> Integer
     power b e
         | e == 0 = 1
-        | e .&. 1 == 1 = b * half `mod` p
+        | e .&. 1 == 1 = b * half `mod` prime
         | otherwise = half
       where
-        half = power (b * b `mod` p) (e `shiftR` 1)
+        half = power (b * b `mod` prime) (e `shiftR` 1)
 
 noNonce :: ByteString
 noNonce = B.replicate 24 0

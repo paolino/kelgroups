@@ -52,12 +52,12 @@ checks =
       [ examples
           [ Tuple "name" $ withKey (from 1 32) \k -> hex (fingerprint place k)
               === "9d5798b27ae0fb02a5242447357c4fc2649d31498e0e45e8ad3177bd188d5848"
-          , Tuple "copy" $ withKey (from 1 32) \k -> hex (copyFor place k "EAnna" (signs (from 64 32)))
-              === "ab1497bef41f19e35b2951d58714f317ba316bd526fa808d961c9c4e3274ef0dd1bef91a73fbe4db1f01bc5d0842217fdb8f0d1e10007dfdb4ffb4d9024a3458244250431e9771d259efb1135fe24455"
+          , Tuple "copy" $ withKey (from 1 32) \k -> hex (copyFor place k (signs (from 64 32)))
+              === "a79d2904eb8a8e807808f5e4248221d35855639abb9185ae5ff31197339aa828cd2a1d0c267dd2fcf02e98c36881bb61c51eca22231cb3b003fbb7f88e4e59ec0b4350dba2c153a0f969c0544c8e1165"
           , Tuple "the key before" $ withKey (from 1 32) \k -> withKey (from 200 32) \b -> hex (lockBefore place k b)
               === "dea4dc23bad7caaf966057ad9cb00970ba12c7a81ed8a00e12f99a1330bccbbe71b2325297cc2d483ceb9464bad8aa68"
           , Tuple "a key nothing can be locked with" $ withKey (from 1 32) \k ->
-              hex (copyFor place k "EAnna" (fromArray (Array.cons 1 (Array.replicate 31 0))))
+              hex (copyFor place k (fromArray (Array.cons 1 (Array.replicate 31 0))))
                 === joinWith "" (Array.replicate 80 "00")
           ]
       ]
@@ -67,7 +67,7 @@ checks =
           mine <- bytes 32
           other <- bytes 32
           pure $ withKey k \g -> do
-            let copy = copyFor place g "EAnna" (signs mine)
+            let copy = copyFor place g (signs mine)
             both (opened (openCopy mine copy) === Just (hex k)) (opened (openCopy other copy) === Nothing)
       , property "the key before" 20 do
           new <- bytes 32
