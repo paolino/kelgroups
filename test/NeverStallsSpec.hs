@@ -14,7 +14,7 @@ module NeverStallsSpec (spec) where
 
 import Data.Foldable (foldl')
 import Data.List (nub)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.App
@@ -34,11 +34,13 @@ import KelGroups.Group
     , Roster (..)
     , Stepped (..)
     , ThresholdRule (..)
+    , advance
     , decodePayload
     , emptyGroup
     , encodePayload
     , groupOk
     , presentAdmins
+    , presentMembers
     , thresholdCount
     , thresholdValid
     )
@@ -826,52 +828,148 @@ people = [alice, bob, carol, dave, erin]
 skew1 :: Integer
 skew1 = 1
 
-{- | A move against a group: mostly soon, sometimes long after, mostly
-one the rules could admit.
+{- | A move against the group as it stands at the move's time: mostly one
+the rules admit, sometimes anything at all.
 -}
 genMove :: Group -> Int -> Gen Move
 genMove g n = do
-    let ms = members (groupRoster g)
-        open = map proposalId (proposals g)
-        Config{silence} = config g
+    let Config{silence} = config g
     dt <-
         frequency
-            [ (8, choose (0, 2))
-            , (2, choose (silence, 2 * silence))
-            , (1, choose (0, silence))
+            [ (12, choose (0, 2))
+            , (3, choose (silence `div` 2, silence))
+            , (3, choose (silence + 1, 2 * silence))
             ]
-    who <- frequency [(9, elements ms), (1, elements people)]
-    payload <-
-        frequency $
-            [ (3, Add <$> elements people)
-            , (6, Propose <$> genMutation ms)
-            , (1, pure Leave)
-            , (3, pure Present)
-            ]
-                <> [(10, Approve <$> elements open) | not (null open)]
-    pure $
-        Move (T.pack (show n)) who (lastTime g + dt) payload
+    let t = lastTime g + dt
+        (settled, _) = advance t g
+    (who, payload) <-
+        frequency [(9, genSensible settled), (1, genAnything g)]
+    pure $ Move (T.pack (show n)) who t payload
 
--- | A group reached by admitted moves only.
-genReachable :: Gen Group
-genReachable = do
+-- | Anybody, anything: most of these are refused.
+genAnything :: Group -> Gen (Text, Payload)
+genAnything g = do
+    who <- elements people
+    payload <-
+        oneof
+            [ Add <$> elements people
+            , Propose <$> genMutation people
+            , Approve <$> elements ("0" : map proposalId (proposals g))
+            , pure Leave
+            , pure Present
+            ]
+    pure (who, payload)
+
+-- | What a member of the group could well do now.
+genSensible :: Group -> Gen (Text, Payload)
+genSensible g
+    | null ms = genAnything g
+    | otherwise =
+        frequency
+            [ (weight, elements choices)
+            | (weight, choices) <- offers
+            , not (null choices)
+            ]
+  where
+    ms = members (groupRoster g)
+    as = admins (groupRoster g)
+    plain = filter (`notElem` as) ms
+    others = filter (`notElem` ms) people
+    -- a group that lost its only member has no further history
+    removable = if length ms > 1 then ms else []
+    candidates = if null (presentAdmins g) then plain else []
+    offers =
+        [ (14, approving)
+        , (6, by as (Propose . Grant) plain)
+        , (5, by ms (Propose . Elect) candidates)
+        , (2, by as (Propose . Remove) removable)
+        , (1, by as (Propose . Revoke) as)
+        , (4, by as Add others)
+        , (4, [(x, Present) | x <- ms])
+        , (1, [(x, Leave) | x <- removable])
+        , (1, [(x, Propose (Configure (config g))) | x <- as])
+        ]
+    by signers payload targets =
+        [(s, payload x) | s <- signers, x <- targets]
+    approving =
+        [ (x, Approve proposalId)
+        | Proposal{proposalId, proposer, mutation, approvals} <-
+            proposals g
+        , let electing = isElect mutation
+        , not electing || null (presentAdmins g)
+        , let present =
+                if electing
+                    then presentMembers g
+                    else presentAdmins g
+        , x <- if electing then ms else as
+        , x `notElem` approvals
+        , x /= proposer || present == [x]
+        ]
+    isElect = \case
+        Elect _ -> True
+        _ -> False
+
+{- | A group reached by admitted moves only, and what its history went
+through.
+-}
+data History = History
+    { reached :: Group
+    , decisionWaited :: Bool
+    -- ^ At some point a proposal had a deadline
+    , nobodyInCharge :: Bool
+    -- ^ At some moment the group had members and no admin present
+    }
+    deriving stock (Show)
+
+waiting, leaderless :: Group -> Bool
+waiting = any (isJust . due) . proposals
+leaderless g =
+    not (null (members (groupRoster g))) && null (presentAdmins g)
+
+-- | Was there a moment with no admin present while this step was taken?
+passedVacant :: Stepped -> Bool
+passedVacant Stepped{passed} =
+    or
+        [ not (null (View.members v)) && null (View.admins v)
+        | Happening _ _ v _ <- passed
+        ]
+
+{- | A history of up to 80 admitted moves. Some end where the walk ends,
+some go on until a decision waits or until no admin is present, so that
+the groups the properties look at are often of those kinds.
+-}
+genHistory :: Gen History
+genHistory = do
     c <- genConfig
     founder <- elements people
-    size <- choose (0, 60)
+    size <- choose (15, 80)
+    stop <-
+        frequency
+            [(1, pure (const True)), (2, pure waiting), (2, pure leaderless)]
     let start =
             either (error . show) id $
                 founded skew1 [create 0 founder c]
-    walk size start
+    walk stop size (200 :: Int) (History start False False)
   where
-    walk :: Int -> Group -> Gen Group
-    walk 0 g = pure g
-    walk n g
-        | null (members (groupRoster g)) = pure g
+    walk stop n fuel h@History{reached = g}
+        | null (members (groupRoster g)) = pure h
+        | n <= 0 && (stop g || fuel <= 0) = pure h
         | otherwise = do
-            m <- genMove g n
-            walk (n - 1) $
-                either (const g) stepGroup $
-                    offer skew1 (moveTime m) g m
+            m <- genMove g fuel
+            walk stop (n - 1 :: Int) (fuel - 1) $
+                case offer skew1 (moveTime m) g m of
+                    Left _ -> h
+                    Right s@Stepped{stepGroup} ->
+                        History
+                            stepGroup
+                            (decisionWaited h || waiting stepGroup)
+                            ( nobodyInCharge h
+                                || passedVacant s
+                                || leaderless stepGroup
+                            )
+
+genReachable :: Gen Group
+genReachable = reached <$> genHistory
 
 {- | What one member does alone. It signs often enough to stay
 present, and reports the group after the wait.
@@ -966,49 +1064,61 @@ underRemoval m g =
 
 properties :: Spec
 properties = modifyMaxSuccess (const 2000) $ do
-    prop "any member with no removal of them open can rescue it" $
-        forAll genReachable $ \g ->
-            let candidates =
-                    filter (not . (`underRemoval` g)) $
-                        members (groupRoster g)
-            in  not (null candidates) ==>
-                    forAll (elements candidates) $ \m ->
+    prop "histories reach what the rules are about" $
+        checkCoverage $
+            forAll genHistory $
+                \History{decisionWaited, nobodyInCharge} ->
+                    cover 20 decisionWaited "a decision waited" $
                         cover
                             20
-                            (null (presentAdmins g))
-                            "no admin present"
-                            $ cover
-                                20
-                                (m `notElem` admins (groupRoster g))
-                                "rescuer not an admin"
-                            $ case rescue m g of
-                                Left r ->
-                                    counterexample (show r) False
-                                Right (_, g') ->
-                                    ( members (groupRoster g')
-                                    , presentAdmins g'
-                                    )
-                                        === ([m], [m])
+                            nobodyInCharge
+                            "a moment with no admin present"
+                            True
+    prop "any member with no removal of them open can rescue it" $
+        checkCoverage $
+            forAll genReachable $ \g ->
+                let candidates =
+                        filter (not . (`underRemoval` g)) $
+                            members (groupRoster g)
+                in  not (null candidates) ==>
+                        forAll (elements candidates) $ \m ->
+                            cover 20 (waiting g) "a decision waits"
+                                $ cover
+                                    20
+                                    (leaderless g)
+                                    "no admin present"
+                                $ cover
+                                    20
+                                    (m `notElem` admins (groupRoster g))
+                                    "rescuer not an admin"
+                                $ case rescue m g of
+                                    Left r ->
+                                        counterexample (show r) False
+                                    Right (_, g') ->
+                                        ( members (groupRoster g')
+                                        , presentAdmins g'
+                                        )
+                                            === ([m], [m])
     prop "every reachable group keeps its invariants" $
-        forAll genReachable $ \g@Group{groupRoster} ->
-            let Roster ms as = groupRoster
-            in  cover
-                    20
-                    (any (not . isNothing . due) (proposals g))
-                    "a deadline is running"
-                    $ conjoin
-                        [ counterexample "an admin is no member" $
-                            all (`elem` ms) as
-                        , counterexample "members and no admin" $
-                            null ms || not (null as)
-                        , counterexample "a member twice" $
-                            nub ms == ms && nub as == as
-                        , counterexample "a deadline in the past" $
-                            and
-                                [ d > lastTime g
-                                | Proposal{due = Just d} <- proposals g
+        checkCoverage $
+            forAll genReachable $ \g@Group{groupRoster} ->
+                let Roster ms as = groupRoster
+                in  cover 20 (waiting g) "a deadline is running" $
+                        cover 20 (leaderless g) "no admin present" $
+                            conjoin
+                                [ counterexample "an admin is no member" $
+                                    all (`elem` ms) as
+                                , counterexample "members and no admin" $
+                                    null ms || not (null as)
+                                , counterexample "a member twice" $
+                                    nub ms == ms && nub as == as
+                                , counterexample "a deadline in the past" $
+                                    and
+                                        [ d > lastTime g
+                                        | Proposal{due = Just d} <-
+                                            proposals g
+                                        ]
                                 ]
-                        ]
     prop "a signer is present after any admitted move" $
         forAll genReachable $ \g ->
             not (null (members (groupRoster g))) ==>
