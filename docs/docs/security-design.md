@@ -322,6 +322,12 @@ The members of a group you left, or were removed from, keep seeing your history
 in it as long as they are members, later entries included: your key
 replacements among them.
 
+### What the server reads
+
+In a group without a key the server reads everything its members do. In a group that has one it reads who
+is a member, who signed and when, and nothing of what the application is given:
+[Groups only their members can read](locked-groups.md).
+
 ## Signing in to read
 
 ```mermaid
@@ -402,6 +408,8 @@ the line and used until it ends.
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
 | When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
 | Moving to another server | voted by the admins, and signed in the history | copying the files out of band | without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see [Moving a group](moving-a-group.md) |
+| Who judges what is locked | every member's program, and what is wrong counts for nothing | the server, or stopping at the first wrong action | the server cannot read it, and no member may be able to stop the others |
+| Copies of a group's key | made by a fixed recipe from the key alone | ordinary encryption with something random in each copy | every member can make all the copies again and see that each is right |
 | Identity across groups | a separate identity in each group | one identity for all of a person's groups | members read a whole history, so it holds one group only; a group moves with everything about its identities, and a replaced key has one history to reach |
 
 ## Open

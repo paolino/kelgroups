@@ -51,6 +51,8 @@ and is told every change to the members.
 | `KelGroups.App` | pure | What an application plugs in |
 | `KelGroups.Replay` | pure | A group and its application state from member KELs |
 | `KelGroups.ReadProof` | pure | What a reader signs to sign in |
+| `KelGroups.Locked` | pure | The key of a group, its copies, and what is locked with it |
+| `KelGroups.Reading` | pure | A group only its members can read: its state, and what goes beside an action |
 | `KelGroups.Address` | pure | The address of a server, in its only spelling |
 | `KelGroups.Copy` | pure | A whole group in one value, and what a server makes of one |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
@@ -235,6 +237,10 @@ and `time` (when it was signed, in seconds). The group chain is nothing but the 
 {"silence": 2592000, "wait": 604800, "threshold": {"t": "moreThan", "num": 1, "den": 2}}
 ```
 
+The settings also hold `"rules": n`, the version of the application's rules, when it is not the first.
+In a group that has a key, `"key"` and `"locked"` can be beside the payload:
+[Groups only their members can read](locked-groups.md).
+
 A genesis names no group and no `prev`: its group id is its signer's identifier, whose
 inception says that it founds one, and its signer becomes the sole member and admin. So an
 identity founds one group, the same on every server.
@@ -345,6 +351,8 @@ A refusal stores nothing.
 | a move to where the admins last moved the group | 409 | `alreadyThere` |
 | a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
+| an older version of the application's rules is proposed | 409 | `olderRules` |
+| what is asked of a group that has a key, or of one that has none | 409, 422 | see [Groups only their members can read](locked-groups.md#the-wire-form) |
 
 ### Application
 
@@ -507,7 +515,7 @@ integers past 2^53 are rounded.
 Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
-(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), and the scenarios the rules are
+(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), the key of a group and what is read with it (`Locked`, `Keeping`, `Reading`), and the scenarios the rules are
 checked against (`Example`, `PlaceExample`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
@@ -564,6 +572,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
 | `ServerIdentitySpec` | The server holds no key |
+| `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
 | `WaitingSpec` | What is kept of identities that are in no group |
 | `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |
@@ -583,6 +592,7 @@ answer after the server received the request.
 | `PurposeSpec` | `INV-61-INCEPTION/unit`: what an inception may say, and the way the client writes it |
 | `RulesSpec` | The group rules: a selection of the Lean scenarios against the client |
 | `MoveSpec` | Addresses, the vote that moves a group, a server that says a group has left, and the reading of a copy |
+| `LockedSpec`, `LockedGroupSpec` | The same bytes as the server's side; what is asked of a new key on replay, and its wire form |
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets; `INV-61-ONE-GROUP/unit`: who is added and who founds |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |

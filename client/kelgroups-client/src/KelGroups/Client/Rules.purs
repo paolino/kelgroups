@@ -63,7 +63,14 @@ instance showThresholdRule :: Show ThresholdRule where
     MoreThan n d -> "MoreThan " <> show n <> "/" <> show d
 
 -- | The parameters of a group, chosen at creation and changed by vote.
-type Config = { silence :: BigInt, wait :: BigInt, threshold :: ThresholdRule }
+-- | `rulesVersion` is that of the application's rules, for the members'
+-- | programs.
+type Config =
+  { silence :: BigInt
+  , wait :: BigInt
+  , threshold :: ThresholdRule
+  , rulesVersion :: BigInt
+  }
 
 -- | A change that has to be voted.
 data Mutation
@@ -152,7 +159,7 @@ emptyState =
   { roster: Roster { members: [], admins: [] }
   , seen: Map.empty
   , here: Set.empty
-  , config: { silence: zero, wait: zero, threshold: AtLeast zero zero }
+  , config: { silence: zero, wait: zero, threshold: AtLeast zero zero, rulesVersion: zero }
   , proposals: []
   , lastTime: zero
   , place: Nothing
@@ -288,7 +295,8 @@ validAt s m = do
     Grant x -> member x *> notAdmin x
     Revoke x ->
       unless (Array.elem x (admins s)) $ Left "targetNotAdmin"
-    Configure _ -> pure unit
+    Configure c ->
+      when (c.rulesVersion < s.config.rulesVersion) $ Left "olderRules"
     Elect x -> do
       member x
       notAdmin x

@@ -34,7 +34,7 @@ big = BigInt.fromInt
 
 cfg :: Int -> Int -> Config
 cfg silence wait =
-  { silence: big silence, wait: big wait, threshold: MoreThan (big 1) (big 2) }
+  { silence: big silence, wait: big wait, threshold: MoreThan (big 1) (big 2), rulesVersion: one }
 
 -- | Silence 30, wait 7.
 month :: Config
