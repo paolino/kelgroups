@@ -129,6 +129,7 @@ import Network.HTTP.Types
     , status409
     , status410
     , status422
+    , status429
     )
 import Network.Wai
     ( Application
@@ -390,6 +391,7 @@ refusalStatus :: KelRefusal -> Status
 refusalStatus = \case
     Unhosted -> status404
     GroupMovedAway _ -> status410
+    TooManyWaiting -> status429
     AlreadyHosted -> status409
     NotTipSuccessor -> status409
     ForeignPrefix -> status409
@@ -422,6 +424,7 @@ refusalName = \case
     AlreadyHosted -> "alreadyHosted"
     Unhosted -> "unhosted"
     GroupMovedAway _ -> "movedAway"
+    TooManyWaiting -> "tooManyWaiting"
 
 {- | What the refusal answers as its detail: the new address of a moved
 group, for a program to follow.

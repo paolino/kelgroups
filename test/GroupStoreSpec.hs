@@ -138,7 +138,7 @@ chainOf kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 -- | The single table a fresh database gets from 'openMemberKels'.
 memberTable :: Connection -> IO Text
 memberTable c =
-    tableNames c >>= \ts -> case filter (/= "group_since") ts of
+    tableNames c >>= \ts -> case filter (`notElem` ["group_since", "waiting_since"]) ts of
         [t] -> pure t
         _ -> fail ("expected one member KEL table, got " <> show ts)
 
@@ -511,7 +511,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                             , counterexample "the setup holds two groups" $
                                 length (filter isJust chains0) === 2
                             , appended
-                                === [ (n, if n == "group_since" then 0 else 1, True)
+                                === [ (n, if n == "member_kel_events" then 1 else 0, True)
                                     | (n, _) <- dump0
                                     ]
                             , kels2 === [Just (chEvents a3), Just (chEvents b2)]

@@ -323,6 +323,13 @@ again.
 cannot make it keep more, but can make others sign in again, and while the flood
 lasts can push out a challenge before it is answered.
 
+Anybody can make identities, and a server keeps them before anybody adds them to
+a group. It keeps at most 200 events of identities that wait to be added to one
+group, and 2000 of all others that are in none; when there is no room it forgets
+those older than 30 days, and otherwise answers `tooManyWaiting`. Who is or was in
+a group is never counted nor forgotten. While somebody keeps the room of a group
+full, nobody new can present themselves to that group; its members notice nothing.
+
 **What this does not protect.** Whoever runs the server reads everything.
 Whatever a member has read, they keep. Without TLS, a session can be taken from
 the line and used until it ends.
