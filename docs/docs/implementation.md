@@ -292,7 +292,7 @@ A refusal stores nothing.
 | settings not above 300 seconds, or a threshold out of range | 422 | `invalidConfig` |
 | an admin's action by a member who is no admin | 403 | `notAnAdmin` |
 | add of an identity whose KEL is not hosted | 404 | `memberNotHosted` |
-| add of an identity made for another group, or to found one | 422 | `madeForAnotherGroup` |
+| add of an identity made for another group, or to found another | 422 | `madeForAnotherGroup` |
 | genesis by an identity made for a group | 422 | `notAFounder` |
 | add of a member; remove or grant of a non-member | 409 | `alreadyMember`, `targetNotMember` |
 | grant or election of an admin; revoke of a non-admin | 409 | `alreadyAdmin`, `targetNotAdmin` |
@@ -368,10 +368,10 @@ kelHome :: ValidatedKel -> Prefix
 kelIntroduction :: ValidatedKel -> Maybe Digest
 inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int } -> Event
 replayGroup :: GroupId -> Digest -> Map Prefix ValidatedKel -> Either SyncRefusal GroupView
-signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal SignedEvent
+signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
 submit :: Transport -> SignedEvent -> Aff Submission
-act :: Effect Number -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
+act :: Effect BigInt -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
 taken :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
 newReader :: String -> Signer -> Effect Reader
 readerGet :: Reader -> String -> Aff { status :: Int, body :: String }
@@ -482,7 +482,7 @@ signatures that satisfy the stated assumptions.
 | **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |
 | **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
-| **One identity, one group.** Nobody is a member of two groups or acts in two; an identity made for another group, or to found one, is not added; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
+| **One identity, one group.** Nobody is a member of two groups or acts in two; no identity is added to a group other than the one it was made for or founds; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
 | **A moved group is closed where it was.** Once the vote is recorded that server records nothing more of the group nor of the identities made for it, until the group is started there again | `nothing_after_move`, `only_presence_when_due` |
