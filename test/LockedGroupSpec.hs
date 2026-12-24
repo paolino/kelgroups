@@ -13,6 +13,7 @@ words, and refuses the word @no@.
 module LockedGroupSpec (spec) where
 
 import Data.Aeson (Value (..))
+import Data.Bifunctor (second)
 import Data.ByteArray (convert)
 import Data.ByteString qualified as B
 import Data.Foldable (for_)
@@ -29,6 +30,7 @@ import KelGroups.Group qualified as Group
 import KelGroups.Kel (replayKel, rotate)
 import KelGroups.Locked (GroupKey, groupKey)
 import KelGroups.Reading
+import KelGroups.Replay (lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
 import MemberKelFixtures
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -184,7 +186,7 @@ signs
 signs who pl locking w@World{server, people, clock} = do
     let place = case (pl, Map.lookupMin (hostedChains server)) of
             (Genesis _, _) -> Nothing
-            (_, found') -> (\(g, line) -> (g, Group.head line)) <$> found'
+            (_, found') -> second Group.head <$> found'
         (se, c) = actWith [actionAnchor clock place pl locking] (people Map.! who)
     Admitted{admittedState} <- admit clock server se
     pure
@@ -399,22 +401,27 @@ spec = describe "a group that has a key" $ do
             to n w =
                 let p = does anna (Propose (Configure settings{rulesVersion = n})) w
                 in  does anna (Approve (Group.head (chainOf p))) p
-            second = to 2 twice
-        hears anna second `shouldBe` Right ["one", "one"]
-        either Just (const Nothing) (writes anna Present (Just "one") second)
+            newer = to 2 twice
+        hears anna newer `shouldBe` Right ["one", "one"]
+        either Just (const Nothing) (writes anna Present (Just "one") newer)
             `shouldBe` Just (Refused (AppRefusal "notAWord" "It is not taken."))
         -- a program that has not the new version says so, and shows nothing
-        let third = to 3 second
+        let third = to 3 newer
             beyond = ok (signs anna Present noLocking third)
         hears anna third `shouldBe` Right ["one", "one"]
         hears anna beyond
             `shouldBe` Left (TooOld 3 (Group.head (chainOf beyond)))
         writes anna Present Nothing third
             `shouldBe` Left (Unread (TooOld 3 (Group.head (chainOf third))))
+        -- nor what it all looks like later
+        let later w = readAt wordsSaid 9000 <$> reads' anna w
+        fmap (fmap snd) (later newer)
+            `shouldBe` Right (Just (["one", "one"], [anna]))
+        fmap (fmap snd) (later third) `shouldBe` Right Nothing
         either
             Just
             (const Nothing)
-            (signs anna (Propose (Configure settings)) noLocking second)
+            (signs anna (Propose (Configure settings)) noLocking newer)
             `shouldBe` Just OlderRules
 
     it "is the same after its server starts it again from what was signed" $ do
@@ -424,20 +431,28 @@ spec = describe "a group that has a key" $ do
                 says bruno "two"
                     . replacesKey bruno next
                     . says bruno "one"
-                    . does anna (Add bruno) $
-                    world
+                    . does anna (Add bruno)
+                    $ world
             again = case chainActions (chainOf w) of
                 g : rest -> chainFrom (`Map.lookup` hostedKels (server w)) g rest
                 [] -> error "no actions"
         either (error . show . snd) id again `shouldBe` chainOf w
+        -- and for a member, from the histories a server gives them
+        lineOf (hostedKels (server w)) anna (Group.head (chainOf w))
+            `shouldBe` Right (chainOf w)
+        lineOf
+            (Map.delete bruno (hostedKels (server w)))
+            anna
+            (Group.head (chainOf w))
+            `shouldSatisfy` either (const True) (const False)
 
     it
-        "is read alike after any run of comings, goings, new keys and words" $
-        forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` step'))) $
-            \(Cast{..}, steps) ->
-                let w = foldl (one anna [bruno, carla]) world steps
-                    ms = groupMembers' w
-                in  map (`hears` w) ms === map (const (hears anna w)) ms
+        "is read alike after any run of comings, goings, new keys and words"
+        $ forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` step')))
+        $ \(Cast{..}, steps) ->
+            let w = foldl (one anna [bruno, carla]) world steps
+                ms = groupMembers' w
+            in  map (`hears` w) ms === map (const (hears anna w)) ms
   where
     groupMembers' = members . groupRoster . chainGroup . chainOf
     step' :: Gen (Int, Int, Int, KeySet)

@@ -17,6 +17,7 @@ module KelGroups.Replay
     , replayChain
     , ReplayError (..)
     , replayGroup
+    , lineOf
     , advanceTo
     ) where
 
@@ -124,6 +125,16 @@ replayGroup
     -> Text
     -> Either ReplayError (Group, s)
 replayGroup rules kels g h = do
+    chain <- lineOf kels g h
+    either
+        (\(d, r) -> Left (ReplayAppRefused d r))
+        Right
+        (replayChain rules chain)
+
+-- | The same line, as far as the group rules judge it.
+lineOf
+    :: Map Text MemberKel -> Text -> Text -> Either ReplayError Chain
+lineOf kels g h = do
     everyAction <- traverse decoded interactions
     let byDigest =
             Map.fromList [(actionDigest a, a) | a <- everyAction]
@@ -148,15 +159,10 @@ replayGroup rules kels g h = do
                 , actionDigest a `Set.notMember` onLine
                 ]
     mapM_ (Left . ReplayNotOnLine) (take 1 off)
-    chain <-
-        either
-            (\(a, r) -> Left (ReplayRuleBroken (actionDigest a) r))
-            Right
-            (chainFrom (`Map.lookup` kels) genesis line)
     either
-        (\(d, r) -> Left (ReplayAppRefused d r))
+        (\(a, r) -> Left (ReplayRuleBroken (actionDigest a) r))
         Right
-        (replayChain rules chain)
+        (chainFrom (`Map.lookup` kels) genesis line)
   where
     interactions =
         [ (pfx, se)

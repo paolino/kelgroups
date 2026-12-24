@@ -100,8 +100,11 @@ write :: Program s -> Reader -> Map Text MemberKel -> Chain -> Reading s -> Fres
 
 `KelGroups.Reading` is in the pure library, so that it can run where the members are. `readChain` gives the
 group, the application's state and what every action came to. `write` gives what goes beside a payload, the new key included when one is
-due, and refuses what the application would. The server's own copy of the application is told of
-the members and judges nothing in such a group.
+due, and refuses what the application would. `lineOf` in `KelGroups.Replay` gives the chain from the histories
+a server hands out, and `readAt` the same reading at a later time.
+
+A server for such an application runs `nothingInClear`: it is told of the members, judges nothing, and
+takes no data in a group that has no key.
 
 ## What is proved
 

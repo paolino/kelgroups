@@ -25,6 +25,8 @@ module KelGroups.Reading
     , Why (..)
     , Stopped (..)
     , readChain
+    , readAt
+    , nothingInClear
 
       -- * Writing
     , Fresh (..)
@@ -59,11 +61,12 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
-import KelGroups.App (AppRefusal, AppRules (..), Happening)
+import KelGroups.App (AppRefusal (..), AppRules (..), Happening)
 import KelGroups.Group
     ( Action (..)
     , Chain
-    , Group (groupRoster)
+    , Config (rulesVersion)
+    , Group (config, groupRoster)
     , Holder
     , KeyBack (..)
     , KeyChange (..)
@@ -343,6 +346,31 @@ readChain program me chain = do
                     Just d ->
                         first (\r -> (what, RulesRefused r)) $
                             (,what,Counted) <$> judged d s1
+
+{- | The group and the state at a later time with no new action. The rules are
+those in force; Nothing if the program has not their version.
+-}
+readAt :: Program s -> Integer -> Reading s -> Maybe (Group, s)
+readAt program t Reading{readGroup, readState} = do
+    rules <- version program (rulesVersion (config readGroup))
+    let (group, happenings) = advance t readGroup
+    pure (group, told rules happenings readState)
+
+{- | What a server runs for an application whose data only the members read:
+it takes none that it could read, so that nobody writes in clear by mistake.
+-}
+nothingInClear :: AppRules ()
+nothingInClear =
+    AppRules
+        { appStart = ()
+        , appChange = \_ _ -> ()
+        , appJudge = \_ _ _ _ _ ->
+            Left
+                ( AppRefusal
+                    "inClear"
+                    "This group has no key, and what is written in it would be read by everybody."
+                )
+        }
 
 told :: AppRules s -> [Happening] -> s -> s
 told rules happenings s = List.foldl' (flip (appChange rules)) s happenings
