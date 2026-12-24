@@ -1105,7 +1105,7 @@ data GroupRefusal
       NotAnAdmin
     | -- | An add of an identity whose KEL is not hosted
       MemberNotHosted
-    | -- | An add of an identity made for another group, or to found one
+    | -- | An add of an identity made for, or to found, another group
       MadeForAnotherGroup
     | -- | A genesis by an identity made for a group
       NotAFounder
