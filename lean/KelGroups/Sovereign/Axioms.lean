@@ -9,6 +9,7 @@ import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
+import KelGroups.Sovereign.Locked
 
 namespace KelGroups.Sovereign
 
@@ -173,5 +174,20 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.no_quiet_second' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms no_quiet_second
+
+/-- info: 'KelGroups.Sovereign.Locked.same_verdict' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Locked.same_verdict
+
+/-- info: 'KelGroups.Sovereign.Locked.same_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.same_keys
+
+/-- info: 'KelGroups.Sovereign.Locked.newcomer_finds_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.newcomer_finds_all
+
+/-- info: 'KelGroups.Sovereign.Locked.gone_find_nothing_new' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.gone_find_nothing_new
+
+/-- info: 'KelGroups.Sovereign.Locked.toy_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.toy_tight
 
 end KelGroups.Sovereign
