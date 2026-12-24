@@ -52,9 +52,10 @@ recording c t =
   { getIndex: \g -> do
       liftEffect $ Ref.modify_ (\s -> s { index = s.index + 1 }) c
       t.getIndex g
-  , getKel: \p after -> do
+  , getKel: \g p after -> do
       liftEffect $ Ref.modify_ (\s -> s { kels = Array.snoc s.kels (Tuple p after) }) c
-      t.getKel p after
+      t.getKel g p after
+  , getOwnKel: t.getOwnKel
   , postAction: \body -> do
       liftEffect $ Ref.modify_ (\s -> s { posts = Array.snoc s.posts body }) c
       t.postAction body
@@ -70,7 +71,7 @@ alter f r
 
 -- | Every KEL answer without the event of this digest.
 dropEvent :: String -> Transport -> Transport
-dropEvent d t = t { getKel = \p after -> alter withoutIt <$> t.getKel p after }
+dropEvent d t = t { getKel = \g p after -> alter withoutIt <$> t.getKel g p after }
   where
   withoutIt json = case toArray json of
     Just xs -> fromArray (Array.filter (\x -> digestIn x /= Just d) xs)

@@ -43,6 +43,7 @@ module KelGroups.Kel
     , replayKel
     , tip
     , currentKeys
+    , signedByCurrentKey
     ) where
 
 import Control.Monad (foldM, unless, when)
@@ -129,6 +130,15 @@ tip = kelTip
 -- | The controlling keys and signing threshold.
 currentKeys :: MemberKel -> ([Text], Int)
 currentKeys kel = (kelKeys kel, kelThreshold kel)
+
+{- | Whether one of the current controlling keys signed these bytes,
+whatever threshold the identity needs for its events.
+-}
+signedByCurrentKey :: MemberKel -> ByteString -> Text -> Bool
+signedByCurrentKey kel msg sig =
+    any
+        (\i -> signaturesMeet (kelKeys kel) 1 msg [(i, sig)])
+        [0 .. length (kelKeys kel) - 1]
 
 -- | Lean @host@: a new KEL from a valid inception.
 host :: SignedEvent -> Either KelRefusal MemberKel

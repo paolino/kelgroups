@@ -36,6 +36,7 @@ import GroupFixtures
     )
 import GroupSpec (Scene (..), genScene)
 import KelGroups.Kel.Codec (encodeSignedEvent)
+import KelGroups.Kel.Store (lookupMemberKel)
 import KelGroups.Server (kelApp)
 import Keri.Event
     ( InteractionData (..)
@@ -56,7 +57,6 @@ import MemberKelFixtures
 import MemberKelServerSpec
     ( Srv (..)
     , fetched
-    , getKel
     , hostAll
     , postKel
     , refused
@@ -65,6 +65,7 @@ import MemberKelServerSpec
 import MemberKelStoreSpec (withDb, withKels)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
+import ServerFixtures (storedKel, testAccess)
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -82,8 +83,11 @@ withSrv :: (Srv -> IO a) -> IO a
 withSrv act = withDb $ \path -> withKels path $ \kels -> do
     mgr <- HC.newManager HC.defaultManagerSettings
     Warp.testWithApplication
-        (pure (kelApp kels Nothing))
-        (\port -> act Srv{srvPort = port, srvMgr = mgr})
+        (kelApp <$> testAccess <*> pure kels <*> pure Nothing)
+        ( \port ->
+            act
+                Srv{srvPort = port, srvMgr = mgr, srvStored = lookupMemberKel kels}
+        )
 
 -- | POST /actions with the wire form of a signed event.
 postAction :: Srv -> SignedEvent -> IO (Int, Value)
@@ -121,7 +125,7 @@ admitted g se r = r === (200, admittedBody g se)
 
 -- | The KEL of a prefix as GET /kel returns it.
 kelOf :: Srv -> Text -> IO (Int, Either String [SignedEvent])
-kelOf srv pfx = fmap fetched <$> getKel srv pfx
+kelOf srv pfx = fmap fetched <$> storedKel srv pfx
 
 inceptionDigest :: Chain -> Text
 inceptionDigest ch = case chEvents ch of
@@ -208,7 +212,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
     prop
         "INV-39-LINK/http: a correctly signed action with p not the \
         \signer's tip (409), prev not the head (409) or a group id with \
-        \no chain (404) is refused; nothing stored"
+        \no chain (403, as for a non-member) is refused; nothing stored"
         $ forAll ((,) <$> genScene <*> genAppData)
         $ \(sc@Scene{..}, d) -> ioProperty $ withSrv $ \srv -> do
             stage srv sc
@@ -232,7 +236,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                 conjoin
                     [ refused 409 "notTipSuccessor" r1
                     , refused 409 "prevNotHead" r2
-                    , refused 404 "noSuchGroup" r3
+                    , refused 403 "notAMember" r3
                     , k === (200, Right (chEvents scMember))
                     , admitted scGroup legit r
                     ]
@@ -335,7 +339,7 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                 (au, _) = appOf scGroup scHead d u0
             r1 <- postAction srv gu
             r2 <- postAction srv au
-            k <- getKel srv (chPrefix u0)
+            k <- storedKel srv (chPrefix u0)
             hostAll srv (chEvents u0)
             r3 <- postAction srv gu
             pure $
