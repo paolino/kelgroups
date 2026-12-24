@@ -52,6 +52,8 @@ structure Config where
   /-- The threshold of application questions; membership always takes a
       majority. -/
   threshold : ThresholdRule
+  /-- The version of the application's rules, for the members' programs. -/
+  rules : Nat
   deriving DecidableEq, Repr
 
 /-- Both periods exceed the clock skew the server allows, and the threshold is

@@ -1264,12 +1264,13 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     exact ⟨idle_kept (idleB r hr).1 k, by rw [k.id]; exact (idleB r hr).2⟩
   have valid₂ : mu.validAt (cleanup e₂) = true := by
     have same : ∀ x y : Group, x.members = y.members → x.admins = y.admins →
-        x.here = y.here → x.place = y.place → mu.validAt x = mu.validAt y := by
-      intro x y hm ha hh hp
+        x.here = y.here → x.place = y.place → x.config = y.config →
+          mu.validAt x = mu.validAt y := by
+      intro x y hm ha hh hp hc
       cases mu <;>
         simp [Mutation.validAt, Mutation.apply, Group.presentAdmins, Group.roster,
-          Group.see, hm, ha, hh, hp]
-    rw [same (cleanup e₂) g e₂m.1 e₂m.2.1 e₂m.2.2.1 e₂p]; exact hvalid
+          Group.see, hm, ha, hh, hp, hc]
+    rw [same (cleanup e₂) g e₂m.1 e₂m.2.1 e₂m.2.2.1 e₂p e₂m.2.2.2.1]; exact hvalid
   have result₂ : group C skew (s₂.chain gid) =
       { (Sovereign.judge skew e₂ t).1 with last := t } := by
     rw [hgroup₂, step_group, hd₂, htime₂]
