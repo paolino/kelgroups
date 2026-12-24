@@ -10,6 +10,7 @@ import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.Locked
+import KelGroups.Sovereign.Reading
 
 namespace KelGroups.Sovereign
 

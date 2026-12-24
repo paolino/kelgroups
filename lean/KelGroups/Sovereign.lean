@@ -18,4 +18,5 @@ import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.PlaceExample
 import KelGroups.Sovereign.Locked
+import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Axioms
