@@ -299,8 +299,9 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Kel` | The wire form of a signed event and the KERI rule of `KelGroups.Kel` (`validateKel`, `extendKel`) |
 | `KelGroups.Client.Rules` | The group rules (`admit`, `step`, `advance`, `membershipOk`) |
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |
-| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip) |
-| `KelGroups.Client.Api` | `httpTransport`: `GET /groups/<gid>`, `GET /kel/<prefix>[?after=<sn>]`, `POST /actions` over `fetch`; `systemClock` |
+| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `leave` |
+| `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
+| `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
 
 ```purescript
@@ -311,8 +312,19 @@ signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal Sig
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
 submit :: Transport -> SignedEvent -> Aff Submission
 act :: Effect Number -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
-httpTransport :: String -> Transport
+leave :: Effect BigInt -> Transport -> Signer -> GroupView -> Aff (Either SyncRefusal Departure)
+leftGroup :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
+newReader :: String -> Signer -> Effect Reader
+readerGet :: Reader -> String -> Aff { status :: Int, body :: String }
+httpTransport :: Reader -> Transport
 ```
+
+**Signing in.** A `Reader` is a member's key and one server address. It asks for a challenge, signs
+the four lines of [Signing in to read](security-design.md#signing-in-to-read) with the host name of
+the address it was given (never one an answer states), and keeps the session in memory. It signs no
+challenge that is not plain hexadecimal. When the server no longer takes the session it signs in
+once more; a refusal is the answer of the read, so `sync` reports it as `Transport {status, detail}`.
+A replaced key needs a new reader.
 
 **Validation.** Every fetched KEL is checked event by event with the rule of
 [Member KELs](#member-kels): SAID, inception prefix and `s`, tip succession, next-key commitment,
@@ -333,7 +345,7 @@ meet the group conditions of admission at its position (times not going back, a 
 `RuleViolation {digest, class}` with the server's class. The result is a `GroupView`: group, head,
 chain, roster, the rest of the group's state and the validated KELs.
 
-**Sync and refresh.** `sync` reads the group index, fetches every KEL it names (an empty answer counts
+**Sync and refresh.** `sync` reads the group index, fetches every history it names from the group (an empty answer counts
 as absent) and replays. A KEL must validate as the prefix it was fetched for, and the index must name
 each prefix once; otherwise the sync is refused, so no answer can stand in for another KEL. With a previous view it refreshes: a KEL whose tip did not move is kept, a
 moved one is fetched as `?after=<local s>` only and must extend the local tip and pass the rule, else
@@ -352,6 +364,11 @@ against the new head and tip (five rounds at most); any refusal of the refresh s
 more sent. An answer changes nothing locally: an own action becomes history (usable as `p`, counted
 in the view) only once a later sync sees it in the server's KEL and on the chain.
 
+**Leaving.** `leave` signs and submits the leave, then reads the leaver's own history, which stays
+theirs after they are out: `Departed` when it holds the leave, its answers lost included,
+`NotLeft` when it does not, `Unconfirmed` when it could not be read (`leftGroup` asks again). The
+caller then lets the group go.
+
 | `SyncRefusal` | When |
 |---|---|
 | `KelInvalid {prefix, s, reason}` | a fetched KEL breaks the KERI rule, or holds a non-group interaction |
@@ -362,9 +379,10 @@ in the view) only once a later sync sees it in the server's KEL and on the chain
 | `NotSigner {prefix}` | no usable signing key for the view |
 | `Transport {status, detail}` | a read failed or was refused |
 
-`client/kelgroups-trivial` is a read-only group viewer over `sync` and `httpTransport`: a group id,
-then the head, the roster and the chain, or the refusal with its missing digest. It holds no key;
-signing and key custody are not part of it.
+`client/kelgroups-trivial` is a read-only group viewer over `sync` and `httpTransport`: a member's
+identifier and current key, which only sign the server's challenge and stay in the page's memory,
+and a group id; then the head, the roster and the chain, or the refusal with its missing digest. It
+signs no action; key custody is not part of it.
 
 Not established by replay: a server that serves a consistent stale snapshot (an old head with the
 KELs cut after it) cannot be told from an honest one. The client verifies each event over the bytes
@@ -446,8 +464,10 @@ answer after the server received the request.
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |
-| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` against the real server |
+| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` and `INV-44-READ/e2e` (who reads a group) against the real server |
 | `JwkSpec` | Key export and import as JWK |
+| `ReaderSpec` | `INV-44-SIGNIN/unit`: what a reader signs, and when it signs in again |
+| `LeaveSpec` | `INV-44-LEAVE/unit`: a leave confirmed from the leaver's own history |
 
 ## CI
 

@@ -88,7 +88,7 @@ withIndex :: Aff Response -> Transport -> Transport
 withIndex r t = t { getIndex = \_ -> r }
 
 withKel :: String -> Aff Response -> Transport -> Transport
-withKel p r t = t { getKel = \q after -> if q == p then r else t.getKel q after }
+withKel p r t = t { getKel = \g q after -> if q == p then r else t.getKel g q after }
 
 withPost :: Response -> Transport -> Transport
 withPost r t = t { postAction = \_ -> pure r }
@@ -303,7 +303,7 @@ checks =
           let tr = fakeTransport f
           emptyB <- sync (withKel t.b (pure { status: 200, body: "[]" }) tr) w.group Nothing
           emptyA <- sync (withKel t.a (pure { status: 200, body: "[]" }) tr) w.group Nothing
-          swapped <- sync (withKel t.b (tr.getKel t.c Nothing) tr) w.group Nothing
+          swapped <- sync (withKel t.b (tr.getKel w.group t.c Nothing) tr) w.group Nothing
           v0 <- sync tr w.group Nothing
           case v0 of
             Right view -> do

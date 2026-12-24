@@ -28,7 +28,7 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   re-checked when the database is opened
 - **Lean 4 model** — `lean/KelGroups/Sovereign`, generic KERI types from
   [keri-lean](https://github.com/paolino/keri-lean)
-- **PureScript client** — fetches every member KEL of a group, validates each
+- **PureScript client** — signs in as a member, fetches every KEL of the group, validates each
   locally, replays the group and signs only against a refusal-free view;
   a read-only Halogen group viewer; built on [keri-purs](https://github.com/paolino/keri-purs)
 

@@ -23,9 +23,10 @@ import Effect.Exception (error)
 import Effect.Ref as Ref
 import FFI.Fetch as Fetch
 import KelGroups.Client.Api (httpTransport, systemClock)
+import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
 import KelGroups.Client.Group (GroupView, Payload(..), Signer, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
-import KelGroups.Client.Sync (Submission(..), act, sync)
+import KelGroups.Client.Sync (Departure(..), Submission(..), Transport, act, leave, sync)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
@@ -130,222 +131,311 @@ signer p w = case signerOf p w of
   Nothing -> fail "no signer key"
 
 -- --------------------------------------------------------
+-- Reading
+-- --------------------------------------------------------
+
+-- | The transport of the member who signs as this identity.
+asReader :: String -> String -> World -> Aff Transport
+asReader base p w = do
+  s <- signer p w
+  httpTransport <$> liftEffect (newReader base s)
+
+-- | The status a sync was refused with, 200 when it was not.
+statusOf :: Either SyncRefusal GroupView -> Int
+statusOf = case _ of
+  Right _ -> 200
+  Left (Transport r) -> r.status
+  Left _ -> 0
+
+-- --------------------------------------------------------
 -- Checks
 -- --------------------------------------------------------
 
 checks :: String -> Array (Aff Boolean)
 checks base =
-  let
-    http = httpTransport base
-  in
-    [ check "INV-41-SAME/e2e"
-        "two clients syncing one group, KELs fetched in different orders, see the equal view"
-        [ effectful "a group with membership changes and rotations" do
-            t <- serverTeam base
-            w <-
-              serverAct base t.b (IApp (fromString "b1")) t.world
-                >>= serverRotate base t.c
-                >>= serverAct base t.a (IAdd t.c)
-                >>= serverAct base t.c (IApp (fromString "c1"))
-                >>= serverRotate base t.a
-                >>= serverAct base t.a (IGrant t.b)
-                >>= serverAct base t.b (IRemove t.c)
-            callsOne <- newCalls
-            callsTwo <- newCalls
-            one <- sync (recording callsOne http) w.group Nothing
-            two <- sync (recording callsTwo (reverseIndex http)) w.group Nothing
-            stale <- sync http w.group Nothing
-            orderOne <- map fst <$> kelCalls callsOne
-            orderTwo <- map fst <$> kelCalls callsTwo
-            pure
-              [ Tuple "the two clients fetched the KELs in different orders"
-                  ( Tuple (Array.length orderOne >= 3) (Tuple (orderTwo == Array.reverse orderOne) (orderTwo /= orderOne))
-                      === Tuple true (Tuple true true)
-                  )
-              , Tuple "equal views" (bothViews one two)
-              , Tuple "the scenario's view" (matches w one)
-              , Tuple "a second instance" (bothViews stale one)
-              ]
-        , effectful "a view refreshed from an earlier sync equals a fresh one" do
-            t <- serverTeam base
-            early <- sync http t.world.group Nothing >>= viewOf
-            w <-
-              serverAct base t.b (IApp (fromString "b1")) t.world
-                >>= serverRotate base t.b
-                >>= serverAct base t.a (IAdd t.c)
-            refreshed <- sync http w.group (Just early)
-            fresh <- sync (reverseIndex http) w.group Nothing
-            pure [ Tuple "refreshed = fresh" (bothViews refreshed fresh), Tuple "the scenario's view" (matches w fresh) ]
-        , effectful "a real KEL answered for another index entry is refused, in either index order" do
-            t <- serverTeam base
-            w <- serverAct base t.b (IApp (fromString "b1")) t.world
-            let
-              substituted = http { getKel = \p after -> if p == t.b then http.getKel t.a after else http.getKel p after }
-              mismatch = Left (KelInvalid { prefix: t.b, s: 0, reason: "prefixMismatch" })
-            one <- sync substituted w.group Nothing
-            two <- sync (reverseIndex substituted) w.group Nothing
-            pure
-              [ Tuple "index order" (map (const unit) one === mismatch)
-              , Tuple "reversed index order" (map (const unit) two === mismatch)
-              ]
-        ]
-    , check "INV-41-GAP/e2e"
-        "an event removed from a real KEL answer or a KEL omitted from the real index is a Gap; nothing is sent"
-        [ effectful "(a) interior action removed from its member KEL" do
-            t <- serverTeam base
-            before <- sync http t.world.group Nothing >>= viewOf
-            w1 <- serverAct base t.b (IApp (fromString "x")) t.world
-            let x = w1.head
-            w <- serverAct base t.a (IApp (fromString "y")) w1
-            fresh <- newCalls
-            r1 <- sync (recording fresh (dropEvent x http)) w.group Nothing
-            p1 <- posts fresh
-            stale <- newCalls
-            sa <- signer t.a w
-            r2 <- act systemClock (recording stale (dropEvent x http)) sa before (App (fromString "z"))
-            p2 <- posts stale
-            pure
-              [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
-              , Tuple "fresh sync: nothing sent" (Array.length p1 === 0)
-              , Tuple "re-sign after a 409: Gap" (map (const unit) r2 === Left (Gap { missing: x }))
-              , Tuple "re-sign after a 409: only the first post sent" (Array.length p2 === 1)
-              ]
-        , effectful "(b) KEL of the signer of an interior action omitted from the index" do
-            t <- serverTeam base
-            before <- sync http t.world.group Nothing >>= viewOf
-            w1 <- serverAct base t.b (IApp (fromString "x")) t.world
-            let x = w1.head
-            w <- serverAct base t.a (IApp (fromString "y")) w1
-            fresh <- newCalls
-            r1 <- sync (recording fresh (omitPrefix t.b http)) w.group Nothing
-            p1 <- posts fresh
-            stale <- newCalls
-            sa <- signer t.a w
-            r2 <- act systemClock (recording stale (omitPrefix t.b http)) sa before (App (fromString "z"))
-            p2 <- posts stale
-            pure
-              [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
-              , Tuple "fresh sync: nothing sent" (Array.length p1 === 0)
-              , Tuple "re-sign after a 409: Gap" (map (const unit) r2 === Left (Gap { missing: x }))
-              , Tuple "re-sign after a 409: only the first post sent" (Array.length p2 === 1)
-              ]
-        ]
-    , check "INV-41-RETRY/e2e"
-        "a lost answer is resent with identical bytes, admitted once, and both clients agree"
-        [ effectful "first answer lost after the server admitted" do
-            t <- serverTeam base
-            view <- sync http t.world.group Nothing >>= viewOf
-            sa <- signer t.a t.world
-            lose <- liftEffect (Ref.new 1)
-            calls <- newCalls
-            r <- act systemClock (recording calls (losing lose http)) sa view (App (fromString "retry"))
-            sent <- posts calls
-            let d = maybe' "" (map postedDigest (Array.head sent))
-            one <- sync http t.world.group Nothing >>= viewOf
-            two <- sync (reverseIndex http) t.world.group Nothing >>= viewOf
-            pure
-              [ Tuple "two identical posts" (Tuple (Array.length sent) (Array.length (Array.nub sent)) === Tuple 2 1)
-              , Tuple "the resend answered as the admission"
-                  (map admittedHead r === Right d)
-              , Tuple "on the chain exactly once" (occurrences d one === 1)
-              , Tuple "it is the head" (headOf one === d)
-              , Tuple "both clients agree" (one === two)
-              ]
-        ]
-    , check "INV-41-RACE/e2e"
-        "the loser of a race fetches only new suffixes of moved KELs, re-signs and is admitted"
-        [ effectful "two members sign against one head" do
-            t <- serverTeam base
-            va <- sync http t.world.group Nothing >>= viewOf
-            vb <- sync http t.world.group Nothing >>= viewOf
-            sa <- signer t.a t.world
-            sb <- signer t.b t.world
-            ra <- act systemClock http sa va (App (fromString "a wins"))
-            calls <- newCalls
-            rb <- act systemClock (recording calls http) sb vb (App (fromString "b re-signs"))
-            sent <- posts calls
-            fetched <- kelCalls calls
-            one <- sync http t.world.group Nothing >>= viewOf
-            two <- sync (reverseIndex http) t.world.group Nothing >>= viewOf
-            let
-              da = either' "" admittedHead ra
-              db = either' "" admittedHead rb
-            pure
-              [ Tuple "the winner admitted" (map isAdmitted ra === Right true)
-              , Tuple "the loser admitted after re-signing"
-                  (Tuple (map isAdmitted rb) (Array.length (Array.nub sent)) === Tuple (Right true) 2)
-              , Tuple "only the moved KEL fetched, only its suffix"
-                  (fetched === [ Tuple t.a (Just (snIn t.a vb)) ])
-              , Tuple "both on the chain, the loser last"
-                  (Array.takeEnd 2 (chainDigests one) === [ da, db ])
-              , Tuple "final views equal" (one === two)
-              ]
-        ]
-    , check "exact-bytes/e2e"
-        "integers past 2^53 and application keys like numbers are read and signed as the server writes them"
-        [ effectful "a group with such settings, and such application data" do
-            now <- liftEffect systemClock
-            a <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
-            sa <- case Array.head a.current.pairs of
-              Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
-              Nothing -> fail "no key"
-            case Array.head a.events of
-              Just icp -> postTo base "/kel" icp >>= admitted "inception"
-              Nothing -> fail "no inception"
-            let
-              Tuple genesis _ = interactText [ genesisText now beyond ] a
-              g = digestOf genesis
-            postTo base "/actions" genesis >>= admitted "genesis"
-            v0 <- sync http g Nothing >>= viewOf
-            calls <- newCalls
-            r <- act systemClock (recording calls http) sa v0 (App appData)
-            sent <- posts calls
-            v1 <- sync http g (Just v0) >>= viewOf
-            pure
-              [ Tuple "the server admits the client's bytes" (map isAdmitted r === Right true)
-              , Tuple "sent in the server's key order"
-                  (map (contains (Pattern serverOrder)) sent === [ true ])
-              , Tuple "and the client replays them" (Array.length (chainDigests v1) === 2)
-              ]
-        ]
-    , check "INV-41-OWN/e2e"
-        "an own action is history only once a sync sees it; until then the next p is the validated tip"
-        [ effectful "after a 200 and after lost answers" do
-            t <- serverTeam base
-            now <- liftEffect systemClock
-            v0 <- sync http t.world.group Nothing >>= viewOf
-            sa <- signer t.a t.world
-            r1 <- act systemClock http sa v0 (App (fromString "one"))
-            let
-              d1 = either' "" admittedHead r1
-              next0 = signAction sa now v0 (App (fromString "next"))
-            v1 <- sync http t.world.group (Just v0) >>= viewOf
-            lose <- liftEffect (Ref.new 3)
-            calls <- newCalls
-            r2 <- act systemClock (recording calls (losing lose http)) sa v1 (App (fromString "lost"))
-            sent <- posts calls
-            let
-              d2 = maybe' "" (map postedDigest (Array.head sent))
-              next1 = signAction sa now v1 (App (fromString "next"))
-            v2 <- sync http t.world.group (Just v1) >>= viewOf
-            pure
-              [ Tuple "after a 200 the next p is the validated tip, not the answered action"
-                  (Tuple (map priorOf next0) (occurrences d1 v0) === Tuple (Right (tipOf t.a v0)) 0)
-              , Tuple "a sync that sees it makes it history"
-                  (Tuple (tipOf t.a v1) (occurrences d1 v1) === Tuple d1 1)
-              , Tuple "after lost answers: unanswered, the next p is the validated tip"
-                  (Tuple r2 (map priorOf next1) === Tuple (Right Unanswered) (Right d1))
-              , Tuple "a sync that sees the lost one makes it history"
-                  (Tuple (tipOf t.a v2) (occurrences d2 v2) === Tuple d2 1)
-              ]
-        ]
-    ]
+  [ check "INV-41-SAME/e2e"
+      "two clients syncing one group, KELs fetched in different orders, see the equal view"
+      [ effectful "a group with membership changes and rotations" do
+          t <- serverTeam base
+          w <-
+            serverAct base t.b (IApp (fromString "b1")) t.world
+              >>= serverRotate base t.c
+              >>= serverAct base t.a (IAdd t.c)
+              >>= serverAct base t.c (IApp (fromString "c1"))
+              >>= serverRotate base t.a
+              >>= serverAct base t.a (IGrant t.b)
+              >>= serverAct base t.b (IRemove t.c)
+          http <- asReader base t.a w
+          callsOne <- newCalls
+          callsTwo <- newCalls
+          one <- sync (recording callsOne http) w.group Nothing
+          two <- sync (recording callsTwo (reverseIndex http)) w.group Nothing
+          stale <- sync http w.group Nothing
+          orderOne <- map fst <$> kelCalls callsOne
+          orderTwo <- map fst <$> kelCalls callsTwo
+          pure
+            [ Tuple "the two clients fetched the KELs in different orders"
+                ( Tuple (Array.length orderOne >= 3) (Tuple (orderTwo == Array.reverse orderOne) (orderTwo /= orderOne))
+                    === Tuple true (Tuple true true)
+                )
+            , Tuple "equal views" (bothViews one two)
+            , Tuple "the scenario's view" (matches w one)
+            , Tuple "a second instance" (bothViews stale one)
+            ]
+      , effectful "a view refreshed from an earlier sync equals a fresh one" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          early <- sync http t.world.group Nothing >>= viewOf
+          w <-
+            serverAct base t.b (IApp (fromString "b1")) t.world
+              >>= serverRotate base t.b
+              >>= serverAct base t.a (IAdd t.c)
+          refreshed <- sync http w.group (Just early)
+          fresh <- sync (reverseIndex http) w.group Nothing
+          pure [ Tuple "refreshed = fresh" (bothViews refreshed fresh), Tuple "the scenario's view" (matches w fresh) ]
+      , effectful "a real KEL answered for another index entry is refused, in either index order" do
+          t <- serverTeam base
+          w <- serverAct base t.b (IApp (fromString "b1")) t.world
+          http <- asReader base t.a w
+          let
+            substituted = http { getKel = \g p after -> if p == t.b then http.getKel g t.a after else http.getKel g p after }
+            mismatch = Left (KelInvalid { prefix: t.b, s: 0, reason: "prefixMismatch" })
+          one <- sync substituted w.group Nothing
+          two <- sync (reverseIndex substituted) w.group Nothing
+          pure
+            [ Tuple "index order" (map (const unit) one === mismatch)
+            , Tuple "reversed index order" (map (const unit) two === mismatch)
+            ]
+      ]
+  , check "INV-41-GAP/e2e"
+      "an event removed from a real KEL answer or a KEL omitted from the real index is a Gap; nothing is sent"
+      [ effectful "(a) interior action removed from its member KEL" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          before <- sync http t.world.group Nothing >>= viewOf
+          w1 <- serverAct base t.b (IApp (fromString "x")) t.world
+          let x = w1.head
+          w <- serverAct base t.a (IApp (fromString "y")) w1
+          fresh <- newCalls
+          r1 <- sync (recording fresh (dropEvent x http)) w.group Nothing
+          p1 <- posts fresh
+          stale <- newCalls
+          sa <- signer t.a w
+          r2 <- act systemClock (recording stale (dropEvent x http)) sa before (App (fromString "z"))
+          p2 <- posts stale
+          pure
+            [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
+            , Tuple "fresh sync: nothing sent" (Array.length p1 === 0)
+            , Tuple "re-sign after a 409: Gap" (map (const unit) r2 === Left (Gap { missing: x }))
+            , Tuple "re-sign after a 409: only the first post sent" (Array.length p2 === 1)
+            ]
+      , effectful "(b) KEL of the signer of an interior action omitted from the index" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          before <- sync http t.world.group Nothing >>= viewOf
+          w1 <- serverAct base t.b (IApp (fromString "x")) t.world
+          let x = w1.head
+          w <- serverAct base t.a (IApp (fromString "y")) w1
+          fresh <- newCalls
+          r1 <- sync (recording fresh (omitPrefix t.b http)) w.group Nothing
+          p1 <- posts fresh
+          stale <- newCalls
+          sa <- signer t.a w
+          r2 <- act systemClock (recording stale (omitPrefix t.b http)) sa before (App (fromString "z"))
+          p2 <- posts stale
+          pure
+            [ Tuple "fresh sync: Gap" (map (const unit) r1 === Left (Gap { missing: x }))
+            , Tuple "fresh sync: nothing sent" (Array.length p1 === 0)
+            , Tuple "re-sign after a 409: Gap" (map (const unit) r2 === Left (Gap { missing: x }))
+            , Tuple "re-sign after a 409: only the first post sent" (Array.length p2 === 1)
+            ]
+      ]
+  , check "INV-41-RETRY/e2e"
+      "a lost answer is resent with identical bytes, admitted once, and both clients agree"
+      [ effectful "first answer lost after the server admitted" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          view <- sync http t.world.group Nothing >>= viewOf
+          sa <- signer t.a t.world
+          lose <- liftEffect (Ref.new 1)
+          calls <- newCalls
+          r <- act systemClock (recording calls (losing lose http)) sa view (App (fromString "retry"))
+          sent <- posts calls
+          let d = maybe' "" (map postedDigest (Array.head sent))
+          one <- sync http t.world.group Nothing >>= viewOf
+          two <- sync (reverseIndex http) t.world.group Nothing >>= viewOf
+          pure
+            [ Tuple "two identical posts" (Tuple (Array.length sent) (Array.length (Array.nub sent)) === Tuple 2 1)
+            , Tuple "the resend answered as the admission"
+                (map admittedHead r === Right d)
+            , Tuple "on the chain exactly once" (occurrences d one === 1)
+            , Tuple "it is the head" (headOf one === d)
+            , Tuple "both clients agree" (one === two)
+            ]
+      ]
+  , check "INV-41-RACE/e2e"
+      "the loser of a race fetches only new suffixes of moved KELs, re-signs and is admitted"
+      [ effectful "two members sign against one head" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          va <- sync http t.world.group Nothing >>= viewOf
+          vb <- sync http t.world.group Nothing >>= viewOf
+          sa <- signer t.a t.world
+          sb <- signer t.b t.world
+          ra <- act systemClock http sa va (App (fromString "a wins"))
+          calls <- newCalls
+          rb <- act systemClock (recording calls http) sb vb (App (fromString "b re-signs"))
+          sent <- posts calls
+          fetched <- kelCalls calls
+          one <- sync http t.world.group Nothing >>= viewOf
+          two <- sync (reverseIndex http) t.world.group Nothing >>= viewOf
+          let
+            da = either' "" admittedHead ra
+            db = either' "" admittedHead rb
+          pure
+            [ Tuple "the winner admitted" (map isAdmitted ra === Right true)
+            , Tuple "the loser admitted after re-signing"
+                (Tuple (map isAdmitted rb) (Array.length (Array.nub sent)) === Tuple (Right true) 2)
+            , Tuple "only the moved KEL fetched, only its suffix"
+                (fetched === [ Tuple t.a (Just (snIn t.a vb)) ])
+            , Tuple "both on the chain, the loser last"
+                (Array.takeEnd 2 (chainDigests one) === [ da, db ])
+            , Tuple "final views equal" (one === two)
+            ]
+      ]
+  , check "exact-bytes/e2e"
+      "integers past 2^53 and application keys like numbers are read and signed as the server writes them"
+      [ effectful "a group with such settings, and such application data" do
+          now <- liftEffect systemClock
+          a <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+          sa <- case Array.head a.current.pairs of
+            Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
+            Nothing -> fail "no key"
+          http <- httpTransport <$> liftEffect (newReader base sa)
+          case Array.head a.events of
+            Just icp -> postTo base "/kel" icp >>= admitted "inception"
+            Nothing -> fail "no inception"
+          let
+            Tuple genesis _ = interactText [ genesisText now beyond ] a
+            g = digestOf genesis
+          postTo base "/actions" genesis >>= admitted "genesis"
+          v0 <- sync http g Nothing >>= viewOf
+          calls <- newCalls
+          r <- act systemClock (recording calls http) sa v0 (App appData)
+          sent <- posts calls
+          v1 <- sync http g (Just v0) >>= viewOf
+          pure
+            [ Tuple "the server admits the client's bytes" (map isAdmitted r === Right true)
+            , Tuple "sent in the server's key order"
+                (map (contains (Pattern serverOrder)) sent === [ true ])
+            , Tuple "and the client replays them" (Array.length (chainDigests v1) === 2)
+            ]
+      ]
+  , check "INV-41-OWN/e2e"
+      "an own action is history only once a sync sees it; until then the next p is the validated tip"
+      [ effectful "after a 200 and after lost answers" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          now <- liftEffect systemClock
+          v0 <- sync http t.world.group Nothing >>= viewOf
+          sa <- signer t.a t.world
+          r1 <- act systemClock http sa v0 (App (fromString "one"))
+          let
+            d1 = either' "" admittedHead r1
+            next0 = signAction sa now v0 (App (fromString "next"))
+          v1 <- sync http t.world.group (Just v0) >>= viewOf
+          lose <- liftEffect (Ref.new 3)
+          calls <- newCalls
+          r2 <- act systemClock (recording calls (losing lose http)) sa v1 (App (fromString "lost"))
+          sent <- posts calls
+          let
+            d2 = maybe' "" (map postedDigest (Array.head sent))
+            next1 = signAction sa now v1 (App (fromString "next"))
+          v2 <- sync http t.world.group (Just v1) >>= viewOf
+          pure
+            [ Tuple "after a 200 the next p is the validated tip, not the answered action"
+                (Tuple (map priorOf next0) (occurrences d1 v0) === Tuple (Right (tipOf t.a v0)) 0)
+            , Tuple "a sync that sees it makes it history"
+                (Tuple (tipOf t.a v1) (occurrences d1 v1) === Tuple d1 1)
+            , Tuple "after lost answers: unanswered, the next p is the validated tip"
+                (Tuple r2 (map priorOf next1) === Tuple (Right Unanswered) (Right d1))
+            , Tuple "a sync that sees the lost one makes it history"
+                (Tuple (tipOf t.a v2) (occurrences d2 v2) === Tuple d2 1)
+            ]
+      ]
+  , check "INV-44-READ/e2e"
+      "only current members read a group, from the add to the removal or the leave, with their present key"
+      [ effectful "a stranger, of a group and of none" do
+          t <- serverTeam base
+          stranger <- asReader base t.u t.world
+          there <- sync stranger t.world.group Nothing
+          absent <- sync stranger "EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" Nothing
+          pure
+            [ Tuple "refused" (statusOf there === 403)
+            , Tuple "the same answer" (map (const unit) absent === map (const unit) there)
+            ]
+      , effectful "added and removed" do
+          t <- serverTeam base
+          tb <- asReader base t.b t.world
+          tc <- asReader base t.c t.world
+          member <- sync tb t.world.group Nothing
+          outside <- sync tc t.world.group Nothing
+          w <-
+            serverAct base t.b (IApp (fromString "b1")) t.world
+              >>= serverAct base t.a (IAdd t.c)
+              >>= serverAct base t.a (IRemove t.b)
+          removed <- sync tb w.group Nothing
+          added <- sync tc w.group Nothing
+          pure
+            [ Tuple "read as a member" (statusOf member === 200)
+            , Tuple "not before the add" (statusOf outside === 403)
+            , Tuple "not after the removal" (statusOf removed === 403)
+            , Tuple "the added member rebuilds the group, the removed one's actions included" (matches w added)
+            ]
+      , effectful "a leave whose answers are all lost" do
+          t <- serverTeam base
+          tb <- asReader base t.b t.world
+          view <- sync tb t.world.group Nothing >>= viewOf
+          sb <- signer t.b t.world
+          lose <- liftEffect (Ref.new 3)
+          r <- leave systemClock (losing lose tb) sb view
+          after <- sync tb t.world.group (Just view)
+          pure
+            [ Tuple "confirmed gone" (departed r === true)
+            , Tuple "and reads no more" (statusOf after === 403)
+            ]
+      , effectful "a replaced key" do
+          t <- serverTeam base
+          old <- asReader base t.b t.world
+          before <- sync old t.world.group Nothing
+          w <- serverRotate base t.b t.world
+          stale <- sync old w.group Nothing
+          new <- asReader base t.b w
+          fresh <- sync new w.group Nothing
+          pure
+            [ Tuple "read before" (statusOf before === 200)
+            , Tuple "the old key reads no more" (statusOf stale === 401)
+            , Tuple "the new one does" (matches w fresh)
+            ]
+      , effectful "a proof signed for another host" do
+          t <- serverTeam base
+          s <- signer t.a t.world
+          elsewhere <- httpTransport <$> liftEffect (newReaderOver fetchHttp { base, host: "127.0.0.1:1" } s)
+          r <- sync elsewhere t.world.group Nothing
+          pure [ Tuple "refused" (statusOf r === 401) ]
+      ]
+  ]
 
 -- | Two views, both produced, and equal.
 bothViews :: Either SyncRefusal GroupView -> Either SyncRefusal GroupView -> Result
 bothViews a b = case a, b of
   Right x, Right y -> x === y
   _, _ -> Failed ("no view: " <> show (map (const unit) a) <> " " <> show (map (const unit) b))
+
+departed :: Either SyncRefusal Departure -> Boolean
+departed = case _ of
+  Right (Departed _) -> true
+  _ -> false
 
 admittedHead :: Submission -> String
 admittedHead = case _ of

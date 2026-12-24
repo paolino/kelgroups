@@ -1,7 +1,9 @@
--- | A read-only group viewer: a group id is synced against the server
--- | the page came from (`KelGroups.Client.Sync`); the view shows the head,
--- | the roster and the chain, or the refusal (a gap names the missing
--- | digest). It holds no key and signs nothing.
+-- | A read-only group viewer: a member gives their identifier and current
+-- | key, and a group id is synced against the server the page came from
+-- | (`KelGroups.Client.Sync`); the view shows the head, the roster and
+-- | the chain, or the refusal (a gap names the missing digest). The key
+-- | only signs the server's challenge to read, and stays in the page's
+-- | memory; no action is signed here.
 module View.App (appComponent) where
 
 import Prelude
@@ -11,13 +13,16 @@ import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Effect.Aff.Class (class MonadAff, liftAff)
+import Effect.Class (liftEffect)
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import KelGroups.Client.Api (httpTransport)
 import KelGroups.Client.Group (GroupView, viewRecord, Mutation(..), Payload(..), Roster(..))
+import KelGroups.Client.Jwk (parseJwkJson)
 import KelGroups.Client.Kel (SyncRefusal(..))
+import KelGroups.Client.Reader (Reader, newReader)
 import KelGroups.Client.Sync (sync)
 
 data Status
@@ -25,16 +30,25 @@ data Status
   | Syncing
   | Synced GroupView
   | Refused SyncRefusal
+  | BadKey String
 
-type State = { group :: String, status :: Status }
+type State =
+  { group :: String
+  , identifier :: String
+  , key :: String
+  , reader :: Maybe Reader
+  , status :: Status
+  }
 
 data Action
   = SetGroup String
+  | SetIdentifier String
+  | SetKey String
   | Sync
 
 appComponent :: forall q i o m. MonadAff m => H.Component q i o m
 appComponent = H.mkComponent
-  { initialState: const { group: "", status: Idle }
+  { initialState: const { group: "", identifier: "", key: "", reader: Nothing, status: Idle }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction }
   }
@@ -42,14 +56,26 @@ appComponent = H.mkComponent
 handleAction :: forall o m. MonadAff m => Action -> H.HalogenM State Action () o m Unit
 handleAction = case _ of
   SetGroup g -> H.modify_ _ { group = String.trim g }
+  -- another identity or key is another reader, who has seen nothing
+  SetIdentifier i -> H.modify_ _ { identifier = String.trim i, reader = Nothing, status = Idle }
+  SetKey k -> H.modify_ _ { key = String.trim k, reader = Nothing, status = Idle }
   Sync -> do
     st <- H.get
     previous <- pure case st.status of
       Synced v | sameGroup st.group v -> Just v
       _ -> Nothing
-    H.modify_ _ { status = Syncing }
-    r <- liftAff (sync (httpTransport "") st.group previous)
-    H.modify_ _ { status = either' Refused Synced r }
+    signedIn <- case st.reader of
+      Just r -> pure (Right r)
+      Nothing -> case parseJwkJson st.key of
+        Left e -> pure (Left e)
+        Right kp -> Right <$> liftEffect
+          (newReader "" { prefix: st.identifier, secretKey: kp.secretKey })
+    case signedIn of
+      Left e -> H.modify_ _ { status = BadKey e }
+      Right r -> do
+        H.modify_ _ { reader = Just r, status = Syncing }
+        synced <- liftAff (sync (httpTransport r) st.group previous)
+        H.modify_ _ { status = either' Refused Synced synced }
   where
   sameGroup g v = (viewRecord v).group == g
   either' f s = case _ of
@@ -61,20 +87,36 @@ render st = HH.div [ HP.class_ (HH.ClassName "app") ]
   [ HH.div [ HP.class_ (HH.ClassName "header") ] [ HH.h1_ [ HH.text "kelgroups" ] ]
   , HH.div [ HP.class_ (HH.ClassName "form") ]
       [ HH.input
+          [ HP.placeholder "your identifier"
+          , HP.value st.identifier
+          , HE.onValueInput SetIdentifier
+          ]
+      , HH.input
+          [ HP.type_ HP.InputPassword
+          , HP.placeholder "your current key (JWK)"
+          , HP.value st.key
+          , HE.onValueInput SetKey
+          ]
+      , HH.input
           [ HP.placeholder "group id"
           , HP.value st.group
           , HE.onValueInput SetGroup
           ]
       , HH.button
-          [ HE.onClick (const Sync), HP.disabled (st.group == "") ]
+          [ HE.onClick (const Sync)
+          , HP.disabled (st.group == "" || st.identifier == "" || st.key == "")
+          ]
           [ HH.text "Sync" ]
       ]
   , case st.status of
       Idle -> HH.text ""
       Syncing -> HH.p_ [ HH.text "Syncing…" ]
-      Refused r -> HH.div [ HP.class_ (HH.ClassName "error-bar") ] [ HH.text (refusal r) ]
+      Refused r -> problem (refusal r)
+      BadKey e -> problem ("Key not readable: " <> e)
       Synced v -> view v
   ]
+  where
+  problem message = HH.div [ HP.class_ (HH.ClassName "error-bar") ] [ HH.text message ]
 
 view :: forall w i. GroupView -> HH.HTML w i
 view gv =

@@ -6,6 +6,9 @@
 -- | kept, a moved one is extended by `?after=<local s>` only and must
 -- | chain onto the local tip (else `HistoryRewritten`), a new prefix is
 -- | fetched whole; validated history is never re-fetched or rewritten.
+-- | KELs of a group are read as the group shows them. `leave` confirms a
+-- | leave from the leaver's own history, which stays theirs to read.
+-- |
 -- | A KEL fetched for an index entry must validate as that prefix, and the
 -- | index must name each prefix once; otherwise the sync is refused, so no
 -- | answer can stand in for a held or another fetched KEL.
@@ -21,9 +24,12 @@ module KelGroups.Client.Sync
   ( Response
   , Transport
   , Submission(..)
+  , Departure(..)
   , sync
   , submit
   , act
+  , leave
+  , leftGroup
   ) where
 
 import Prelude
@@ -38,7 +44,7 @@ import Data.Int as Int
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
-import Data.Tuple (Tuple(..))
+import Data.Tuple (Tuple(..), snd)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect)
@@ -47,23 +53,26 @@ import Foreign.Object as Object
 import KelGroups.Client.Group
   ( GroupId
   , GroupView
-  , Payload
+  , Payload(..)
   , Signer
   , replayGroup
   , signAction
   , viewRecord
   )
 import KelGroups.Client.Kel
-  ( Prefix
+  ( Digest
+  , Prefix
   , SyncRefusal(..)
   , decodeSignedEvent
   , encodeSignedEvent
   , extendKel
+  , kelEvents
   , kelPrefix
   , kelSn
   , kelTip
   , validateKel
   )
+import Keri.Event (eventDigest)
 import Keri.Kel (SignedEvent)
 
 -- | An HTTP answer: status and body.
@@ -73,7 +82,8 @@ type Response = { status :: Int, body :: String }
 -- | is an error of the `Aff`.
 type Transport =
   { getIndex :: GroupId -> Aff Response
-  , getKel :: Prefix -> Maybe Int -> Aff Response
+  , getKel :: GroupId -> Prefix -> Maybe Int -> Aff Response
+  , getOwnKel :: Prefix -> Aff Response
   , postAction :: String -> Aff Response
   }
 
@@ -113,14 +123,14 @@ sync t g previous = do
     Just local
       | kelTip local == tip -> pure (Right (Just (Tuple prefix local)))
       | otherwise -> do
-          r <- fetch (t.getKel prefix (Just (kelSn local)))
+          r <- fetch (t.getKel g prefix (Just (kelSn local)))
           pure do
             body <- r
             events <- either' (\_ -> Left (HistoryRewritten { prefix, s: kelSn local + 1 })) (decodeEvents body)
             kel <- extendKel local events
             pure (Just (Tuple prefix kel))
     Nothing -> do
-      r <- fetch (t.getKel prefix Nothing)
+      r <- fetch (t.getKel g prefix Nothing)
       pure do
         body <- r
         events <- either'
@@ -223,7 +233,17 @@ act
   -> GroupView
   -> Payload
   -> Aff (Either SyncRefusal Submission)
-act clock t s view0 p = go 5 view0
+act clock t s view p = map snd <$> actSigned clock t s view p
+
+-- | `act`, with the event the last outcome is of.
+actSigned
+  :: Effect BigInt
+  -> Transport
+  -> Signer
+  -> GroupView
+  -> Payload
+  -> Aff (Either SyncRefusal (Tuple SignedEvent Submission))
+actSigned clock t s view0 p = go 5 view0
   where
   go n view = do
     now <- liftEffect clock
@@ -238,4 +258,56 @@ act clock t s view0 p = go 5 view0
                 case r of
                   Left refusal -> pure (Left refusal)
                   Right view' -> go (n - 1) view'
-          _ -> pure (Right outcome)
+          _ -> pure (Right (Tuple se outcome))
+
+-- | What a leave came to.
+data Departure
+  = Departed { digest :: Digest }
+  -- ^ the leave is in the leaver's history: they are out of the group
+  | NotLeft Submission
+  -- ^ the leaver's history does not hold it: they are still in
+  | Unconfirmed { digest :: Digest, why :: SyncRefusal }
+
+-- ^ their history could not be read; ask `leftGroup` again
+
+derive instance eqDeparture :: Eq Departure
+
+instance showDeparture :: Show Departure where
+  show = case _ of
+    Departed d -> "Departed " <> show d
+    NotLeft s -> "NotLeft " <> show s
+    Unconfirmed u -> "Unconfirmed " <> show u.digest <> " " <> show u.why
+
+-- | Leave the group. Once out, its member reads it no more, so whether
+-- | the leave was taken, its answer lost included, is read from their own
+-- | history; then the group can be let go of.
+leave
+  :: Effect BigInt
+  -> Transport
+  -> Signer
+  -> GroupView
+  -> Aff (Either SyncRefusal Departure)
+leave clock t s view = actSigned clock t s view Leave >>= case _ of
+  Left r -> pure (Left r)
+  Right (Tuple _ outcome@(Refused _)) -> pure (Right (NotLeft outcome))
+  Right (Tuple se outcome) -> do
+    let digest = eventDigest se.event
+    confirmed <- leftGroup t s.prefix digest
+    pure $ Right case confirmed of
+      Right true -> Departed { digest }
+      Right false -> NotLeft outcome
+      Left why -> Unconfirmed { digest, why }
+
+-- | Whether the event of this digest is in the identity's own history.
+leftGroup :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
+leftGroup t prefix digest = do
+  r <- fetch (t.getOwnKel prefix)
+  pure do
+    body <- r
+    events <- either'
+      (\e -> Left (KelInvalid { prefix, s: 0, reason: "notDecodable: " <> e }))
+      (decodeEvents body)
+    kel <- validateKel events
+    unless (kelPrefix kel == prefix)
+      $ Left (KelInvalid { prefix, s: 0, reason: "prefixMismatch" })
+    pure (Array.any (\se -> eventDigest se.event == digest) (kelEvents kel))

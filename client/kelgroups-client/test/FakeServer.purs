@@ -83,7 +83,7 @@ fakeTransport f =
               )
               (Map.toUnfoldable s.kels)
           ]
-  , getKel: \p after -> liftEffect do
+  , getKel: \_ p after -> liftEffect do
       Ref.modify_ (\s -> s { kelCalls = Array.snoc s.kelCalls (Tuple p after) }) f
       s <- Ref.read f
       pure case Map.lookup p s.kels of
@@ -95,6 +95,11 @@ fakeTransport f =
               Nothing -> true
           in
             ok ("[" <> joinWith "," (map encodeSignedEvent (Array.filter keep es)) <> "]")
+  , getOwnKel: \p -> liftEffect do
+      s <- Ref.read f
+      pure case Map.lookup p s.kels of
+        Nothing -> { status: 404, body: "{\"error\":\"unhosted\"}" }
+        Just es -> ok ("[" <> joinWith "," (map encodeSignedEvent es) <> "]")
   , postAction: \body -> do
       r <- liftEffect do
         Ref.modify_ (\s -> s { posts = Array.snoc s.posts body }) f
