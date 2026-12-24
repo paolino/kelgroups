@@ -50,12 +50,13 @@ import Test.Hspec hiding (after, before)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
 
-alice, bob, carol, dave, erin :: Text
+alice, bob, carol, dave, erin, frank :: Text
 alice = "alice"
 bob = "bob"
 carol = "carol"
 dave = "dave"
 erin = "erin"
+frank = "frank"
 
 cfg :: Integer -> Integer -> Config
 cfg s w = Config s w (MoreThan 1 2)
@@ -363,6 +364,37 @@ scenarios = do
                     ]
                 )
                 `shouldBe` Right [bob, alice]
+
+    describe "a proposal judged against the admins of the moment" $ do
+        let revoking i x =
+                [ propose 31 alice i (Revoke x)
+                , approve 31 bob i
+                , approve 31 carol i
+                ]
+            dwindling =
+                run 1 (founded 1 (five month <> [add 0 alice frank])) $
+                    [ sign 25 alice
+                    , sign 25 bob
+                    , sign 25 carol
+                    , propose 31 alice "5" (Remove frank)
+                    , approve 31 bob "5"
+                    ]
+                        <> revoking "6" dave
+                        <> revoking "7" erin
+                        <> revoking "8" carol
+        it "does not wait while one of three present approves" $
+            dues dwindling
+                `shouldBe` Right [Nothing, Just 39, Just 39, Just 39]
+        it "cannot be stopped by the target signing" $
+            membersOf (run 1 dwindling [sign 32 frank, sign 38 frank])
+                `shouldBe` Right [frank, erin, dave, carol, bob, alice]
+        it "passes once the admins are two" $ do
+            let after39 = run 1 dwindling [sign 39 alice]
+            membersOf after39
+                `shouldBe` Right [erin, dave, carol, bob, alice]
+            adminsOf after39 `shouldBe` Right [bob, alice]
+            refusal 1 dwindling (sign 39 frank)
+                `shouldBe` Just NotAMember
 
     describe "settings changed by vote" $ do
         let trio = founded 1 (three month)
@@ -922,17 +954,19 @@ rescue m g = do
         (Right (t2, g2))
         (filter (/= m) (members (groupRoster g2)))
 
--- | Is a removal of this member already waiting out its deadline?
+{- | Is a removal of this member open, waiting or not? One that is not
+waiting yet can still pass, when other changes leave fewer admins.
+-}
 underRemoval :: Text -> Group -> Bool
 underRemoval m g =
     or
         [ x == m
-        | Proposal{mutation = Remove x, due = Just _} <- proposals g
+        | Proposal{mutation = Remove x} <- proposals g
         ]
 
 properties :: Spec
 properties = modifyMaxSuccess (const 2000) $ do
-    prop "any member not under a waiting removal can rescue it" $
+    prop "any member with no removal of them open can rescue it" $
         forAll genReachable $ \g ->
             let candidates =
                     filter (not . (`underRemoval` g)) $

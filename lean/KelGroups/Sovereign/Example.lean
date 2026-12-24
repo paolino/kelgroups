@@ -589,6 +589,33 @@ def retuned : Option Group :=
   [⟨1204, .configured, ⟨all₃, all₃, [bob, alice]⟩, ⟨all₃, all₃, [bob, alice]⟩, .atLeast 1 2⟩,
    ⟨1205, .cameBack carol, ⟨all₃, all₃, [bob, alice]⟩, ⟨all₃, all₃, all₃⟩, .atLeast 1 2⟩]
 
+/-! ### A proposal is judged against the admins of the moment
+
+Five admins and Frank, a plain member; Dave and Erin are silent. Alice and
+Bob approve removing Frank, one of the three present, so nothing waits. Then
+the revocations of Dave, Erin and Carol start to wait. When they pass, the
+admins are Bob and Alice, one approval is a majority of all of them, and
+Frank is removed at the same instant. -/
+
+def frank : Ident := 6
+
+def shrinking : Option Group :=
+  run 1 (founded 1 (five month ++ [add 0 alice frank]))
+    [sign 25 alice, sign 25 bob, sign 25 carol,
+     propose 31 alice 5 (.remove frank), approve 31 bob 5,
+     propose 31 alice 6 (.revoke dave), approve 31 bob 6, approve 31 carol 6,
+     propose 31 alice 7 (.revoke erin), approve 31 bob 7, approve 31 carol 7,
+     propose 31 alice 8 (.revoke carol), approve 31 bob 8, approve 31 carol 8]
+
+#guard dues shrinking == some [none, some 39, some 39, some 39]
+-- Frank is under no waiting removal, and signing does not stop it.
+#guard members (run 1 shrinking [sign 32 frank, sign 38 frank])
+  == some [frank, erin, dave, carol, bob, alice]
+#guard members (run 1 shrinking [sign 39 alice])
+  == some [erin, dave, carol, bob, alice]
+#guard admins (run 1 shrinking [sign 39 alice]) == some [bob, alice]
+#guard refused 1 shrinking (sign 39 frank)
+
 end Scenario
 
 end KelGroups.Sovereign
