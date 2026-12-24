@@ -167,7 +167,6 @@ rotationOf pfx sn prior cur next =
             , rcSigningThreshold = ksThreshold cur
             , rcNextKeys = map commitment (ksPairs next)
             , rcNextThreshold = ksThreshold next
-            , rcConfig = []
             , rcAnchors = []
             }
 

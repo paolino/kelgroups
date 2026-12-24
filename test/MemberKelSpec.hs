@@ -463,7 +463,7 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                 rotAltered =
                     resaid $
                         mapRotation
-                            (\RotationData{..} -> RotationData{config = ["x"], ..})
+                            (\RotationData{..} -> RotationData{anchors = [String "x"], ..})
                             rotEvt
             in  conjoin
                     [ accepted (host (withSigs good))

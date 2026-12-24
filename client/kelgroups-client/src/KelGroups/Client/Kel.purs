@@ -530,7 +530,7 @@ interaction c =
 -- | Decode the wire form of a signed event,
 -- | `{"event": <KERI event>, "signatures": [{"index": i, "signature": s}]}`,
 -- | accepting only the labels keri-hs serializes for each kind, `s` in
--- | canonical hexadecimal and the thresholds in canonical decimal.
+-- | canonical hexadecimal, and so the thresholds.
 decodeSignedEvent :: Exact -> Either String SignedEvent
 decodeSignedEvent json = do
   o <- object "signed event" json
@@ -557,7 +557,6 @@ decodeEvent json = do
     str k = field o k >>= string k
     strs k = field o k >>= array k >>= traverse (string k)
     hex k = str k >>= \v -> note (k <> ": not canonical hexadecimal") (canonicalHex v)
-    dec k = str k >>= \v -> note (k <> ": not canonical decimal") (canonicalDec v)
     anchorsOf = field o "a" >>= array "a" <#> map (fromString <<< exactRaw)
   case t of
     "icp" -> do
@@ -566,34 +565,33 @@ decodeEvent json = do
       digest <- str "d"
       prefix <- str "i"
       sequenceNumber <- hex "s"
-      signingThreshold <- dec "kt"
+      signingThreshold <- hex "kt"
       keys <- strs "k"
-      nextThreshold <- dec "nt"
+      nextThreshold <- hex "nt"
       nextKeys <- strs "n"
-      witnessThreshold <- dec "bt"
+      witnessThreshold <- hex "bt"
       witnesses <- strs "b"
       config <- strs "c"
       anchors <- anchorsOf
       pure $ Inception
         { version, digest, prefix, sequenceNumber, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnesses, config, anchors }
     "rot" -> do
-      exactKeys "rot" [ "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "ba", "br", "c", "a" ] o
+      exactKeys "rot" [ "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "br", "ba", "a" ] o
       version <- str "v"
       digest <- str "d"
       prefix <- str "i"
       sequenceNumber <- hex "s"
       priorDigest <- str "p"
-      signingThreshold <- dec "kt"
+      signingThreshold <- hex "kt"
       keys <- strs "k"
-      nextThreshold <- dec "nt"
+      nextThreshold <- hex "nt"
       nextKeys <- strs "n"
-      witnessThreshold <- dec "bt"
+      witnessThreshold <- hex "bt"
       witnessesRemoved <- strs "br"
       witnessesAdded <- strs "ba"
-      config <- strs "c"
       anchors <- anchorsOf
       pure $ Rotation
-        { version, digest, prefix, sequenceNumber, priorDigest, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnessesRemoved, witnessesAdded, config, anchors }
+        { version, digest, prefix, sequenceNumber, priorDigest, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnessesRemoved, witnessesAdded, anchors }
     "ixn" -> do
       exactKeys "ixn" [ "v", "t", "d", "i", "s", "p", "a" ] o
       version <- str "v"
@@ -653,8 +651,3 @@ canonicalHex :: String -> Maybe Int
 canonicalHex t = do
   n <- Int.fromStringAs Int.hexadecimal t
   if n >= 0 && intToHex n == t then Just n else Nothing
-
-canonicalDec :: String -> Maybe Int
-canonicalDec t = do
-  n <- Int.fromString t
-  if n >= 0 && show n == t then Just n else Nothing

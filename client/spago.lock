@@ -665,7 +665,7 @@
     "extra_packages": {
       "keri-purs": {
         "git": "https://github.com/paolino/keri-purs.git",
-        "ref": "25a4a9887d6414e0634c6c4ed61aead8d1f6d852"
+        "ref": "0cefd055c49db064715edeca1df0d25fa1f1e61a"
       }
     }
   },
@@ -1271,7 +1271,7 @@
     "keri-purs": {
       "type": "git",
       "url": "https://github.com/paolino/keri-purs.git",
-      "rev": "25a4a9887d6414e0634c6c4ed61aead8d1f6d852",
+      "rev": "0cefd055c49db064715edeca1df0d25fa1f1e61a",
       "dependencies": [
         "argonaut",
         "argonaut-codecs",

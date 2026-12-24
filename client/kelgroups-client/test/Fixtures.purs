@@ -209,7 +209,6 @@ rotate nxt id =
       , signingThreshold: revealed.threshold
       , nextKeys: map commit nxt.pairs
       , nextThreshold: nxt.threshold
-      , config: []
       , anchors: []
       }
     se = signWith revealed.pairs e

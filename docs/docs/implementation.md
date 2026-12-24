@@ -125,8 +125,8 @@ Wire form of a signed event, the POST body and each element of the GET array:
  "signatures": [{"index": 0, "signature": "0B..."}]}
 ```
 
-The event carries exactly the labels keri-hs serializes for its kind, `s` in hexadecimal and the
-thresholds in decimal; a history returns each event in that canonical byte form.
+The event carries exactly the labels keri-hs serializes for its kind, `s` and the
+thresholds in hexadecimal; a history returns each event in that canonical byte form.
 
 | Refusal | Status | `error` |
 |---|---|---|

@@ -158,7 +158,6 @@ nextRot id keys kt nxt = mkRotation
   , signingThreshold: kt
   , nextKeys: map commit nxt.pairs
   , nextThreshold: nxt.threshold
-  , config: []
   , anchors: []
   }
 

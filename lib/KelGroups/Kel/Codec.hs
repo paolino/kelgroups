@@ -12,7 +12,7 @@ The wire form of a signed event is
 
 where the event object carries exactly the KERI labels keri-hs
 serializes for its kind (@v t d i s p kt k nt n bt b br ba c a@),
-@s@ in lowercase hexadecimal and the thresholds in decimal, as
+@s@ and the thresholds in lowercase hexadecimal, as
 keri-hs writes them. Decoding accepts only that form, so a decoded
 event re-serializes to the fields that were submitted; signatures
 and SAID are then checked over that canonical serialization.
@@ -108,11 +108,11 @@ parseEvent = withObject "KERI event" $ \o -> do
                     <*> o .: "d"
                     <*> o .: "i"
                     <*> hexField o "s"
-                    <*> decField o "kt"
+                    <*> hexField o "kt"
                     <*> o .: "k"
-                    <*> decField o "nt"
+                    <*> hexField o "nt"
                     <*> o .: "n"
-                    <*> decField o "bt"
+                    <*> hexField o "bt"
                     <*> o .: "b"
                     <*> o .: "c"
                     <*> o .: "a"
@@ -125,14 +125,13 @@ parseEvent = withObject "KERI event" $ \o -> do
                     <*> o .: "i"
                     <*> hexField o "s"
                     <*> o .: "p"
-                    <*> decField o "kt"
+                    <*> hexField o "kt"
                     <*> o .: "k"
-                    <*> decField o "nt"
+                    <*> hexField o "nt"
                     <*> o .: "n"
-                    <*> decField o "bt"
+                    <*> hexField o "bt"
                     <*> o .: "br"
                     <*> o .: "ba"
-                    <*> o .: "c"
                     <*> o .: "a"
         "ixn" -> do
             exactKeys "ixn" ixnLabels o
@@ -168,9 +167,8 @@ parseEvent = withObject "KERI event" $ \o -> do
         , "nt"
         , "n"
         , "bt"
-        , "ba"
         , "br"
-        , "c"
+        , "ba"
         , "a"
         ]
     ixnLabels = ["v", "t", "d", "i", "s", "p", "a"]
@@ -192,15 +190,3 @@ hexField o k = o .: Key.fromText k >>= withText (T.unpack k) canonicalHex
             , T.pack (showHex n "") == t ->
                 pure (fromInteger n)
         _ -> fail (T.unpack k <> ": not canonical hexadecimal")
-
--- | A non-negative 'Int' in canonical decimal.
-decField :: Object -> Text -> Parser Int
-decField o k = o .: Key.fromText k >>= withText (T.unpack k) canonicalDec
-  where
-    canonicalDec t = case reads (T.unpack t) :: [(Integer, String)] of
-        [(n, "")]
-            | n >= 0
-            , n <= toInteger (maxBound :: Int)
-            , T.pack (show n) == t ->
-                pure (fromInteger n)
-        _ -> fail (T.unpack k <> ": not canonical decimal")
