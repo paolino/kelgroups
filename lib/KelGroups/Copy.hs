@@ -40,6 +40,7 @@ import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (Address)
@@ -49,6 +50,7 @@ import KelGroups.Group
     , GroupIndex (..)
     , Hosted (..)
     , chainGroup
+    , chainPeople
     , groupIndex
     , movedAway
     , rebuildChains
@@ -126,7 +128,9 @@ data StartRefusal
       StillServed
     | -- | A history that breaks the KERI rule
       BadHistory KelRefusal
-    | -- | A history of an identity made for another group, or given twice
+    | {- | A history of an identity made for another group, never in this
+      one, or given twice
+      -}
       NotOfThisGroup Text
     | -- | A history that parts from what this server recorded of it
       Diverges Text
@@ -191,6 +195,10 @@ startOn now here how hosted Copy{copyGroup, copyKels} = do
     chain <-
         maybe (Left (BadLine "no genesis of the group")) Right $
             Map.lookup copyGroup chains
+    -- A copy is not a way around the limit on who waits
+    let strangers = Map.keysSet copied `Set.difference` chainPeople chain
+    unless (Set.null strangers) $
+        Left (NotOfThisGroup (Set.findMin strangers))
     let Group{lastTime, place} = chainGroup chain
     unless (lastTime <= now) $ Left CopyAhead
     unless (how == Recover || (isJust place && place == here)) $

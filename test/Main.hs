@@ -25,6 +25,7 @@ import Test.Hspec (hspec)
 import VoteGroupViewSpec qualified
 import VotePropertySpec qualified
 import VoteWitnessSpec qualified
+import WaitingSpec qualified
 
 main :: IO ()
 main = hspec $ do
@@ -45,4 +46,5 @@ main = hspec $ do
     NeverStallsSpec.spec
     MoveSpec.spec
     ServerRulesSpec.spec
+    WaitingSpec.spec
     ReadAccessServerSpec.spec

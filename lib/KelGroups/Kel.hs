@@ -153,6 +153,10 @@ data KelRefusal
       Unhosted
     | -- | A rotation of an identity whose group was moved to this address
       GroupMovedAway Address
+    | {- | An inception or a rotation of an identity that is in no group,
+      when the server keeps as much of such identities as it wants to
+      -}
+      TooManyWaiting
     deriving stock (Show, Eq)
 
 -- | The signed events of the KEL, oldest first.
