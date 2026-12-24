@@ -198,29 +198,51 @@ isElect = case _ of
   Elect _ -> true
   _ -> false
 
--- | Present admins approve it by a majority of all admins.
+-- | Those of the voters who have a say on a change. With three or more
+-- | admins, the admin a removal or a revocation is about has none.
+withSay :: State -> Mutation -> Array Prefix -> Array Prefix
+withSay s change voters = case change of
+  Remove x -> others x
+  Revoke x -> others x
+  _ -> voters
+  where
+  others x
+    | Array.length (admins s) >= 3 = Array.filter (_ /= x) voters
+    | otherwise = voters
+
+-- | Present admins approve it by a majority of all admins, both counted
+-- | among those with a say.
 passesFull :: State -> Proposal -> Boolean
 passesFull s p =
   not (isElect p.mutation)
-    && not (Array.null as)
-    && majority (Array.length as)
-      <= counted (presentAdmins s) p (Array.all (_ == p.proposer) as)
+    && not (Array.null voters)
+    && majority (Array.length voters)
+      <= counted present p (Array.all (_ == p.proposer) as)
   where
   as = admins s
+  voters = withSay s p.mutation as
+  present = withSay s p.mutation (presentAdmins s)
 
-reaches :: Array Prefix -> Proposal -> Boolean
-reaches voters p =
+-- | A majority of a non-empty set of voters; the proposer's own approval
+-- | counts only when `own` holds.
+reaches :: Array Prefix -> Boolean -> Proposal -> Boolean
+reaches voters own p =
   not (Array.null voters)
-    && majority (Array.length voters)
-      <= counted voters p (Array.all (_ == p.proposer) voters)
+    && majority (Array.length voters) <= counted voters p own
 
--- | Passes among those present: the admins, or, for an election, the
--- | members while no admin is present.
+-- | Passes among those present: the admins with a say, or, for an
+-- | election, the members while no admin is present. The proposer approves
+-- | alone only when nobody else is present, the admin concerned included.
 passesPresent :: State -> Proposal -> Boolean
-passesPresent s p
-  | isElect p.mutation =
-      Array.null (presentAdmins s) && reaches (presentMembers s) p
-  | otherwise = reaches (presentAdmins s) p
+passesPresent s p =
+  if isElect p.mutation then
+    Array.null present && reaches everyone (ownOnly everyone) p
+  else
+    reaches (withSay s p.mutation present) (ownOnly present) p
+  where
+  present = presentAdmins s
+  everyone = presentMembers s
+  ownOnly = Array.all (_ == p.proposer)
 
 -- | No members, or an admin.
 guardOk :: Roster -> Boolean
