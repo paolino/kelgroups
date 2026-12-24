@@ -156,6 +156,8 @@ structure Inv (skew : Nat) (s : State) : Prop where
   /-- A proposal's id is the digest of an action of the chain. -/
   ids : ∀ g, ∀ p ∈ (group C skew (s.chain g)).proposals,
     ∃ b ∈ s.chain g, p.id = idOf C b
+  /-- No two open proposals have the same id. -/
+  ids_nodup : ∀ g, ((group C skew (s.chain g)).proposals.map Proposal.id).Nodup
   /-- Every approval is an admitted approve action of that signer. -/
   approvals : ∀ g, ∀ p ∈ (group C skew (s.chain g)).proposals, ∀ x ∈ p.approvals,
     ∃ b ∈ s.chain g, b.signer = x ∧ b.payload = .approve p.id
@@ -172,9 +174,13 @@ theorem inv_empty (skew : Nat) : Inv C skew State.empty where
   sound _ := sound_none
   hosted _ _ h := by cases h
   ids _ _ h := by cases h
+  ids_nodup _ := .nil
   approvals _ _ h := by cases h
   last _ _ h := by cases h
   times _ := .nil
+
+theorem chain_digest_inj : ∀ x y : Action, C.digest (.ixn x) = C.digest (.ixn y) → x = y := by
+  intro x y h; have := C.digest_inj _ _ h; cases this; rfl
 
 theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Action}
     (hi : Inv C skew s) (h : Admissible C skew judge now s a) :
@@ -220,9 +226,27 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
     by_cases hxa : x = a.signer
     · subst hxa; simp [State.append]
     · simpa [State.append, upd_other _ _ hxa] using hx
+  have fresh : a ∉ s.chain a.gid := by
+    intro ha
+    cases hl : (s.chain a.gid).getLast? with
+    | none => simp at hl; rw [hl] at ha; cases ha
+    | some z =>
+      have hh := hhead
+      simp [head, hl] at hh
+      exact (Line.props (chain_digest_inj C) (hi.chain_line _)).2.2 z hl a ha hh.symm
+  have newIds :
+      ((group C skew (s.chain a.gid ++ [a])).proposals.map Proposal.id).Nodup := by
+    rw [group_append]
+    refine (step_ids _ _ _ _).nodup (List.nodup_append.mpr
+      ⟨hi.ids_nodup _, by simp, fun x hx y hy e => ?_⟩)
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨b, hb, eb⟩ := hi.ids _ p hp
+    have : a = b := chain_digest_inj C a b
+      (by simp at hy; rw [hy] at e; exact e.symm.trans eb)
+    exact fresh (this ▸ hb)
   refine ⟨fun i => ?_, fun g => ?_, fun g b hb => ?_, fun g b hb => ?_, fun g => ?_,
-    fun g x hx => ?_, fun g p hp => ?_, fun g p hp x hx => ?_, fun g b hb => ?_,
-    fun g => ?_⟩
+    fun g x hx => ?_, fun g p hp => ?_, fun g => ?_, fun g p hp x hx => ?_,
+    fun g b hb => ?_, fun g => ?_⟩
   · by_cases hi' : i = a.signer
     · subst hi'; simpa [State.append] using hkel
     · simpa [State.append, upd_other _ _ hi'] using hi.kel_line i
@@ -266,6 +290,9 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
         exact ⟨b, List.mem_append_left _ hb, hid.trans e⟩
       · exact ⟨a, by simp, hid⟩
     · rw [other g hg] at hp ⊢; exact hi.ids g p hp
+  · by_cases hg : g = a.gid
+    · subst hg; rw [self]; exact newIds
+    · rw [other g hg]; exact hi.ids_nodup g
   · by_cases hg : g = a.gid
     · subst hg
       rw [self, group_append] at hp
@@ -313,7 +340,7 @@ theorem inv_step {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s) (o
       · rw [upd_other _ _ hx]; exact he
     refine ⟨fun j => ?_, hi.chain_line, hi.chain_gid,
       fun g b hb => kept _ _ (hi.chain_in_kel g b hb), hi.sound, fun g x hx hn => ?_,
-      hi.ids, hi.approvals, hi.last, hi.times⟩
+      hi.ids, hi.ids_nodup, hi.approvals, hi.last, hi.times⟩
     · by_cases hj : j = i
       · subst hj; simpa using hline
       · simpa [upd_other _ _ hj] using hi.kel_line j
@@ -357,7 +384,5 @@ theorem inv_reachable {skew : Nat} {judge : Judge} {s : State}
     (h : Reachable C skew judge s) : Inv C skew s :=
   inv_steps C (inv_empty C skew) h
 
-theorem chain_digest_inj : ∀ x y : Action, C.digest (.ixn x) = C.digest (.ixn y) → x = y := by
-  intro x y h; have := C.digest_inj _ _ h; cases this; rfl
 
 end KelGroups.Sovereign

@@ -74,6 +74,15 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.keyWorks_anySig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms keyWorks_anySig
 
+/-- info: 'KelGroups.Sovereign.le_twice_majority' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms le_twice_majority
+
+/-- info: 'KelGroups.Sovereign.Majority.half' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Majority.half
+
+/-- info: 'KelGroups.Sovereign.deadline_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms deadline_kept
+
 /-- info: 'KelGroups.Sovereign.passesFull_needs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms passesFull_needs
 

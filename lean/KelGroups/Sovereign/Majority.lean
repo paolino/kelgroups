@@ -29,6 +29,15 @@ structure Majority (n : Nat) (A B : List Ident) (p : Proposal)
   approved : ∀ x ∈ V, x ∈ p.approvals
   proposer : p.proposer ∈ V → ∀ y ∈ A, y = p.proposer
 
+/-- What the number `majority` returns is at least half. -/
+theorem le_twice_majority (n : Nat) : n ≤ 2 * majority n := by
+  unfold majority; omega
+
+/-- A majority is at least half of its electorate, each counted once. -/
+theorem Majority.half {n : Nat} {A B : List Ident} {p : Proposal} {V : List Ident}
+    (m : Majority n A B p V) : n ≤ 2 * V.length :=
+  Nat.le_trans (le_twice_majority n) (Nat.mul_le_mul_left 2 m.enough)
+
 theorem majority_of_counted {n : Nat} {A B : List Ident} {p : Proposal}
     (nd : B.Nodup) (h : majority n ≤ counted B p (A.all (· == p.proposer))) :
     ∃ V, Majority n A B p V := by
@@ -290,5 +299,84 @@ theorem deadline_was_approved (skew : Nat) (chain : List Action) :
   obtain ⟨q, hq, i, m, u⟩ := since l r hlr
   refine ⟨q, hq, i, m, ?_⟩
   rw [← judged C skew _ q hq, u]; rfl
+
+/-! ## A standing wait is not started again -/
+
+theorem direct_old {id : Digest} {g : Group} {a : Action} {q : Proposal}
+    (h : q ∈ (direct id g a).proposals) :
+    q.id = id ∨ ∃ p ∈ g.proposals, p.id = q.id ∧ p.due = q.due := by
+  have old : q ∈ g.proposals → q.id = id ∨
+      ∃ p ∈ g.proposals, p.id = q.id ∧ p.due = q.due :=
+    fun h => .inr ⟨q, h, rfl, rfl⟩
+  unfold direct at h
+  cases hp : a.payload <;> simp only [hp] at h
+  case propose m =>
+    rcases List.mem_append.mp h with h | h
+    · exact old h
+    · simp at h; subst h; exact .inl rfl
+  case approve i =>
+    obtain ⟨p, hm, rfl⟩ := List.mem_map.mp h
+    refine .inr ⟨p, hm, ?_⟩
+    split <;> exact ⟨rfl, rfl⟩
+  all_goals exact old h
+
+/-- Two proposals of a list whose ids are distinct, with the same id, are one. -/
+theorem eq_of_id {l : List Proposal} (nd : (l.map Proposal.id).Nodup)
+    {p q : Proposal} (hp : p ∈ l) (hq : q ∈ l) (e : p.id = q.id) : p = q := by
+  induction l with
+  | nil => cases hp
+  | cons x l ih =>
+    rw [List.map_cons, List.nodup_cons] at nd
+    rcases List.mem_cons.mp hp with h₁ | h₁ <;> rcases List.mem_cons.mp hq with h₂ | h₂
+    · rw [h₁, h₂]
+    · subst h₁; exact absurd (e ▸ List.mem_map_of_mem h₂) nd.1
+    · subst h₂; exact absurd (e ▸ List.mem_map_of_mem h₁) nd.1
+    · exact ih nd.2 h₁ h₂
+
+/-- A proposal still open and still approved by a majority of those present
+    keeps the deadline it had before the action, whatever the action changed,
+    the settings included. -/
+theorem deadline_kept {skew : Nat} {judge : Judge} {now : Nat} {s s' : State}
+    {a : Action} (reach : Reachable C skew judge s)
+    (h : admit C skew judge now s a = some s')
+    {p q : Proposal} (hp : p ∈ (group C skew (s.chain a.gid)).proposals)
+    (hq : q ∈ (group C skew (s'.chain a.gid)).proposals) (same : q.id = p.id)
+    {d : Nat} (had : p.due = some d) (still : q.due.isSome) : q.due = some d := by
+  have hi := inv_reachable C reach
+  have hi' := inv_step C (judge := judge) hi (.admit now a)
+  simp only [step, h, Option.getD_some] at hi'
+  obtain ⟨_, rfl⟩ := (admit_some C).mp h
+  have chain : (s.append a).chain a.gid = s.chain a.gid ++ [a] := by
+    simp [State.append]
+  have nd' := hi'.ids_nodup a.gid
+  rw [chain] at hq nd'
+  rw [group_append] at hq
+  generalize hg : group C skew (s.chain a.gid) = g at hp hq
+  have nd : (g.proposals.map Proposal.id).Nodup := hg ▸ hi.ids_nodup a.gid
+  have fresh : p.id ≠ idOf C a := by
+    intro e
+    obtain ⟨b, hb, eb⟩ := hi.ids a.gid p (hg ▸ hp)
+    have ab : a = b := chain_digest_inj C a b (e.symm.trans eb)
+    have twice := hi'.chain_line a.gid
+    rw [chain] at twice
+    have := (Line.props (chain_digest_inj C) twice).1
+    exact (List.nodup_append.mp this).2.2 b hb a (by simp) ab.symm
+  rw [step_group] at hq
+  obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hq
+  have due : q'.due = some d := by
+    have later := judge_later
+      (direct (idOf C a) (g.ready a) a) a.time
+    obtain ⟨q'', hq'', kept⟩ := later.proposals q' hq'
+    have id'' : q''.id = p.id := kept.id.symm.trans same
+    rcases direct_old hq'' with new | ⟨p₁, hp₁, e₁, u₁⟩
+    · exact absurd (id''.symm.trans new) fresh
+    obtain ⟨p₀, hp₀, k₀⟩ := (later_ready g a).proposals p₁ hp₁
+    have : p₀ = p := eq_of_id nd hp₀ hp (k₀.id.symm.trans (e₁.trans id''))
+    rw [kept.due, ← u₁, k₀.due, this, had]
+  change (if _ then some (q'.due.getD _) else Option.none).isSome at still
+  show (if _ then some (q'.due.getD _) else Option.none) = some d
+  split
+  · rw [due]; rfl
+  · rename_i no; rw [if_neg no] at still; cases still
 
 end KelGroups.Sovereign

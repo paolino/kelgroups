@@ -61,9 +61,11 @@ structure Later (g g' : Group) : Prop where
   config : g'.config = g.config ∨ ∃ p ∈ g.proposals, p.mutation = .configure g'.config
   last : g'.last = g.last
   sound : Sound g → Sound g'
+  /-- Proposals are only closed, never opened or given another id. -/
+  ids : (g'.proposals.map Proposal.id).Sublist (g.proposals.map Proposal.id)
 
 theorem Later.refl (g : Group) : Later g g :=
-  ⟨fun _ h => h, fun q h => ⟨q, h, .refl q⟩, .inl rfl, rfl, id⟩
+  ⟨fun _ h => h, fun q h => ⟨q, h, .refl q⟩, .inl rfl, rfl, id, .refl _⟩
 
 theorem Later.trans {g g' g'' : Group} (h : Later g g') (k : Later g' g'') :
     Later g g'' where
@@ -79,10 +81,14 @@ theorem Later.trans {g g' g'' : Group} (h : Later g g') (k : Later g' g'') :
       exact .inr ⟨p, hp, by rw [← hpq.mutation]; exact hm⟩
   last := k.last.trans h.last
   sound s := k.sound (h.sound s)
+  ids := k.ids.trans h.ids
 
 /-- Changing only the proposals, each to one it keeps. -/
 theorem later_proposals (g : Group) (ps : List Proposal)
-    (h : ∀ q ∈ ps, ∃ p ∈ g.proposals, Kept p q) : Later g { g with proposals := ps } where
+    (h : ∀ q ∈ ps, ∃ p ∈ g.proposals, Kept p q)
+    (sub : (ps.map Proposal.id).Sublist (g.proposals.map Proposal.id)) :
+    Later g { g with proposals := ps } where
+  ids := sub
   members _ hx := hx
   proposals := h
   config := .inl rfl
@@ -101,6 +107,7 @@ theorem later_proposals (g : Group) (ps : List Proposal)
         exact s.configs p hp c (by rw [← k.mutation]; exact hc) }
 
 theorem later_see (g : Group) (x : Ident) (t : Nat) : Later g (g.see x t) where
+  ids := .refl _
   members _ h := h
   proposals q h := ⟨q, h, .refl q⟩
   config := .inl rfl
@@ -117,10 +124,12 @@ theorem later_see (g : Group) (x : Ident) (t : Nat) : Later g (g.see x t) where
 
 theorem later_cleanup (g : Group) : Later g (cleanup g) := by
   unfold cleanup
-  refine later_proposals g _ fun q hq => ?_
-  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
-  exact ⟨p, (List.mem_filter.mp hp).1,
-    ⟨rfl, rfl, rfl, rfl, fun x hx => (List.mem_filter.mp hx).1⟩⟩
+  refine later_proposals g _ (fun q hq => ?_) ?_
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+    exact ⟨p, (List.mem_filter.mp hp).1,
+      ⟨rfl, rfl, rfl, rfl, fun x hx => (List.mem_filter.mp hx).1⟩⟩
+  · rw [List.map_map]
+    exact List.filter_sublist.map _
 
 theorem later_hush (g : Group) (t : Nat) (who : List Ident) :
     Later g (hush g t who).1 := by
@@ -140,7 +149,8 @@ theorem later_hush (g : Group) (t : Nat) (who : List Ident) :
         proposals := fun q hq => let ⟨p, hp, k, _⟩ := kept q hq; ⟨p, hp, k⟩
         config := .inl rfl
         last := rfl
-        sound := fun s => ?_ }
+        sound := fun s => ?_
+        ids := by rw [List.map_map]; exact List.Sublist.refl _ }
     exact
       { admins_members := s.admins_members
         guard := s.guard
@@ -249,7 +259,8 @@ theorem apply_sound {g : Group} {t : Nat} {m : Mutation} (s : Sound g)
 theorem later_enact {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals) :
     Later g (enact g t p).1 := by
   have h₀ : Later g { g with proposals := g.proposals.filter (·.id != p.id) } :=
-    later_proposals g _ fun q hq => ⟨q, (List.mem_filter.mp hq).1, .refl q⟩
+    later_proposals g _ (fun q hq => ⟨q, (List.mem_filter.mp hq).1, .refl q⟩)
+      (List.filter_sublist.map _)
   unfold enact
   simp only
   split
@@ -262,7 +273,8 @@ theorem later_enact {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals
         proposals := fun q hq => ?_
         config := ?_
         last := apply_last _ t _
-        sound := fun s => apply_sound (h₀.sound s) hv fun c e => s.configs p hp c e }
+        sound := fun s => apply_sound (h₀.sound s) hv fun c e => s.configs p hp c e
+        ids := by rw [apply_proposals]; exact List.filter_sublist.map _ }
     · rw [apply_proposals] at hq
       exact ⟨q, (List.mem_filter.mp hq).1, .refl q⟩
     · cases hm : p.mutation with
@@ -662,6 +674,31 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
   | approve i => simp only [hp] at hd; exact .inl (old hd)
   | present => simp only [hp] at hd; exact .inl (old hd)
   | app d => simp only [hp] at hd; exact .inl (old hd)
+
+/-- An action closes proposals or keeps them; only its own may be new, and is
+    the last. -/
+theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
+    ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
+      (g.proposals.map Proposal.id ++ [idOf a]) := by
+  have own : ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id).Sublist
+      ((g.ready a).proposals.map Proposal.id ++ [idOf a]) := by
+    unfold direct
+    cases hp : a.payload
+    case propose m => simp
+    case approve i =>
+      have same : ∀ p : Proposal,
+          (if p.id == i then { p with approvals := p.approvals ++ [a.signer] } else p).id
+            = p.id := fun p => by split <;> rfl
+      simp only [List.map_map, Function.comp_def, same]
+      exact List.sublist_append_left _ _
+    all_goals exact List.sublist_append_left _ _
+  have judged : ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
+      ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id) := by
+    rw [step_group]
+    show ((List.map _ _).map Proposal.id).Sublist _
+    rw [List.map_map]
+    exact (judge_later _ a.time).ids
+  exact (judged.trans own).trans ((later_ready g a).ids.append (.refl _))
 
 /-- A proposal open after a step was open before, gaining at most the signer's
     approval of it, or was opened by this action and has none. -/

@@ -352,10 +352,10 @@ signatures that satisfy the stated assumptions.
 | What a member can count on | Theorems |
 |---|---|
 | **The group never stalls.** From every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
-| **No decision on fewer approvals than its majority.** A vote takes effect with a majority of all admins at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
-| **No surprise.** A deadline is at least `wait` after the action that set it, and a later change of `wait` does not move it | `no_surprise`, `waited` |
+| **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
+| **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
-| **A return is counted.** A silent admin who signs is among the admins present | `return_restores` |
+| **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
 | **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
@@ -363,7 +363,8 @@ signatures that satisfy the stated assumptions.
 
 Becoming a present admin takes at most until the latest instant the group has recorded, plus the
 longest silence period and the longest wait in force or proposed, plus the clock skew and two
-seconds. Each further change takes at most the clock skew plus `wait`.
+seconds. From there, with that admin the only member present and no other proposal under way, one
+further change takes at most the clock skew plus `wait`.
 
 ### What no longer holds, and what is not proved
 
