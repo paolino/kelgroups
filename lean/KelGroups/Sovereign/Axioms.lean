@@ -11,6 +11,7 @@ import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.Reading
+import KelGroups.Sovereign.Keeping
 
 namespace KelGroups.Sovereign
 
@@ -193,6 +194,21 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.Locked.toy_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Locked.toy_tight
+
+/-- info: 'KelGroups.Sovereign.Locked.made_for_present' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Locked.made_for_present
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_taken' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_taken
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_is_read' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_is_read
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_only_for_present' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_only_for_present
+
+/-- info: 'KelGroups.Sovereign.Locked.told_right_same_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.told_right_same_keys
 
 /-- info: 'KelGroups.Sovereign.Reading.same_state' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Reading.same_state
