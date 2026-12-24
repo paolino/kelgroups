@@ -191,4 +191,16 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.Locked.toy_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Locked.toy_tight
 
+/-- info: 'KelGroups.Sovereign.Reading.same_state' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.same_state
+
+/-- info: 'KelGroups.Sovereign.Reading.nobody_stops_it' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.nobody_stops_it
+
+/-- info: 'KelGroups.Sovereign.Reading.not_valid_counts_nothing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.not_valid_counts_nothing
+
+/-- info: 'KelGroups.Sovereign.Reading.counted_was_right' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.counted_was_right
+
 end KelGroups.Sovereign
