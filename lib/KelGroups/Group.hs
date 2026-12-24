@@ -1261,7 +1261,7 @@ chainFrom home g rest = do
 
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
-@prev@ links from its genesis (Lean @ChainLine@) that 'chainFrom'
+@prev@ links from its only genesis (Lean @ChainLine@) that 'chainFrom'
 accepts.
 -}
 rebuildChains
@@ -1274,6 +1274,8 @@ rebuildChains kels = do
                 (flip (<>))
                 [((gid a, h), [a]) | a <- actions, Just h <- [prev a]]
     chains <- traverse (line (length actions) links) geneses
+    unless (Set.size (Set.fromList (map gid geneses)) == length geneses) $
+        Left "a group is founded twice"
     unless
         (sum (map (length . chainActions) chains) == length actions)
         $ Left "an action's prev does not resolve in its group's chain"
