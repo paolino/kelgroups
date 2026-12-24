@@ -79,9 +79,14 @@ appended), or nobody can sign in. Any other command line prints the usage and ex
 
 Each member's own KEL is hosted by the server. A member submits its inception and its
 rotations; who may fetch a KEL is said under [Reading](#reading). The server checks the KERI rule on every append, requires
-a next-key commitment. A rotation changes no group state, and no group condition is consulted
-but one: a rotation of an identity made for a group that has [moved](moving-a-group.md) away is
-refused.
+a next-key commitment. A rotation changes no group state, and only two things beside the KERI
+rule can refuse it: the identity's group has [moved](moving-a-group.md) away, or the identity
+was never in a group and there is no room for it.
+
+**Identities in no group.** `publicWaiting` keeps at most 200 events of those who wait for one
+group that is here and 2000 of all others, and forgets them after 30 days;
+`openMemberKelsWith` takes other limits. Who is or was in a group is not limited. See
+[Security design](security-design.md#signing-in-to-read).
 
 ```haskell
 host :: SignedEvent -> Either KelRefusal MemberKel
@@ -120,13 +125,14 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps two tables: `member_kel_events`,
+`KelGroups.Kel.Store` opens the database file itself and keeps three tables: `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
-prefix and sequence number), and `group_since`, which holds for a group that came from another
-server the address its admins had last moved it to. It neither reads nor drops any other table
-the file holds. A submission is decided under an append lock: a refusal writes
-nothing; an acceptance is one INSERT, and memory is updated after it commits. Opening the
-database replays every stored KEL through the rule and refuses to open on a violation.
+prefix and sequence number); `group_since`, which holds for a group that came from another
+server the address its admins had last moved it to; and `waiting_since`, when an identity that
+may still be forgotten arrived. It neither reads nor drops any other table the file holds. A
+submission is decided under an append lock: a refusal writes nothing; an acceptance is one
+transaction, which also forgets who has waited too long, and memory is updated after it commits.
+Opening the database replays every stored KEL through the rule and refuses to open on a violation.
 Interactions are group actions, admitted only through `POST /actions` (below).
 
 | Endpoint | Method | Description |
@@ -168,6 +174,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |
 | rotation of an identity made for a group that has moved; the detail is the new address | 410 | `movedAway` |
+| no room for one more event of an identity that was never in a group | 429 | `tooManyWaiting` |
 | inception of a hosted prefix; `p`/`s` not the tip's successor | 409 | `alreadyHosted`, `notTipSuccessor` |
 
 Refusal bodies are `{"error": <class>, "detail": <text>}`.
@@ -554,6 +561,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
 | `ServerIdentitySpec` | The server holds no key |
+| `WaitingSpec` | What is kept of identities that are in no group |
 | `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |
 | `ReadAccessServerSpec` | Who reads what, signing in, the bounds, and the names `kelgroups-server` answers to |

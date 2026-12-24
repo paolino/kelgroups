@@ -32,8 +32,10 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 - **Elections** — with no admin present, the members present can elect one
 - **No server identity** — the server holds no key; every action is signed
   by a member
-- **SQLite storage** — one table of member KEL events; KELs and chains are
-  re-checked when the database is opened
+- **SQLite storage** — the member KEL events and little beside them; KELs and
+  chains are re-checked when the database is opened
+- **Bounded for strangers** — identities in no group are limited and forgotten
+  after 30 days
 - **Lean 4 model** — `lean/KelGroups/Sovereign`, generic KERI types from
   [keri-lean](https://github.com/paolino/keri-lean)
 - **PureScript client** — signs in as a member, fetches every KEL of the group, validates each
