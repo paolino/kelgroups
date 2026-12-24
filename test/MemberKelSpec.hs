@@ -708,12 +708,14 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                 missized = sizedAs 1
             in  conjoin $
                     map accepted (both (memo "caffè \9749\n\t\"tè\""))
-                        <> map accepted (both (Number 12345678901234567890))
+                        <> map accepted (both (Number (10 ^ (1000 :: Int) - 1)))
+                        <> map accepted (both (Number (1 - 10 ^ (4300 :: Int))))
                         <> map
                             (refusedAs NotAsKeriWrites)
                             ( concatMap
                                 both
                                 [ Number 0.01
+                                , Number (10 ^ (4300 :: Int))
                                 , toJSON [object ["a" .= Number 2.5]]
                                 , memo "a\bb"
                                 , memo "a\fb"

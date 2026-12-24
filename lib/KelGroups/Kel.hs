@@ -65,6 +65,7 @@ import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as LC
+import Data.Char (isDigit)
 import Data.Foldable (toList)
 import Data.List (nub)
 import Data.Maybe (fromMaybe, isJust)
@@ -355,7 +356,9 @@ asKeriWrites event =
             (version, all plainValue anchors)
         Receipt{} -> (T.empty, False)
 
--- | Whole numbers, and texts without a backspace or a form feed.
+{- | Whole numbers, no longer than Python reads (4300 digits), and texts
+without a backspace or a form feed.
+-}
 plainValue :: Value -> Bool
 plainValue = \case
     Object o ->
@@ -364,7 +367,9 @@ plainValue = \case
             (KeyMap.toList o)
     Array xs -> all plainValue xs
     String t -> plainText t
-    n@Number{} -> not (LC.any (`elem` (".e" :: String)) (encode n))
+    n@Number{} ->
+        let digits = LC.dropWhile (== '-') (encode n)
+        in  LC.all isDigit digits && LC.length digits <= 4300
     Bool _ -> True
     Null -> True
   where

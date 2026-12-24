@@ -90,8 +90,9 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
   current keys;
 - it has no witnesses;
 - KERI programs read it as it is written: its version string declares its size in bytes, an
-  inception has no configuration traits, and its anchors hold only whole numbers and no text
-  with a backspace or form feed, which those programs write in another way.
+  inception has no configuration traits, and its anchors hold only whole numbers of up
+  to 4300 digits and no text with a backspace or form feed, which those programs write in
+  another way or do not read.
 
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.

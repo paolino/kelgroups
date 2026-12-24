@@ -13,6 +13,7 @@ import Prelude
 import Data.Argonaut.Core (Json, fromBoolean, fromObject)
 import Data.Array as Array
 import Data.Either (Either(..))
+import Data.Foldable (fold)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String (Pattern(..), contains)
 import Data.Tuple (Tuple(..))
@@ -22,6 +23,7 @@ import Effect.Exception (error)
 import Foreign.Object as Object
 import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
+import KelGroups.Client.Exact as Exact
 import KelGroups.Client.Group (GroupView, Mutation(..), Payload(..), Roster(..), Signer, viewRecord)
 import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Test.Check (check, effectful)
@@ -135,7 +137,15 @@ removal later = do
 
 checks :: Array (Aff Boolean)
 checks =
-  [ check "exact-bytes/unit"
+  [ check "keri-numbers/unit" "a whole number is as long as KERI programs read it"
+      [ effectful "a number of 4300 digits and one more" $ pure
+          [ Tuple "only the shorter one is taken"
+              ( map (\n -> Exact.plain ("{\"n\":-" <> fold (Array.replicate n "9") <> "}")) [ 4300, 4301 ]
+                  === [ true, false ]
+              )
+          ]
+      ]
+  , check "exact-bytes/unit"
       "integers past 2^53 and application keys like numbers are read, computed and signed as the server does"
       [ effectful "a deadline past 2^53" do
           before <- removal "9007201052835988"

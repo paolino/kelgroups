@@ -424,8 +424,8 @@ establishment refuse keys kt next nt noWitnesses = do
 
 -- | KERI programs write an event again from what they read in it, and refuse
 -- | it when the bytes differ. So its size is the one it declares, and its
--- | anchors hold nothing that they write in another way: only whole numbers,
--- | and texts without a backspace or a form feed.
+-- | anchors hold nothing that they write in another way: only whole numbers
+-- | of up to 4300 digits, and texts without a backspace or a form feed.
 asKeriWrites :: Event -> Boolean
 asKeriWrites e = case e of
   Inception d -> sized d.version && Array.null d.config && plain d.anchors
