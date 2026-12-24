@@ -20,6 +20,7 @@ module GroupIndexServerSpec (spec) where
 import Control.Monad (forM, unless)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (foldl')
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -27,17 +28,22 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
-import GroupFixtures (genMember)
+import GroupFixtures (genMember, genesisConfig, testTime)
 import GroupWorld
     ( Intent (..)
     , Op (..)
+    , Open (..)
     , Step (..)
     , Team (..)
     , World (..)
     , act
+    , chainOf
     , genRun
     , genTeam
+    , intentPayload
+    , openOf
     )
+import KelGroups.Group (Roster (..), roster)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Server (kelApp)
 import Keri.Event (Event (..), eventDigest, eventPrefix)
@@ -186,16 +192,38 @@ expectedTips :: Scenario -> Map Text Text
 expectedTips Scenario{scLog} =
     Map.fromList [(eventPrefix (event se), digestOf se) | se <- scLog]
 
--- | The D2 body for a group.
-indexBody :: Map Text Text -> Seen -> Value
-indexBody tips Seen{..} =
+{- | The body for a group: the index of D2, and the group as of its
+last action. Every member is present on the test clock, so nobody is
+silent and no proposal has a deadline.
+-}
+indexBody :: Map Text Text -> Seen -> World -> Text -> Value
+indexBody tips Seen{..} w g =
     object
         [ "head" .= seenHead
         , "kels"
             .= [ object ["prefix" .= pfx, "tip" .= Map.findWithDefault "" pfx tips]
                | pfx <- Set.toAscList seenPrefixes
                ]
+        , "members" .= maybe [] members ros
+        , "admins" .= maybe [] admins ros
+        , "silent" .= ([] :: [Text])
+        , "settings" .= genesisConfig
+        , "proposals" .= map proposal (openOf g w)
+        , "time" .= testTime
         ]
+  where
+    ros = roster <$> chainOf g w
+    proposal Open{openId, openBy, openChange, openYes} =
+        object
+            [ "id" .= openId
+            , "proposer" .= openBy
+            , "mutation" .= mutation openChange
+            , "approvals" .= openYes
+            , "due" .= Null
+            ]
+    mutation i = case intentPayload i of
+        Object o | Just m <- KeyMap.lookup "mutation" o -> m
+        other -> other
 
 digestOf :: SignedEvent -> Text
 digestOf = eventDigest . event
@@ -242,7 +270,7 @@ indexAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
         r <- getPath srv ("/groups/" <> T.unpack g)
         pure $
             counterexample ("group " <> T.unpack g) $
-                r === (200, indexBody tips seen)
+                r === (200, indexBody tips seen (scFinal sc) g)
     pure $
         counterexample ("removed members: " <> show formers) $
             conjoin answers

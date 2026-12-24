@@ -3,8 +3,8 @@
 Haskell server and library for groups of KERI identities. The server hosts
 each member's own Key Event Log (KEL); a group action is an interaction
 event in the signer's own KEL, and a group's chain is the `prev` links
-between its actions. Membership — add, remove, grant, revoke, leave — and
-the admin rules follow a Lean 4 model.
+between its actions. The group never stalls: what silent admins would block
+can be decided by those present after a wait. The rules follow a Lean 4 model.
 
 ## Features
 
@@ -13,10 +13,11 @@ the admin rules follow a Lean 4 model.
   ([keri-hs](https://github.com/paolino/keri-hs)); `POST /kel`,
   `GET /kel/<prefix>`
 - **Group actions** — `POST /actions` admits a signed interaction carrying
-  one group anchor: genesis, add, remove, grant, revoke, leave or opaque
-  application data
-- **Admin rules** — only admins change membership; the group never ends up
-  with members and no admin
+  one group anchor with the time it was signed: genesis, add, propose,
+  approve, leave, sign of presence or application data
+- **Voted changes** — removing a member, the admin role and the settings are
+  decided by majority; a majority of those present decides after a wait
+- **Elections** — with no admin present, the members present can elect one
 - **No server identity** — the server holds no key; every action is signed
   by a member
 - **SQLite storage** — one table of member KEL events; KELs and chains are
@@ -31,15 +32,17 @@ the admin rules follow a Lean 4 model.
 
 | Component | Description |
 |---|---|
-| `lib/` | Haskell library: member KELs, group actions and membership, store, server |
+| `lib/` | Haskell library without a database or web server: member KELs, group rules, replay, application interface |
+| `server/` | Haskell library: SQLite store and WAI application |
 | `app/` | `kelgroups-server` executable (WAI/Warp + SQLite) |
 | `test/` | Hspec and QuickCheck invariants: rule, store and HTTP |
 | `client/kelgroups-client/` | PureScript client: KEL validation, group replay, sync, signing |
 | `client/kelgroups-trivial/` | Read-only group viewer (Halogen) |
-| `lean/` | Lean 4 model of the server and its theorems |
+| `lean/` | Lean 4 model of the rules, with their scenarios |
 
 ## Documentation
 
+- [Group rules](https://paolino.github.io/kelgroups/group-rules/)
 - [Security design](https://paolino.github.io/kelgroups/security-design/)
 - [Implementation](https://paolino.github.io/kelgroups/implementation/)
 - [Roadmap](https://paolino.github.io/kelgroups/roadmap/)

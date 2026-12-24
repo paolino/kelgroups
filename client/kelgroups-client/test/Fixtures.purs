@@ -20,16 +20,25 @@ module Test.Fixtures
   , inceptN
   , rotate
   , interact
+  , interactText
   , resaid
   , withEvent
   , lastEvent
+  , testTime
   , genesisAnchor
+  , genesisAnchorAt
   , actionAnchor
   , addP
-  , removeP
-  , grantP
-  , revokeP
+  , proposeP
+  , approveP
+  , removeM
+  , grantM
+  , revokeM
+  , electM
+  , configureM
+  , configJ
   , leaveP
+  , presentP
   , appP
   , digestOf
   , snOf
@@ -38,7 +47,7 @@ module Test.Fixtures
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromObject, fromString)
+import Data.Argonaut.Core (Json, fromNumber, fromObject, fromString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (fromRight)
@@ -54,9 +63,11 @@ import Keri.Cesr.Encode as Cesr
 import Keri.Crypto.Digest (computeSaid, saidPlaceholder)
 import Keri.Event (Event(..), eventDigest, eventSequenceNumber)
 import Keri.Event.Inception (mkInception)
-import Keri.Event.Interaction (mkInteraction)
 import Keri.Event.Rotation (mkRotation)
-import Keri.Event.Serialize (serializeEvent)
+import JS.BigInt (BigInt)
+import JS.BigInt as BigInt
+import KelGroups.Client.Exact (canonical)
+import KelGroups.Client.Kel (eventText, interaction)
 import Keri.Kel (SignedEvent)
 import Keri.KeyState.PreRotation (commitKey)
 import Test.QuickCheck.Gen (Gen, chooseInt, vectorOf)
@@ -96,7 +107,7 @@ commit kp = fromRight "" (commitKey (pubKey kp))
 sigOf :: Uint8Array -> Event -> String
 sigOf sk e =
   Cesr.encode
-    { code: Ed25519Sig, raw: NaCl.sign (encodeUtf8 (serializeEvent e)) sk }
+    { code: Ed25519Sig, raw: NaCl.sign (encodeUtf8 (eventText e)) sk }
 
 -- | Sign with every pair, index = position.
 signWith :: Array KeyPair -> Event -> SignedEvent
@@ -164,13 +175,17 @@ rotate nxt id =
 
 -- | Interact with these anchors, signed by the current keys.
 interact :: Array Json -> Ident -> Tuple SignedEvent Ident
-interact anchors id =
+interact anchors = interactText (map canonical anchors)
+
+-- | Interact with anchors given as the text to be signed.
+interactText :: Array String -> Ident -> Tuple SignedEvent Ident
+interactText texts id =
   let
-    e = mkInteraction
+    e = interaction
       { prefix: id.prefix
       , sequenceNumber: id.sn + 1
       , priorDigest: id.tip
-      , anchors
+      , anchors: map fromString texts
       }
     se = signWith id.current.pairs e
   in
@@ -203,32 +218,62 @@ resaid = case _ of
     let
       self = d.prefix == d.digest
       ph = d { digest = saidPlaceholder, prefix = saidPlaceholder }
-      said = computeSaid (serializeEvent (Inception ph))
+      said = computeSaid (eventText (Inception ph))
     in
       Inception d { digest = said, prefix = if self then said else d.prefix }
   Rotation d ->
     Rotation d
       { digest = computeSaid
-          (serializeEvent (Rotation d { digest = saidPlaceholder }))
+          (eventText (Rotation d { digest = saidPlaceholder }))
       }
   Interaction d ->
     Interaction d
       { digest = computeSaid
-          (serializeEvent (Interaction d { digest = saidPlaceholder }))
+          (eventText (Interaction d { digest = saidPlaceholder }))
       }
   other -> other
 
 obj :: Array (Tuple String Json) -> Json
 obj = fromObject <<< Object.fromFoldable
 
--- | `{"payload": {"t": "genesis"}}`
-genesisAnchor :: Json
-genesisAnchor = obj [ Tuple "payload" (obj [ Tuple "t" (fromString "genesis") ]) ]
+-- | The time the scenarios that need no server sign with.
+testTime :: BigInt
+testTime = BigInt.fromInt 1000
 
--- | `{"group": g, "payload": pl, "prev": h}`
-actionAnchor :: String -> String -> Json -> Json
-actionAnchor g h pl =
-  obj [ Tuple "group" (fromString g), Tuple "payload" pl, Tuple "prev" (fromString h) ]
+-- | A genesis at 'testTime' with the scenario settings.
+genesisAnchor :: Json
+genesisAnchor = genesisAnchorAt testTime
+
+-- | `{"payload": {"config": c, "t": "genesis"}, "time": t}`, the group
+-- | remembering a signer for longer than any scenario runs.
+genesisAnchorAt :: BigInt -> Json
+genesisAnchorAt time = obj
+  [ Tuple "payload"
+      (obj [ Tuple "config" (configJ 1000000000.0 600.0), Tuple "t" (fromString "genesis") ])
+  , Tuple "time" (fromNumber (BigInt.toNumber time))
+  ]
+
+-- | `{"group": g, "payload": pl, "prev": h, "time": t}`
+actionAnchor :: BigInt -> String -> String -> Json -> Json
+actionAnchor time g h pl = obj
+  [ Tuple "group" (fromString g)
+  , Tuple "payload" pl
+  , Tuple "prev" (fromString h)
+  , Tuple "time" (fromNumber (BigInt.toNumber time))
+  ]
+
+configJ :: Number -> Number -> Json
+configJ silence wait = obj
+  [ Tuple "silence" (fromNumber silence)
+  , Tuple "threshold"
+      ( obj
+          [ Tuple "den" (fromNumber 2.0)
+          , Tuple "num" (fromNumber 1.0)
+          , Tuple "t" (fromString "moreThan")
+          ]
+      )
+  , Tuple "wait" (fromNumber wait)
+  ]
 
 memberP :: String -> String -> Json
 memberP t x = obj [ Tuple "member" (fromString x), Tuple "t" (fromString t) ]
@@ -236,17 +281,32 @@ memberP t x = obj [ Tuple "member" (fromString x), Tuple "t" (fromString t) ]
 addP :: String -> Json
 addP = memberP "add"
 
-removeP :: String -> Json
-removeP = memberP "remove"
+proposeP :: Json -> Json
+proposeP m = obj [ Tuple "mutation" m, Tuple "t" (fromString "propose") ]
 
-grantP :: String -> Json
-grantP = memberP "grant"
+approveP :: String -> Json
+approveP i = obj [ Tuple "proposal" (fromString i), Tuple "t" (fromString "approve") ]
 
-revokeP :: String -> Json
-revokeP = memberP "revoke"
+removeM :: String -> Json
+removeM = memberP "remove"
+
+grantM :: String -> Json
+grantM = memberP "grant"
+
+revokeM :: String -> Json
+revokeM = memberP "revoke"
+
+electM :: String -> Json
+electM = memberP "elect"
+
+configureM :: Json -> Json
+configureM c = obj [ Tuple "config" c, Tuple "t" (fromString "configure") ]
 
 leaveP :: Json
 leaveP = obj [ Tuple "t" (fromString "leave") ]
+
+presentP :: Json
+presentP = obj [ Tuple "t" (fromString "present") ]
 
 appP :: Json -> Json
 appP d = obj [ Tuple "data" d, Tuple "t" (fromString "app") ]

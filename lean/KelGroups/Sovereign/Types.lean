@@ -20,26 +20,87 @@ abbrev Ident := SAID
 /-- A group identifier: the SAID of the group's genesis action. -/
 abbrev GroupId := SAID
 
-/-- Group action payload. Opaque to the core except the membership vocabulary. -/
-inductive Payload where
-  | genesis
-  | add (x : Ident)
+/-- How many of `n` voters an application question needs. -/
+inductive ThresholdRule where
+  /-- `num/den` of the voters, rounded up. -/
+  | atLeast (num den : Nat)
+  /-- `num/den` of the voters rounded down, plus one. -/
+  | moreThan (num den : Nat)
+  deriving DecidableEq, Repr
+
+/-- The number of approvals the rule asks for among `n` voters. -/
+def ThresholdRule.count : ThresholdRule → Nat → Nat
+  | .atLeast num den, n => (n * num + den - 1) / den
+  | .moreThan num den, n => n * num / den + 1
+
+/-- A rule is valid when its denominator is positive and it asks for between
+    1 and `n` approvals for every `n > 0`. -/
+def ThresholdRule.valid : ThresholdRule → Bool
+  | .atLeast num den => decide (0 < num ∧ num ≤ den)
+  | .moreThan num den => decide (num < den)
+
+/-- The parameters of a group, chosen at creation and changed by vote. Times
+    are in seconds. There is no default. -/
+structure Config where
+  /-- A signer is present up to this long after their last recorded action. -/
+  silence : Nat
+  /-- How long a decision that depends on silence waits. -/
+  wait : Nat
+  /-- The threshold of application questions; membership always takes a
+      majority. -/
+  threshold : ThresholdRule
+  deriving DecidableEq, Repr
+
+/-- Both periods exceed the clock skew the server allows, and the threshold is
+    valid. -/
+def Config.valid (skew : Nat) (c : Config) : Bool :=
+  decide (skew < c.silence) && decide (skew < c.wait) && c.threshold.valid
+
+/-- A change that has to be voted. -/
+inductive Mutation where
   | remove (x : Ident)
   | grant (x : Ident)
   | revoke (x : Ident)
+  | configure (c : Config)
+  /-- Members make `x` an admin while no admin is present. -/
+  | elect (x : Ident)
+  deriving DecidableEq, Repr
+
+/-- Whether the members, not the admins, vote on the change. -/
+def Mutation.isElect : Mutation → Bool
+  | .elect _ => true
+  | _ => false
+
+/-- Group action payload. Opaque to the core except the membership vocabulary. -/
+inductive Payload where
+  | genesis (c : Config)
+  | add (x : Ident)
+  /-- Open a proposal; its id is the digest of this action. -/
+  | propose (m : Mutation)
+  /-- Approve the open proposal with this id. -/
+  | approve (id : Digest)
   | leave
+  /-- Sign of presence; changes nothing else. -/
+  | present
   /-- Application data, opaque to the core. -/
   | app (data : Nat)
   deriving DecidableEq, Repr
 
+/-- Whether the payload creates a group. -/
+def Payload.isGenesis : Payload → Bool
+  | .genesis _ => true
+  | _ => false
+
 /-- A group action: an interaction event in the signer's own KEL. `p` links
-    the signer's KEL, `prev` links the group chain (none at genesis). -/
+    the signer's KEL, `prev` links the group chain (none at genesis). `time`
+    is in seconds and is signed with the rest. -/
 structure Action where
   signer : Ident
   gid : GroupId
   p : Digest
   payload : Payload
   prev : Option Digest
+  time : Nat
   sig : Signature
   deriving DecidableEq, Repr
 

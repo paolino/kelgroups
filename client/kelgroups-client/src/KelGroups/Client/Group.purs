@@ -1,40 +1,42 @@
 -- | The group as a client replays it from validated member KELs, in the
--- | words of the Lean model (`KelGroups.Sovereign`): `Payload`, `Action`,
--- | `Roster`, `applyCore`, `roster`, `guardOk`, `membershipOk`.
+-- | words of the Lean model (`KelGroups.Sovereign`). The rules are
+-- | `KelGroups.Client.Rules`; this module is the wire form and the walk
+-- | of the chain.
 -- |
 -- | A group action is an interaction in its signer's KEL whose `a` holds
 -- | exactly one group anchor, in the wire form of `KelGroups.Group`:
 -- |
--- |     {"payload": {"t": "genesis"}}
--- |     {"group": <group id>, "payload": <payload>, "prev": <head digest>}
+-- |     {"payload": {"t": "genesis", "config": <config>}, "time": <seconds>}
+-- |     {"group": <id>, "payload": <payload>, "prev": <head>, "time": <seconds>}
 -- |
--- | with a non-genesis payload one of `{"member": <prefix>, "t": "add"}`
--- | (likewise `remove`, `grant`, `revoke`), `{"t": "leave"}` and
--- | `{"data": <any>, "t": "app"}`. A genesis names no group: its group id
--- | is the event's own `d`.
+-- | a `<config>` being
+-- | `{"silence": n, "threshold": {"den": n, "num": n, "t": "atLeast"}, "wait": n}`
+-- | (or `"moreThan"`), and a non-genesis payload one of
+-- | `{"member": <prefix>, "t": "add"}`,
+-- | `{"mutation": <mutation>, "t": "propose"}`,
+-- | `{"proposal": <digest>, "t": "approve"}`, `{"t": "leave"}`,
+-- | `{"t": "present"}` and `{"data": <any>, "t": "app"}`, where a mutation
+-- | is `{"member": <prefix>, "t": "remove"}` (likewise `grant`, `revoke`,
+-- | `elect`) or `{"config": <config>, "t": "configure"}`. A genesis names
+-- | no group: its group id is the event's own `d`.
 -- |
 -- | `replayGroup` walks `prev` from a head back to the genesis by local
 -- | lookup (Lean `ChainLine`), follows the actions that extend that head
--- | to the end of the line, and folds the roster checking at each
--- | position the group conditions of Lean `Admissible`: the signer a
--- | current member and `membershipOk`, an added identity counting as
--- | hosted when its KEL is among the validated ones. `signAction` signs a
+-- | to the end of the line, and steps the group checking at each position
+-- | the group conditions of Lean `Admissible`, an added identity counting
+-- | as hosted when its KEL is among the validated ones. The server's clock
+-- | is not checked: times only have to not go back. `signAction` signs a
 -- | payload against a view: `p` is the signer's validated tip, `prev` the
--- | view head.
+-- | view head, the time the clock's, never before the group's last action.
 module KelGroups.Client.Group
   ( GroupId
-  , Payload(..)
+  , module Rules
   , Action
-  , Roster(..)
   , GroupView
   , viewRecord
   , Signer
   , decodeAction
   , encodeAnchor
-  , applyCore
-  , roster
-  , guardOk
-  , membershipOk
   , replayGroup
   , signAction
   ) where
@@ -42,22 +44,11 @@ module KelGroups.Client.Group
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core
-  ( Json
-  , caseJson
-  , fromArray
-  , fromBoolean
-  , fromNumber
-  , fromObject
-  , fromString
-  , jsonNull
-  , toObject
-  , toString
-  )
+import Data.Argonaut.Core (Json, fromObject, fromString, toString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
-import Data.Foldable (foldl, minimum)
+import Data.Foldable (minimum)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -69,11 +60,36 @@ import FFI.TweetNaCl as NaCl
 import FFI.Uint8Array as U8
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact
+  ( Exact
+  , exactInteger
+  , exactObject
+  , exactString
+  , parseExact
+  , valueExact
+  )
+import KelGroups.Client.Rules
+  ( Config
+  , Mutation(..)
+  , Payload(..)
+  , Roster
+  , State
+  , ThresholdRule(..)
+  , admit
+  , clockSkew
+  , emptyState
+  )
+import KelGroups.Client.Rules (Config, Mutation(..), Payload(..), Roster(..), State, ThresholdRule(..)) as Rules
 import KelGroups.Client.Kel
   ( Digest
   , Prefix
   , SyncRefusal(..)
   , ValidatedKel
+  , anchor
+  , anchorText
+  , eventText
+  , interaction
   , kelEvents
   , kelKeys
   , kelSn
@@ -82,34 +98,10 @@ import KelGroups.Client.Kel
 import Keri.Cesr.DerivationCode (DerivationCode(..))
 import Keri.Cesr.Encode as Cesr
 import Keri.Event (Event(..))
-import Keri.Event.Interaction (mkInteraction)
-import Keri.Event.Serialize (serializeEvent)
 import Keri.Kel (SignedEvent)
 
 -- | A group identifier: the SAID of the group's genesis action.
 type GroupId = String
-
--- | Lean `Payload`: the core payloads and the membership vocabulary.
-data Payload
-  = Genesis
-  | Add Prefix
-  | Remove Prefix
-  | Grant Prefix
-  | Revoke Prefix
-  | Leave
-  | App Json
-
-derive instance eqPayload :: Eq Payload
-
-instance showPayload :: Show Payload where
-  show = case _ of
-    Genesis -> "Genesis"
-    Add x -> "Add " <> x
-    Remove x -> "Remove " <> x
-    Grant x -> "Grant " <> x
-    Revoke x -> "Revoke " <> x
-    Leave -> "Leave"
-    App _ -> "App"
 
 -- | Lean `Action`: a group action and the event it was decoded from.
 type Action =
@@ -118,25 +110,21 @@ type Action =
   , p :: Digest
   , payload :: Payload
   , prev :: Maybe Digest
+  , time :: BigInt
   , digest :: Digest
   , sn :: Int
   }
 
--- | Lean `Roster`: members and admins, in `applyCore` order.
-newtype Roster = Roster { members :: Array Prefix, admins :: Array Prefix }
-
-derive instance eqRoster :: Eq Roster
-
-instance showRoster :: Show Roster where
-  show (Roster r) = "Roster " <> show r
-
 -- | A group as replayed from a refusal-free sync: its head, its chain
--- | (genesis first), its roster, and the validated KELs it came from.
+-- | (genesis first), its roster and the rest of its state as of the last
+-- | action (parameters, open proposals, who is present), and the validated
+-- | KELs it came from.
 newtype GroupView = GroupView
   { group :: GroupId
   , head :: Digest
   , chain :: Array Action
   , roster :: Roster
+  , state :: State
   , kels :: Map Prefix ValidatedKel
   }
 
@@ -150,7 +138,7 @@ instance showGroupView :: Show GroupView where
 -- | `replayGroup`.
 viewRecord
   :: GroupView
-  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, kels :: Map Prefix ValidatedKel }
+  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel }
 viewRecord (GroupView v) = v
 
 -- | Who signs: an identifier and its Ed25519 secret key (tweetnacl form).
@@ -160,14 +148,15 @@ type Signer = { prefix :: Prefix, secretKey :: Uint8Array }
 decodeAction :: SignedEvent -> Either String Action
 decodeAction se = case se.event of
   Interaction d -> case d.anchors of
-    [ anchor ] -> do
-      { gid, payload, prev } <- parseAnchor d.digest anchor
+    [ held ] -> do
+      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.digest
       pure
         { signer: d.prefix
         , gid
         , p: d.priorDigest
         , payload
         , prev
+        , time
         , digest: d.digest
         , sn: d.sequenceNumber
         }
@@ -175,132 +164,148 @@ decodeAction se = case se.event of
   _ -> Left "not an interaction"
 
 parseAnchor
-  :: Digest -> Json -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest }
+  :: Digest
+  -> Exact
+  -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: BigInt }
 parseAnchor d json = do
   o <- object "group anchor" json
   payload <- field o "payload" >>= parsePayload
+  time <- natural o "time"
   case payload of
-    Genesis -> do
-      exactKeys "genesis anchor" [ "payload" ] o
-      pure { gid: d, payload, prev: Nothing }
+    Genesis _ -> do
+      exactKeys "genesis anchor" [ "payload", "time" ] o
+      pure { gid: d, payload, prev: Nothing, time }
     _ -> do
-      exactKeys "group anchor" [ "group", "prev", "payload" ] o
+      exactKeys "group anchor" [ "group", "prev", "payload", "time" ] o
       gid <- field o "group" >>= string "group"
       prev <- field o "prev" >>= string "prev"
-      pure { gid, payload, prev: Just prev }
+      pure { gid, payload, prev: Just prev, time }
 
-parsePayload :: Json -> Either String Payload
+parsePayload :: Exact -> Either String Payload
 parsePayload json = do
   o <- object "payload" json
   t <- field o "t" >>= string "t"
+  case t of
+    "genesis" -> do
+      exactKeys "genesis payload" [ "t", "config" ] o
+      Genesis <$> (field o "config" >>= parseConfig)
+    "add" -> do
+      exactKeys "add payload" [ "t", "member" ] o
+      Add <$> (field o "member" >>= string "member")
+    "propose" -> do
+      exactKeys "propose payload" [ "t", "mutation" ] o
+      Propose <$> (field o "mutation" >>= parseMutation)
+    "approve" -> do
+      exactKeys "approve payload" [ "t", "proposal" ] o
+      Approve <$> (field o "proposal" >>= string "proposal")
+    "leave" -> Leave <$ exactKeys "leave payload" [ "t" ] o
+    "present" -> Present <$ exactKeys "present payload" [ "t" ] o
+    "app" -> do
+      exactKeys "app payload" [ "t", "data" ] o
+      App <<< valueExact <$> field o "data"
+    other -> Left ("unknown payload " <> show other)
+
+parseMutation :: Exact -> Either String Mutation
+parseMutation json = do
+  o <- object "mutation" json
+  t <- field o "t" >>= string "t"
   let
     member = do
-      exactKeys "membership payload" [ "t", "member" ] o
+      exactKeys "mutation" [ "t", "member" ] o
       field o "member" >>= string "member"
   case t of
-    "genesis" -> Genesis <$ exactKeys "genesis payload" [ "t" ] o
-    "add" -> Add <$> member
     "remove" -> Remove <$> member
     "grant" -> Grant <$> member
     "revoke" -> Revoke <$> member
-    "leave" -> Leave <$ exactKeys "leave payload" [ "t" ] o
-    "app" -> do
-      exactKeys "app payload" [ "t", "data" ] o
-      App <$> field o "data"
-    other -> Left ("unknown payload " <> show other)
+    "elect" -> Elect <$> member
+    "configure" -> do
+      exactKeys "mutation" [ "t", "config" ] o
+      Configure <$> (field o "config" >>= parseConfig)
+    other -> Left ("unknown mutation " <> show other)
 
--- | The anchor of an action of group `g` extending head `h`, its keys in
--- | the order the server re-serializes them (sorted), application data
--- | included.
-encodeAnchor :: GroupId -> Digest -> Payload -> Json
-encodeAnchor g h = case _ of
-  Genesis -> obj [ Tuple "payload" (obj [ Tuple "t" (fromString "genesis") ]) ]
-  pl -> obj
-    [ Tuple "group" (fromString g)
-    , Tuple "payload" (payloadJson pl)
-    , Tuple "prev" (fromString h)
-    ]
+parseConfig :: Exact -> Either String Config
+parseConfig json = do
+  o <- object "config" json
+  exactKeys "config" [ "silence", "wait", "threshold" ] o
+  silence <- natural o "silence"
+  wait <- natural o "wait"
+  threshold <- field o "threshold" >>= parseRule
+  pure { silence, wait, threshold }
   where
-  member t x = obj [ Tuple "member" (fromString x), Tuple "t" (fromString t) ]
-  payloadJson = case _ of
-    Genesis -> obj [ Tuple "t" (fromString "genesis") ]
-    Add x -> member "add" x
-    Remove x -> member "remove" x
-    Grant x -> member "grant" x
-    Revoke x -> member "revoke" x
-    Leave -> obj [ Tuple "t" (fromString "leave") ]
-    App d -> obj [ Tuple "data" (sortKeys d), Tuple "t" (fromString "app") ]
+  parseRule j = do
+    o <- object "threshold" j
+    exactKeys "threshold" [ "t", "num", "den" ] o
+    t <- field o "t" >>= string "t"
+    num <- natural o "num"
+    den <- natural o "den"
+    case t of
+      "atLeast" -> pure (AtLeast num den)
+      "moreThan" -> pure (MoreThan num den)
+      other -> Left ("unknown threshold " <> show other)
+
+-- | A field holding a whole number that is not negative.
+natural :: Object Exact -> String -> Either String BigInt
+natural o k = field o k >>= note (k <> ": not a natural number") <<< exactInteger
+
+-- | The anchor of an action of group `g` extending head `h`, signed at
+-- | `time`, written as the server writes it: keys in code point order,
+-- | application data included, and whole numbers in full. A genesis names
+-- | no group and no head.
+encodeAnchor :: GroupId -> Digest -> BigInt -> Payload -> Json
+encodeAnchor g h time payload = anchor case payload of
+  Genesis _ -> obj
+    [ Tuple "payload" (payloadJson payload)
+    , Tuple "time" (whole time)
+    ]
+  _ -> obj
+    [ Tuple "group" (fromString g)
+    , Tuple "payload" (payloadJson payload)
+    , Tuple "prev" (fromString h)
+    , Tuple "time" (whole time)
+    ]
+
+-- | A whole number of any size among JavaScript values: only `canonical`
+-- | reads it.
+foreign import whole :: BigInt -> Json
+
+payloadJson :: Payload -> Json
+payloadJson = case _ of
+  Genesis c -> obj [ Tuple "config" (configJson c), tag "genesis" ]
+  Add x -> obj [ Tuple "member" (fromString x), tag "add" ]
+  Propose m -> obj [ Tuple "mutation" (mutationJson m), tag "propose" ]
+  Approve i -> obj [ Tuple "proposal" (fromString i), tag "approve" ]
+  Leave -> obj [ tag "leave" ]
+  Present -> obj [ tag "present" ]
+  App d -> obj [ Tuple "data" d, tag "app" ]
+
+mutationJson :: Mutation -> Json
+mutationJson = case _ of
+  Remove x -> member "remove" x
+  Grant x -> member "grant" x
+  Revoke x -> member "revoke" x
+  Elect x -> member "elect" x
+  Configure c -> obj [ Tuple "config" (configJson c), tag "configure" ]
+  where
+  member t x = obj [ Tuple "member" (fromString x), tag t ]
+
+configJson :: Config -> Json
+configJson c = obj
+  [ Tuple "silence" (whole c.silence)
+  , Tuple "threshold" (ruleJson c.threshold)
+  , Tuple "wait" (whole c.wait)
+  ]
+  where
+  ruleJson = case _ of
+    AtLeast n d -> ruled "atLeast" n d
+    MoreThan n d -> ruled "moreThan" n d
+  ruled t n d = obj
+    [ Tuple "den" (whole d), Tuple "num" (whole n), tag t ]
+
+tag :: String -> Tuple String Json
+tag t = Tuple "t" (fromString t)
 
 obj :: Array (Tuple String Json) -> Json
 obj = fromObject <<< Object.fromFoldable
-
--- | Every object's keys in sorted order, as aeson writes them.
-sortKeys :: Json -> Json
-sortKeys json = caseJson
-  (const jsonNull)
-  fromBoolean
-  fromNumber
-  fromString
-  (fromArray <<< map sortKeys)
-  ( \o -> obj
-      ( map (\k -> Tuple k (maybe' (Object.lookup k o)))
-          (Array.sort (Object.keys o))
-      )
-  )
-  json
-  where
-  maybe' = case _ of
-    Just v -> sortKeys v
-    Nothing -> jsonNull
-
--- | Lean `applyCore`: the effect of one admitted action.
-applyCore :: Roster -> Action -> Roster
-applyCore (Roster r) a = case a.payload of
-  Genesis -> Roster { members: [ a.signer ], admins: [ a.signer ] }
-  Add x -> Roster r { members = Array.cons x r.members }
-  Remove x -> Roster { members: without x r.members, admins: without x r.admins }
-  Grant x -> Roster r { admins = Array.cons x r.admins }
-  Revoke x -> Roster r { admins = without x r.admins }
-  Leave -> Roster { members: without a.signer r.members, admins: without a.signer r.admins }
-  App _ -> Roster r
-  where
-  without x = Array.filter (_ /= x)
-
--- | Lean `roster`: membership replayed from a chain.
-roster :: Array Action -> Roster
-roster = foldl applyCore (Roster { members: [], admins: [] })
-
--- | Lean `guardOk`: no members, or an admin.
-guardOk :: Roster -> Boolean
-guardOk (Roster r) = Array.null r.members || not (Array.null r.admins)
-
--- | Lean `membershipOk` against the roster before the action, `hosted`
--- | telling whether a KEL is among the validated ones: the refusal
--- | class of the first failing condition, in the server's order (signer
--- | an admin, added identity hosted, target state, last-admin guard).
-membershipOk :: (Prefix -> Boolean) -> Roster -> Action -> Either String Unit
-membershipOk hosted (Roster r) a = do
-  case a.payload of
-    Add x -> do
-      byAdmin
-      unless (hosted x) $ Left "memberNotHosted"
-      when (isMember x) $ Left "alreadyMember"
-    Remove x -> do
-      byAdmin
-      unless (isMember x) $ Left "targetNotMember"
-    Grant x -> do
-      byAdmin
-      unless (isMember x) $ Left "targetNotMember"
-      when (isAdmin x) $ Left "alreadyAdmin"
-    Revoke x -> do
-      byAdmin
-      unless (isAdmin x) $ Left "targetNotAdmin"
-    _ -> pure unit
-  unless (guardOk (applyCore (Roster r) a)) $ Left "lastAdmin"
-  where
-  isMember x = Array.elem x r.members
-  isAdmin x = Array.elem x r.admins
-  byAdmin = unless (isAdmin a.signer) $ Left "notAnAdmin"
 
 -- | Walk from `head` back to the genesis of group `g` by local lookup
 -- | among the group actions of the validated KELs: a digest found nowhere
@@ -308,8 +313,8 @@ membershipOk hosted (Roster r) a = do
 -- | or the head itself, `NotOnLine`; the walk ends only at the genesis
 -- | whose `d` is `g`. Then follow the actions extending the line past `head` to
 -- | its end, require every action of the group to be on that one line
--- | (else `NotOnLine`, naming the smallest such digest), and fold the
--- | roster checking the group conditions at each position (else
+-- | (else `NotOnLine`, naming the smallest such digest), and step the
+-- | group checking the group conditions at each position (else
 -- | `RuleViolation`). An interaction that is no group action refuses the
 -- | KEL that holds it.
 replayGroup
@@ -330,12 +335,13 @@ replayGroup g h kels = do
   case minimum (map _.digest off) of
     Just d -> Left (NotOnLine { digest: d })
     Nothing -> pure unit
-  r <- fold line
+  state <- fold line
   pure $ GroupView
     { group: g
     , head: maybe' h (map _.digest (Array.last line))
     , chain: line
-    , roster: r
+    , roster: state.roster
+    , state
     , kels
     }
   where
@@ -383,19 +389,17 @@ replayGroup g h kels = do
 
   hosted x = Map.member x kels
 
-  fold line = case Array.uncons line of
-    Nothing -> Left (Gap { missing: h })
-    Just { head: genesis, tail } ->
-      tailRec go { r: applyCore (Roster { members: [], admins: [] }) genesis, i: 0 }
-      where
-      go { r: r@(Roster ro), i } = case Array.index tail i of
-        Nothing -> Done (Right r)
-        Just a
-          | not (Array.elem a.signer ro.members) ->
-              Done (Left (RuleViolation { digest: a.digest, class: "notAMember" }))
-          | otherwise -> case membershipOk hosted r a of
-              Left cls -> Done (Left (RuleViolation { digest: a.digest, class: cls }))
-              Right _ -> Loop { r: applyCore r a, i: i + 1 }
+  fold line
+    | Array.null line = Left (Gap { missing: h })
+    | otherwise = tailRec go { s: emptyState, i: 0 }
+        where
+        go { s, i } = case Array.index line i of
+          Nothing -> Done (Right s)
+          Just a -> case admit clockSkew hosted s (moveOf a) of
+            Left cls -> Done (Left (RuleViolation { digest: a.digest, class: cls }))
+            Right s' -> Loop { s: s', i: i + 1 }
+
+  moveOf a = { id: a.digest, signer: a.signer, time: a.time, payload: a.payload }
 
 isInteraction :: SignedEvent -> Boolean
 isInteraction se = case se.event of
@@ -411,38 +415,39 @@ snOf se = case se.event of
 
 -- | Sign a payload against a view: an interaction on the signer's
 -- | validated tip (`p`) whose anchor extends the view head (`prev`),
--- | signed with the signer's key at its index among the current keys.
--- | A signer whose KEL is not in the view, or whose key is not a
+-- | signed with the signer's key at its index among the current keys. Its
+-- | time is `now` (seconds), or the group's last recorded time when `now`
+-- | is before it. A signer whose KEL is not in the view, or whose key is not a
 -- | current key, signs nothing (`NotSigner`).
-signAction :: Signer -> GroupView -> Payload -> Either SyncRefusal SignedEvent
-signAction s (GroupView v) payload = do
+signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
+signAction s now (GroupView v) payload = do
   let notSigner = NotSigner { prefix: s.prefix }
   kel <- note notSigner (Map.lookup s.prefix v.kels)
   let key = Cesr.encode { code: Ed25519PubKey, raw: U8.slice 32 64 s.secretKey }
   index <- note notSigner (Array.elemIndex key (kelKeys kel))
   let
-    event = mkInteraction
+    event = interaction
       { prefix: s.prefix
       , sequenceNumber: kelSn kel + 1
       , priorDigest: kelTip kel
-      , anchors: [ encodeAnchor v.group v.head payload ]
+      , anchors: [ encodeAnchor v.group v.head (max now v.state.lastTime) payload ]
       }
     signature = Cesr.encode
       { code: Ed25519Sig
-      , raw: NaCl.sign (encodeUtf8 (serializeEvent event)) s.secretKey
+      , raw: NaCl.sign (encodeUtf8 (eventText event)) s.secretKey
       }
   pure { event, signatures: [ { index, signature } ] }
 
-object :: String -> Json -> Either String (Object Json)
-object what = note (what <> ": not an object") <<< toObject
+object :: String -> Exact -> Either String (Object Exact)
+object what = note (what <> ": not an object") <<< exactObject
 
-string :: String -> Json -> Either String String
-string what = note (what <> ": not a string") <<< toString
+string :: String -> Exact -> Either String String
+string what = note (what <> ": not a string") <<< exactString
 
-field :: Object Json -> String -> Either String Json
+field :: Object Exact -> String -> Either String Exact
 field o k = note ("missing " <> k) (Object.lookup k o)
 
-exactKeys :: String -> Array String -> Object Json -> Either String Unit
+exactKeys :: String -> Array String -> Object Exact -> Either String Unit
 exactKeys what labels o =
   unless (Array.sort (Object.keys o) == Array.sort labels)
     $ Left (what <> ": fields must be exactly " <> show labels)

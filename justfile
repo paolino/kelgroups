@@ -8,11 +8,11 @@ test:
 
 # Format Haskell sources
 format:
-    fourmolu -i lib/**/*.hs test/*.hs app/*.hs
+    fourmolu -i lib/**/*.hs server/**/*.hs test/*.hs app/*.hs
 
 # Lint Haskell sources
 lint:
-    hlint lib/
+    hlint lib/ server/
 
 # Format cabal file
 cabal-fmt:

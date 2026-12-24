@@ -24,6 +24,7 @@ extra_javascript:
 
 nav:
   - Home: index.md
+  - Group Rules: group-rules.md
   - Security Design: security-design.md
   - Implementation: implementation.md
   - Key Export: key-export.md

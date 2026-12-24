@@ -10,13 +10,16 @@ module Test.SyncSpec (checks) where
 import Prelude
 
 import Data.Argonaut.Core (fromArray, fromObject, fromString, stringify)
-import Data.Argonaut.Parser (jsonParser)
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
+import Data.String (joinWith)
 import Data.Either (Either(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Traversable (sequence, traverse)
 import Data.Tuple (Tuple(..))
+import Effect (Effect)
 import Effect.Aff (Aff, throwError)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
@@ -27,12 +30,15 @@ import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
 import Test.FakeServer (fakeCalls, fakeTransport, loseAnswers, newFake, setState)
-import Test.Fixtures (actionAnchor, appP, digestOf, genKeys, incept, interact, signWith, snOf)
+import Test.Fixtures (actionAnchor, appP, digestOf, genKeys, incept, interact, signWith, snOf, testTime)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
 import Test.Transports (indexCalls, newCalls, omitPrefix, posts, recording, reverseIndex)
 import Foreign.Object as Object
 import Test.World as W
+
+clock :: Effect BigInt
+clock = pure testTime
 
 tipOf :: String -> GroupView -> String
 tipOf p gv = case Map.lookup p (viewRecord gv).kels of
@@ -58,7 +64,7 @@ priorOf se = case se.event of
   _ -> ""
 
 postedDigest :: String -> String
-postedDigest body = case jsonParser body >>= decodeSignedEvent of
+postedDigest body = case parseExact body >>= decodeSignedEvent of
   Right se -> eventDigest se.event
   Left _ -> ""
 
@@ -102,12 +108,12 @@ checks =
           v0 <- sync tr w.group Nothing
           case v0, W.signerOf t.a w of
             Right view, Just sa -> do
-              r <- act tr sa view (App (fromString "own"))
+              r <- act clock tr sa view (App (fromString "own"))
               case r of
                 Right (Admitted adm) -> do
                   let
                     before = tipOf t.a view
-                    next = signAction sa view (App (fromString "next"))
+                    next = signAction sa testTime view (App (fromString "next"))
                   v1 <- sync tr w.group (Just view)
                   pure
                     [ Tuple "admitted against the view" (adm.prefix === t.a)
@@ -128,13 +134,13 @@ checks =
           case v0, W.signerOf t.a w of
             Right view, Just sa -> do
               liftEffect (loseAnswers f 3)
-              r <- act tr sa view (App (fromString "lost"))
+              r <- act clock tr sa view (App (fromString "lost"))
               calls <- liftEffect (fakeCalls f)
               let
                 lost = case Array.head calls.posts of
                   Just b -> postedDigest b
                   Nothing -> ""
-                next = signAction sa view (App (fromString "next"))
+                next = signAction sa testTime view (App (fromString "next"))
               v1 <- sync tr w.group (Just view)
               pure
                 [ Tuple "unanswered after three identical attempts"
@@ -154,14 +160,14 @@ checks =
           v0 <- sync tr w.group Nothing
           case v0, W.signerOf t.a w, W.signerOf t.c w, Array.head stranger.current.pairs of
             Right view, Just sa, Just sc, Just kp -> do
-              outside <- act tr { prefix: stranger.prefix, secretKey: kp.secretKey } view (App (fromString "x"))
-              wrongKey <- act tr { prefix: t.a, secretKey: sc.secretKey } view (App (fromString "y"))
+              outside <- act clock tr { prefix: stranger.prefix, secretKey: kp.secretKey } view (App (fromString "x"))
+              wrongKey <- act clock tr { prefix: t.a, secretKey: sc.secretKey } view (App (fromString "y"))
               calls <- liftEffect (fakeCalls f)
               pure
                 [ Tuple "a signer outside the view" (outside === Left (NotSigner { prefix: stranger.prefix }))
                 , Tuple "a key that is not a current key" (wrongKey === Left (NotSigner { prefix: t.a }))
                 , Tuple "no request sent" (Array.length calls.posts === 0)
-                , Tuple "the signer itself still signs" (map (const unit) (signAction sa view (App (fromString "z"))) === Right unit)
+                , Tuple "the signer itself still signs" (map (const unit) (signAction sa testTime view (App (fromString "z"))) === Right unit)
                 ]
             _, _, _, _ -> pure (failed "setup")
       , effectful "a refusal other than a stale head or tip is reported once, not retried or re-signed" do
@@ -177,7 +183,7 @@ checks =
                   let
                     body = "{\"error\":\"" <> err <> "\",\"detail\":\"refused\"}"
                     tr = recording calls (withPost { status, body } (fakeTransport f))
-                  r <- act tr sa view (App (fromString err))
+                  r <- act clock tr sa view (App (fromString err))
                   ps <- posts calls
                   ix <- indexCalls calls
                   pure $ Tuple (show status <> " " <> err)
@@ -235,9 +241,9 @@ checks =
           case v0, W.ident t.a w of
             Right view, Just idA -> do
               let
-                Tuple good idA' = interact [ actionAnchor w.group w.head (appP (fromString "q")) ] idA
+                Tuple good idA' = interact [ actionAnchor testTime w.group w.head (appP (fromString "q")) ] idA
                 bad = good { signatures = (signWith other.pairs good.event).signatures }
-                Tuple later _ = interact [ actionAnchor w.group (digestOf good) (appP (fromString "r")) ] idA'
+                Tuple later _ = interact [ actionAnchor testTime w.group (digestOf good) (appP (fromString "r")) ] idA'
                 withA es = map (\(Tuple p xs) -> if p == t.a then Tuple p es else Tuple p xs) (W.kels w)
               liftEffect (setState f (digestOf bad) (withA (Array.snoc idA.events bad)))
               forged <- sync tr w.group (Just view)
@@ -356,7 +362,7 @@ checks =
 
 -- | A KEL answer: the wire form of these events.
 kelBody :: Array SignedEvent -> String
-kelBody es = stringify (fromArray (map encodeSignedEvent es))
+kelBody es = "[" <> joinWith "," (map encodeSignedEvent es) <> "]"
 
 -- | An index answer naming these prefixes (tips from the KELs).
 indexBody :: String -> Array String -> Array (Tuple String (Array SignedEvent)) -> String

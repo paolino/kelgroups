@@ -1,62 +1,83 @@
 {- |
 Module      : KelGroups.GroupView
-Description : Read-only projection of a roster for the vote machine
+Description : Read-only view of a group for an application
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-The view the vote machine reads its franchise from. It is built from a
-sovereign 'KelGroups.Group.Roster' and from nothing else, it exposes
-queries only, and it carries no capability to return or replace a
-roster: a fold handed a 'GroupView' can read membership and admin
-standing and can produce nothing but vote payload.
+What a group shows its application and the vote machine: its members,
+who holds the admin status, and who is present. It exposes queries
+only, and it carries no capability to return or change a group: a fold
+handed a 'GroupView' can read standing and can produce nothing but its
+own payload.
 
-The franchise is the admins of the view: the roster's admins that are
-also members, in the roster's own order. Admission keeps every admin a
-member; the filter makes the view agree with the Lean @GroupView@
-(an admin is a member holding an admin role) for any roster.
+Two facts are kept apart. /Admin status/ is what the roster says, and
+money consequences follow it: a silent admin who is removed still has
+to be wound up. A /present admin/ is an admin who has not gone silent,
+and only present admins vote: 'isAdmin', 'admins' and 'adminCount'
+mean present admins.
 -}
 module KelGroups.GroupView
     ( GroupView
     , groupView
+    , members
     , isMember
     , isAdmin
     , admins
     , adminCount
+    , hasAdmin
+    , silentAdmins
     ) where
 
 import Data.Text (Text)
-import KelGroups.Group qualified as Group
 import Numeric.Natural (Natural)
 
-{- | An immutable projection of a roster. The constructor is not
-exported: a view is built by 'groupView' only.
+{- | An immutable view of a group. The constructor is not exported: a
+view is built by 'groupView' only.
 -}
 data GroupView = GroupView
     { viewMembers :: [Text]
-    , viewAdmins :: [Text]
+    , viewStatus :: [Text]
+    , viewPresent :: [Text]
     }
     deriving stock (Eq, Show)
 
--- | Project the members and the admin standing of a roster.
-groupView :: Group.Roster -> GroupView
-groupView r =
+{- | A view from the members, the admins by status and the members
+present. An admin is a member holding the status, in the given order;
+the filter keeps the view right for any input.
+-}
+groupView :: [Text] -> [Text] -> [Text] -> GroupView
+groupView ms as present =
     GroupView
-        { viewMembers = Group.members r
-        , viewAdmins = filter (`elem` Group.members r) (Group.admins r)
+        { viewMembers = ms
+        , viewStatus = filter (`elem` ms) as
+        , viewPresent = present
         }
 
--- | Is the key a current member of the roster?
+-- | The current members.
+members :: GroupView -> [Text]
+members = viewMembers
+
+-- | Is the key a current member?
 isMember :: Text -> GroupView -> Bool
 isMember k = elem k . viewMembers
 
--- | Is the key a current member holding the admin grant?
+-- | Is the key a present admin?
 isAdmin :: Text -> GroupView -> Bool
-isAdmin k = elem k . viewAdmins
+isAdmin k = elem k . admins
 
--- | The franchise: the admin members, in the roster's admin order.
+-- | The franchise: the present admins, in the roster's order.
 admins :: GroupView -> [Text]
-admins = viewAdmins
+admins v = filter (`elem` viewPresent v) (viewStatus v)
 
 -- | The size of the franchise.
 adminCount :: GroupView -> Natural
-adminCount = fromIntegral . length . viewAdmins
+adminCount = fromIntegral . length . admins
+
+-- | Does the key hold the admin status, silent or not?
+hasAdmin :: Text -> GroupView -> Bool
+hasAdmin k = elem k . viewStatus
+
+-- | The admins who went silent, in the roster's order.
+silentAdmins :: GroupView -> [Text]
+silentAdmins v =
+    filter (`notElem` viewPresent v) (viewStatus v)

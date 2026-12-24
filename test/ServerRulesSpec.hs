@@ -1,0 +1,290 @@
+{- |
+Module      : ServerRulesSpec
+Description : Time, the application and replay at the server
+Copyright   : (c) 2026 Paolo Veronelli
+License     : Apache-2.0
+
+The store and the HTTP server with a clock that the test moves and an
+application that can refuse: what is refused stores nothing, what is
+admitted is replayed the same on reopening and by a member who holds
+only the fetched KELs.
+-}
+module ServerRulesSpec (spec) where
+
+import Control.Exception (SomeException, try)
+import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Database.SQLite.Simple (withConnection)
+import GroupFixtures (actWith)
+import GroupStoreSpec (insertRow, memberTable)
+import KelGroups.App
+    ( AppRefusal (..)
+    , AppRules (..)
+    , Change (..)
+    , Happening (..)
+    , noApp
+    )
+import KelGroups.Group
+    ( Admission (..)
+    , Config (..)
+    , GroupRefusal (..)
+    , Payload (..)
+    , ThresholdRule (..)
+    , actionAnchor
+    )
+import KelGroups.Kel (MemberKel)
+import KelGroups.Kel.Codec (encodeSignedEvent)
+import KelGroups.Kel.Store
+    ( MemberKels
+    , admitAction
+    , closeMemberKels
+    , lookupApplication
+    , lookupMemberKel
+    , openMemberKels
+    , submitMemberEvent
+    )
+import KelGroups.Replay
+    ( ReplayError (..)
+    , advanceTo
+    , replayGroup
+    )
+import KelGroups.Server (kelApp)
+import Keri.Event (eventDigest)
+import Keri.Kel (SignedEvent (..))
+import MemberKelFixtures (Chain (..), genRotChain)
+import MemberKelServerSpec (Srv (..), request)
+import MemberKelStoreSpec (dumpTables, withDb)
+import Network.HTTP.Client qualified as HC
+import Network.Wai.Handler.Warp qualified as Warp
+import Test.Hspec
+    ( Spec
+    , describe
+    , expectationFailure
+    , it
+    , shouldBe
+    , shouldSatisfy
+    )
+import Test.QuickCheck (generate)
+
+config :: Config
+config = Config 1000 600 (MoreThan 1 2)
+
+{- | Keeps the membership changes it is told of and the data it
+accepts, and refuses the data @"no"@.
+-}
+rules :: AppRules [Text]
+rules =
+    AppRules
+        { appStart = []
+        , appChange = \h s -> s <> [described (change h)]
+        , appJudge = \_ _ who d s ->
+            if d == String "no"
+                then Left (AppRefusal "unwelcome" "no is no")
+                else Right (s <> ["data from " <> who])
+        }
+  where
+    described = \case
+        Added _ -> "added"
+        Removed _ -> "removed"
+        Granted _ -> "granted"
+        Revoked _ -> "revoked"
+        WentSilent _ -> "silent"
+        CameBack _ -> "back"
+        Configured -> "configured"
+
+-- | A store on a file with the test's clock.
+data Bench = Bench
+    { bKels :: MemberKels [Text]
+    , bClock :: IORef Integer
+    , bPath :: FilePath
+    }
+
+-- | A founder and two more members, hosted; the clock at 1000.
+data Cast = Cast
+    { alice :: Chain
+    , bob :: Chain
+    , carol :: Chain
+    }
+
+withBench :: (Bench -> Cast -> IO a) -> IO a
+withBench k = withDb $ \path -> do
+    clock <- newIORef 1000
+    kels <- openMemberKels rules (readIORef clock) path
+    cast <-
+        Cast
+            <$> generate genRotChain
+            <*> generate genRotChain
+            <*> generate genRotChain
+    mapM_
+        (\se -> submitMemberEvent kels se >>= either (fail . show) pure)
+        (chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast))
+    r <- k (Bench kels clock path) cast
+    closeMemberKels kels
+    pure r
+
+-- | A member's KEL extended with an action signed at @t@.
+signing
+    :: Integer
+    -> Maybe (Text, Text)
+    -> Payload
+    -> Chain
+    -> (SignedEvent, Chain)
+signing t at pl = actWith [actionAnchor t at pl]
+
+admitOk :: Bench -> SignedEvent -> IO Admission
+admitOk b se =
+    admitAction (bKels b) se
+        >>= either (fail . ("refused: " <>) . show) pure
+
+refusal :: Bench -> SignedEvent -> IO (Maybe GroupRefusal)
+refusal b se =
+    either Just (const Nothing) <$> admitAction (bKels b) se
+
+{- | Alice founds the group and adds Bob, who says @"yes"@: the group
+id, its head, and the KELs after it.
+-}
+founded :: Bench -> Cast -> IO (Text, Text, Cast)
+founded b cast = do
+    let (g, a1) = signing 1000 Nothing (Genesis config) (alice cast)
+        gid = eventDigest (event g)
+        (add, a2) =
+            signing
+                1000
+                (Just (gid, gid))
+                (Add (chPrefix (bob cast)))
+                a1
+    _ <- admitOk b g
+    ad <- admitOk b add
+    let (said, b1) =
+            signing
+                1000
+                (Just (gid, admittedHead ad))
+                (App "yes")
+                (bob cast)
+    sd <- admitOk b said
+    pure (gid, admittedHead sd, cast{alice = a2, bob = b1})
+
+kelsOf :: Bench -> [Chain] -> IO (Map.Map Text MemberKel)
+kelsOf b chains = do
+    found <- mapM (lookupMemberKel (bKels b) . chPrefix) chains
+    pure $
+        Map.fromList
+            [ (chPrefix c, kel)
+            | (c, Just kel) <- zip chains found
+            ]
+
+spec :: Spec
+spec = describe "server rules" $ do
+    it "refuses a time the clock does not tolerate, storing nothing" $
+        withBench $ \b cast -> do
+            (gid, hd, cast') <- founded b cast
+            writeIORef (bClock b) 2000
+            let at t =
+                    fst $
+                        signing t (Just (gid, hd)) Present (alice cast')
+            before <- withConnection (bPath b) dumpTables
+            refusal b (at 999) >>= (`shouldBe` Just TimeBeforeLast)
+            refusal b (at 1699) >>= (`shouldBe` Just TimeTooOld)
+            refusal b (at 2001) >>= (`shouldBe` Just TimeAhead)
+            after <- withConnection (bPath b) dumpTables
+            after `shouldBe` before
+            refusal b (at 1700) >>= (`shouldBe` Nothing)
+
+    it "answers an application refusal with its class, storing nothing" $
+        withBench $ \b cast -> do
+            (gid, hd, cast') <- founded b cast
+            let (no, _) =
+                    signing 1000 (Just (gid, hd)) (App "no") (alice cast')
+            mgr <- HC.newManager HC.defaultManagerSettings
+            before <- withConnection (bPath b) dumpTables
+            state <- fmap snd <$> lookupApplication (bKels b) gid
+            answer <-
+                Warp.testWithApplication
+                    (pure (kelApp (bKels b) Nothing))
+                    $ \port ->
+                        request
+                            (Srv port mgr)
+                            "POST"
+                            "/actions"
+                            ( Just $
+                                encodingToLazyByteString $
+                                    encodeSignedEvent no
+                            )
+            fst answer `shouldBe` 422
+            snd answer
+                `shouldBe` object
+                    [ "error" .= ("unwelcome" :: Text)
+                    , "detail" .= ("no is no" :: Text)
+                    ]
+            after <- withConnection (bPath b) dumpTables
+            after `shouldBe` before
+            unmoved <- fmap snd <$> lookupApplication (bKels b) gid
+            unmoved `shouldBe` state
+            state
+                `shouldBe` Just ["added", "added", "data from " <> chPrefix (bob cast)]
+
+    it "replays the same application state on reopening, without a clock" $
+        withBench $ \b cast -> do
+            (gid, _, _) <- founded b cast
+            live <- lookupApplication (bKels b) gid
+            again <- openMemberKels rules (pure 1000000) (bPath b)
+            reopened <- lookupApplication again gid
+            closeMemberKels again
+            fmap snd reopened `shouldBe` fmap snd live
+            fmap fst reopened `shouldBe` fmap fst live
+
+    it "refuses to open when the application refuses the history" $
+        withBench $ \b cast -> do
+            _ <- founded b cast
+            let strict =
+                    rules
+                        { appJudge = \_ _ _ _ _ ->
+                            Left (AppRefusal "never" "never")
+                        }
+            opened strict b >>= (`shouldFailWith` "never")
+
+    it "refuses to open on actions recorded without a time" $
+        withBench $ \b cast -> do
+            let old =
+                    object
+                        ["payload" .= object ["t" .= ("genesis" :: Text)]]
+                (se, _) = actWith [old] (alice cast)
+            table <- withConnection (bPath b) memberTable
+            withConnection (bPath b) $ \c -> insertRow c table se
+            opened noApp b >>= (`shouldFailWith` "without a time")
+
+    it "shows later silences without recording them" $
+        withBench $ \b cast -> do
+            (gid, _, _) <- founded b cast
+            Just live <- lookupApplication (bKels b) gid
+            let (_, later) = advanceTo rules 2001 live
+            later `shouldBe` snd live <> ["silent"]
+
+    it "rebuilds a group from the fetched KELs alone" $
+        withBench $ \b cast -> do
+            (gid, hd, cast') <- founded b cast
+            -- a group of Carol's own, in KELs that are fetched too
+            let (other, _) =
+                    signing 1000 Nothing (Genesis config) (carol cast')
+            _ <- admitOk b other
+            kels <- kelsOf b [alice cast', bob cast', carol cast']
+            live <- lookupApplication (bKels b) gid
+            either (const Nothing) Just (replayGroup rules kels gid hd)
+                `shouldBe` live
+            partial <- kelsOf b [alice cast']
+            case replayGroup rules partial gid hd of
+                Left (ReplayGap _) -> pure ()
+                other' -> expectationFailure (show (() <$ other'))
+  where
+    opened :: AppRules s -> Bench -> IO (Either SomeException ())
+    opened r b =
+        try $
+            openMemberKels r (pure 1000) (bPath b)
+                >>= closeMemberKels
+    shouldFailWith result word =
+        either (Just . show) (const Nothing) result
+            `shouldSatisfy` maybe False (word `isInfixOf`)

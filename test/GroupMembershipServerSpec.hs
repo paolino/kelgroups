@@ -280,11 +280,14 @@ spec = describe "POST /actions (membership actions)" $
                 replay srv tWorld
                 let hd = maybe tGroup id (headIn tGroup tWorld)
                     anchored pl = actionAnchor tGroup hd pl
+                    proposed o =
+                        object
+                            ["t" .= ("propose" :: Text), "mutation" .= o]
                     shapes =
                         [ ("add without member", anchored (object ["t" .= ("add" :: Text)]))
                         ,
                             ( "remove with an extra key"
-                            , anchored
+                            , anchored . proposed $
                                 ( object
                                     [ "t" .= ("remove" :: Text)
                                     , "member" .= tB
@@ -294,11 +297,13 @@ spec = describe "POST /actions (membership actions)" $
                             )
                         ,
                             ( "grant member a number"
-                            , anchored (object ["t" .= ("grant" :: Text), "member" .= (1 :: Int)])
+                            , anchored
+                                (proposed (object ["t" .= ("grant" :: Text), "member" .= (1 :: Int)]))
                             )
                         ,
                             ( "revoke member a list"
-                            , anchored (object ["t" .= ("revoke" :: Text), "member" .= [tE]])
+                            , anchored
+                                (proposed (object ["t" .= ("revoke" :: Text), "member" .= [tE]]))
                             )
                         ,
                             ( "leave with a member"

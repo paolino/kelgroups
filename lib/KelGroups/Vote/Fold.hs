@@ -43,7 +43,8 @@ module KelGroups.Vote.Fold
     , foldFrom
     ) where
 
-import Data.List (delete, foldl')
+import Data.List (delete)
+import Data.List qualified as List
 import Data.Maybe (isNothing, mapMaybe)
 import Data.Text (Text)
 import KelGroups.GroupView (GroupView)
@@ -264,6 +265,6 @@ foldFrom
     -> [(Text, VoteEvent)]
     -> VoteState
 foldFrom threshold view =
-    foldl'
+    List.foldl'
         ( \current (signer, event) -> applyVoteEvent threshold view current signer event
         )

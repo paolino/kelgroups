@@ -2,14 +2,19 @@
 -- | identities with their KELs, one group, its head and the actions
 -- | signed into it in order. `act` signs an action of an identity
 -- | against the current head on its current tip and appends it, without
--- | judging it: the scenario decides what is legal. The expected roster
--- | is kept as sets by the rule effects of the Lean `applyCore`, written
--- | here from the specification, not from the client.
+-- | judging it: the scenario decides what is legal. A voted change
+-- | (remove, grant, revoke) is a proposal and, when it is legal, the
+-- | approvals a majority of all admins needs, so it has taken effect when
+-- | `act` returns. Every action of a world carries the world's time and
+-- | nobody falls silent. The expected roster is kept as sets by the effect
+-- | of each change, written here from the specification, not from the
+-- | client.
 module Test.World
   ( World
   , Intent(..)
   , Logged
   , found
+  , foundAt
   , act
   , actAt
   , rotateIn
@@ -17,6 +22,7 @@ module Test.World
   , kels
   , kelsWithout
   , genTeam
+  , genTeamAt
   , Team
   , genRun
   , Pair
@@ -31,8 +37,10 @@ import Prelude
 
 import Data.Argonaut.Core (Json, fromString)
 import Data.Array as Array
+import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
+import JS.BigInt (BigInt)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
@@ -44,16 +52,19 @@ import Test.Fixtures
   , actionAnchor
   , addP
   , appP
+  , approveP
   , digestOf
   , genKeys
-  , genesisAnchor
-  , grantP
+  , genesisAnchorAt
+  , grantM
   , incept
   , interact
   , leaveP
-  , removeP
-  , revokeP
+  , proposeP
+  , removeM
+  , revokeM
   , rotate
+  , testTime
   )
 import Test.QuickCheck.Gen (Gen, chooseInt, elements)
 import Data.Array.NonEmpty as NEA
@@ -73,6 +84,7 @@ type Logged = { signer :: String, digest :: String, event :: SignedEvent }
 type World =
   { ids :: Map String Ident
   , group :: String
+  , time :: BigInt
   , head :: String
   , log :: Array Logged
   , members :: Set String
@@ -84,30 +96,55 @@ ident pfx w = Map.lookup pfx w.ids
 
 -- | A group founded by the first identity; every identity hosted.
 found :: Ident -> Array Ident -> World
-found founder others =
+found = foundAt testTime
+
+-- | The same, signing at this time.
+foundAt :: BigInt -> Ident -> Array Ident -> World
+foundAt time founder others =
   let
-    Tuple se founder' = interact [ genesisAnchor ] founder
+    Tuple se founder' = interact [ genesisAnchorAt time ] founder
     g = digestOf se
   in
     { ids: Map.fromFoldable
         (map (\i -> Tuple i.prefix i) (Array.cons founder' others))
     , group: g
+    , time
     , head: g
     , log: [ { signer: founder.prefix, digest: g, event: se } ]
     , members: Set.singleton founder.prefix
     , admins: Set.singleton founder.prefix
     }
 
+-- | The mutation a voted intent proposes.
+mutationOf :: Intent -> Maybe Json
+mutationOf = case _ of
+  IRemove x -> Just (removeM x)
+  IGrant x -> Just (grantM x)
+  IRevoke x -> Just (revokeM x)
+  _ -> Nothing
+
 payloadOf :: Intent -> Json
-payloadOf = case _ of
+payloadOf i = case i of
   IAdd x -> addP x
-  IRemove x -> removeP x
-  IGrant x -> grantP x
-  IRevoke x -> revokeP x
   ILeave -> leaveP
   IApp d -> appP d
+  _ -> case mutationOf i of
+    Just m -> proposeP m
+    Nothing -> leaveP
 
--- | The Lean `applyCore` effect of an admitted action, on sets.
+-- | Whether an admin's proposal of this change can be carried through.
+votable :: String -> Intent -> World -> Boolean
+votable s i w =
+  Set.member s w.admins && case i of
+    IRemove x -> Set.member x w.members && guarded
+    IGrant x -> Set.member x w.members && not (Set.member x w.admins)
+    IRevoke x -> Set.member x w.admins && guarded
+    _ -> false
+  where
+  after = effect s i w
+  guarded = Set.isEmpty after.members || not (Set.isEmpty after.admins)
+
+-- | The effect of an admitted action, on sets.
 effect :: String -> Intent -> World -> World
 effect s i w = case i of
   IAdd x -> w { members = Set.insert x w.members }
@@ -125,13 +162,29 @@ act s i w = actAt w.head s i w
 -- | and append it to the signer's KEL; the head becomes this action and
 -- | the oracle applies its effect.
 actAt :: String -> String -> Intent -> World -> World
-actAt prev s i w = case ident s w of
+actAt prev s i w = case mutationOf i of
+  Nothing -> effect s i (sign prev s (payloadOf i) w)
+  Just _
+    | votable s i w ->
+        let
+          proposed = sign prev s (payloadOf i) w
+          n = Set.size w.admins
+          others = Array.filter (_ /= s) (Set.toUnfoldable w.admins)
+          voters = if n == 1 then [ s ] else Array.take ((n + 1) / 2) others
+          voted = foldl (\v x -> sign v.head x (approveP proposed.head) v) proposed voters
+        in
+          effect s i voted
+    | otherwise -> sign prev s (payloadOf i) w
+
+-- | Sign one action extending `prev` and append it; no effect.
+sign :: String -> String -> Json -> World -> World
+sign prev s payload w = case ident s w of
   Nothing -> w
   Just id ->
     let
-      Tuple se id' = interact [ actionAnchor w.group prev (payloadOf i) ] id
+      Tuple se id' = interact [ actionAnchor w.time w.group prev payload ] id
     in
-      effect s i w
+      w
         { ids = Map.insert s id' w.ids
         , head = digestOf se
         , log = Array.snoc w.log { signer: s, digest: digestOf se, event: se }
@@ -159,12 +212,16 @@ kelsWithout ps w = Array.filter (\(Tuple p _) -> not (Array.elem p ps)) (kels w)
 type Team = { world :: World, a :: String, b :: String, c :: String, u :: String }
 
 genTeam :: Gen Team
-genTeam = do
+genTeam = genTeamAt testTime
+
+-- | The same team, signing at this time.
+genTeamAt :: BigInt -> Gen Team
+genTeamAt time = do
   a <- incept <$> genKeys <*> genKeys
   b <- incept <$> genKeys <*> genKeys
   c <- incept <$> genKeys <*> genKeys
   u <- incept <$> genKeys <*> genKeys
-  let w = act a.prefix (IAdd b.prefix) (found a [ b, c, u ])
+  let w = act a.prefix (IAdd b.prefix) (foundAt time a [ b, c, u ])
   pure { world: w, a: a.prefix, b: b.prefix, c: c.prefix, u: u.prefix }
 
 -- | `n` legal steps: actions by members that the rule admits, and
@@ -228,7 +285,7 @@ foundAlso s w = case ident s w of
   Nothing -> { one: w, two: w }
   Just id ->
     let
-      Tuple se id' = interact [ genesisAnchor ] id
+      Tuple se id' = interact [ genesisAnchorAt w.time ] id
       g = digestOf se
       ids = Map.insert s id' w.ids
     in
@@ -236,6 +293,7 @@ foundAlso s w = case ident s w of
       , two:
           { ids
           , group: g
+          , time: w.time
           , head: g
           , log: [ { signer: s, digest: g, event: se } ]
           , members: Set.singleton s

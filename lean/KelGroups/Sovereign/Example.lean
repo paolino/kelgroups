@@ -22,21 +22,35 @@ def encOpt : Option Nat → Nat
   | none => 0
   | some d => d + 1
 
+def encThreshold : ThresholdRule → Nat
+  | .atLeast n d => encList [0, n, d]
+  | .moreThan n d => encList [1, n, d]
+
+def encConfig (c : Config) : Nat := encList [c.silence, c.wait, encThreshold c.threshold]
+
+def encMutation : Mutation → Nat
+  | .remove x => encList [0, x]
+  | .grant x => encList [1, x]
+  | .revoke x => encList [2, x]
+  | .configure c => encList [3, encConfig c]
+  | .elect x => encList [4, x]
+
 def encPayload : Payload → Nat
-  | .genesis => encList [0]
+  | .genesis c => encList [0, encConfig c]
   | .add x => encList [1, x]
-  | .remove x => encList [2, x]
-  | .grant x => encList [3, x]
-  | .revoke x => encList [4, x]
-  | .leave => encList [5]
+  | .propose m => encList [2, encMutation m]
+  | .approve i => encList [3, i]
+  | .leave => encList [4]
+  | .present => encList [5]
   | .app d => encList [6, d]
 
-/-- Events are told apart by list length (2, 3, 6); digest-valued fields come
+/-- Events are told apart by list length (2, 3, 7); digest-valued fields come
     first, where they are squared least, to keep codes small. -/
 def encEvent : Event → Nat
   | .icp e => encList [e.pfx, e.body]
   | .rot r => encList [r.p, r.pfx, r.body]
-  | .ixn a => encList [a.p, encOpt a.prev, a.signer, a.gid, encPayload a.payload, a.sig]
+  | .ixn a =>
+    encList [a.p, encOpt a.prev, encPayload a.payload, a.gid, a.signer, a.time, a.sig]
 
 theorem pair_lt {a b t : Nat} (h : a + b < t) : pair a b < t * t := by
   unfold pair
@@ -82,9 +96,28 @@ theorem lt_encList : ∀ {x : Nat} {l : List Nat}, x ∈ l → x < encList l
 theorem encOpt_inj {o o' : Option Nat} (h : encOpt o = encOpt o') : o = o' := by
   cases o <;> cases o' <;> simp_all [encOpt]
 
+theorem encThreshold_inj {t t' : ThresholdRule} (h : encThreshold t = encThreshold t') :
+    t = t' := by
+  cases t <;> cases t' <;> (simp only [encThreshold] at h; have := encList_inj _ _ h; simp_all)
+
+theorem encConfig_inj {c c' : Config} (h : encConfig c = encConfig c') : c = c' := by
+  have := encList_inj _ _ h
+  simp only [List.cons.injEq, and_true] at this
+  obtain ⟨h1, h2, h3⟩ := this
+  cases c; cases c'
+  simp only at h1 h2 h3
+  subst h1 h2
+  rw [encThreshold_inj h3]
+
+theorem encMutation_inj {m m' : Mutation} (h : encMutation m = encMutation m') : m = m' := by
+  cases m <;> cases m' <;> (simp only [encMutation] at h; have := encList_inj _ _ h; simp_all)
+  exact encConfig_inj this
+
 theorem encPayload_inj {p p' : Payload} (h : encPayload p = encPayload p') : p = p' := by
   cases p <;> cases p' <;>
     first | rfl | (simp only [encPayload] at h; have := encList_inj _ _ h; simp_all)
+  · exact encConfig_inj this
+  · exact encMutation_inj this
 
 theorem encEvent_inj (e e' : Event) (h : encEvent e = encEvent e') : e = e' := by
   cases e with
@@ -99,13 +132,12 @@ theorem encEvent_inj (e e' : Event) (h : encEvent e = encEvent e') : e = e' := b
     | ixn a' =>
       simp only [encEvent] at h
       have := encList_inj _ _ h
-      simp only [List.cons.injEq] at this
-      obtain ⟨h1, h2, h3, h4, h5, h6, -⟩ := this
+      simp only [List.cons.injEq, and_true] at this
+      obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := this
       cases a; cases a'
-      simp only at h1 h3 h4 h6
-      subst h1 h3 h4 h6
-      simp only at h2 h5
-      rw [encOpt_inj h2, encPayload_inj h5]
+      simp only at h1 h2 h3 h4 h5 h6 h7
+      subst h1 h4 h5 h6 h7
+      rw [encOpt_inj h2, encPayload_inj h3]
     | _ => simp only [encEvent] at h; have := encList_inj _ _ h; simp_all
 
 theorem encEvent_no_self_p (e : Event) : e.p ≠ some (encEvent e) := by
@@ -116,25 +148,25 @@ theorem encEvent_no_self_p (e : Event) : e.p ≠ some (encEvent e) := by
     intro h; rw [Option.some.inj h] at hlt; exact Nat.lt_irrefl _ hlt
   | ixn a =>
     have hlt : a.p < encEvent (.ixn a) :=
-      lt_encList (l := [a.p, encOpt a.prev, a.signer, a.gid, encPayload a.payload, a.sig])
+      lt_encList (l := [a.p, encOpt a.prev, encPayload a.payload, a.gid, a.signer, a.time, a.sig])
         (by simp)
     intro h; rw [Option.some.inj h] at hlt; exact Nat.lt_irrefl _ hlt
 
 theorem encEvent_no_self_prev (a : Action) : a.prev ≠ some (encEvent (.ixn a)) := by
   intro h
   have hlt : encOpt a.prev < encEvent (.ixn a) :=
-    lt_encList (l := [a.p, encOpt a.prev, a.signer, a.gid, encPayload a.payload, a.sig])
+    lt_encList (l := [a.p, encOpt a.prev, encPayload a.payload, a.gid, a.signer, a.time, a.sig])
       (by simp)
   generalize encEvent (.ixn a) = E at hlt h
   rw [h] at hlt
   simp only [encOpt] at hlt; omega
 
 /-- A concrete witness: injective digests; a signature verifies iff it is the
-    signer's own (abstract) key; every KERI event valid; a SAID that omits the
-    group id and signature. -/
+    signer's own (abstract) key; every KERI event valid; a SAID of the signer
+    and its KEL link only, to keep group ids small. -/
 def concrete : Assumptions where
   digest := encEvent
-  said a := encList [a.signer, a.p, encPayload a.payload, encOpt a.prev]
+  said a := encList [a.signer, a.p]
   sigOk a := a.sig == a.signer
   icpOk _ := true
   rotOk _ _ := true
@@ -142,12 +174,11 @@ def concrete : Assumptions where
   no_self_p := encEvent_no_self_p
   no_self_prev := encEvent_no_self_prev
 
-/-! ## Evaluated trace
+/-! ## Evaluated admission trace
 
 Alice creates a group and adds Bob; Bob acts, rotates, and re-signs a stale
 action; a forged signature (refused for that reason alone), a replay and
-Alice's self-demotion as last admin are refused, and the
-same self-demotion is admitted once Bob is an admin. -/
+Alice leaving as the last admin are refused. -/
 
 namespace Trace
 
@@ -158,28 +189,31 @@ def icpA : Inception := ⟨alice, 10⟩
 def icpB : Inception := ⟨bob, 20⟩
 def tipOf (s : State) (i : Ident) : Digest := (tip C (s.kel i)).getD 0
 def headOf (s : State) (g : GroupId) : Option Digest := head C (s.chain g)
+def yes : Judge := fun _ _ => true
+def admitAt (s : State) (a : Action) : Option State := admit C 1 yes a.time s a
+def stepAt (s : State) (a : Action) : State := step C 1 yes s (.admit a.time a)
 
-def s1 : State := step C (step C State.empty (.host icpA)) (.host icpB)
+def s1 : State := step C 1 yes (step C 1 yes State.empty (.host icpA)) (.host icpB)
 
-def gen0 : Action := ⟨alice, 0, tipOf s1 alice, .genesis, none, alice⟩
+def gen0 : Action :=
+  ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2⟩, none, 0, alice⟩
 def gen : Action := { gen0 with gid := C.said gen0 }
 def g : GroupId := gen.gid
-def s2 : State := step C s1 (.admit gen)
+def s2 : State := stepAt s1 gen
 
-def addBob : Action := ⟨alice, g, tipOf s2 alice, .add bob, headOf s2 g, alice⟩
-def s3 : State := step C s2 (.admit addBob)
+def addBob : Action := ⟨alice, g, tipOf s2 alice, .add bob, headOf s2 g, 0, alice⟩
+def s3 : State := stepAt s2 addBob
 
-def bobAct : Action := ⟨bob, g, tipOf s3 bob, .app 7, headOf s3 g, bob⟩
-def s4 : State := step C s3 (.admit bobAct)
+def bobAct : Action := ⟨bob, g, tipOf s3 bob, .app 7, headOf s3 g, 1, bob⟩
+def s4 : State := stepAt s3 bobAct
 
 def rotB : Rotation := ⟨bob, tipOf s4 bob, 21⟩
-def s5 : State := step C s4 (.rotate rotB)
+def s5 : State := step C 1 yes s4 (.rotate rotB)
 
 /-- Bob's next action, signed against his tip from before the rotation. -/
-def bobStale : Action := ⟨bob, g, tipOf s4 bob, .app 8, headOf s5 g, bob⟩
+def bobStale : Action := ⟨bob, g, tipOf s4 bob, .app 8, headOf s5 g, 2, bob⟩
 /-- The same action re-signed against the new tip. -/
 def bobFresh : Action := { bobStale with p := tipOf s5 bob }
-def s6 : State := step C s5 (.admit bobFresh)
 
 /-- `bobFresh` carrying a signature that is not Bob's. -/
 def bobForged : Action := { bobFresh with sig := alice }
@@ -187,31 +221,401 @@ def bobForged : Action := { bobFresh with sig := alice }
     from admission under `C` only in the signature condition. -/
 def anySig : Assumptions := { concrete with sigOk := fun _ => true }
 
-/-- Alice drops her own admin while she is the only admin. -/
-def demote6 : Action := ⟨alice, g, tipOf s6 alice, .revoke alice, headOf s6 g, alice⟩
-
-def grantBob : Action := ⟨alice, g, tipOf s6 alice, .grant bob, headOf s6 g, alice⟩
-def s7 : State := step C s6 (.admit grantBob)
-def demote7 : Action := ⟨alice, g, tipOf s7 alice, .revoke alice, headOf s7 g, alice⟩
-def s8 : State := step C s7 (.admit demote7)
+/-- Alice leaves while she is the only admin. -/
+def aliceLeaves : Action := ⟨alice, g, tipOf s4 alice, .leave, headOf s4 g, 2, alice⟩
 
 #guard (host C State.empty icpA).isSome
-#guard (admit C s1 gen).isSome
-#guard (admit C s2 addBob).isSome
-#guard (admit C s3 bobAct).isSome
+#guard (admitAt s1 gen).isSome
+#guard (admitAt s2 addBob).isSome
+#guard (admitAt s3 bobAct).isSome
 #guard (rotate C s4 rotB).isSome
 #guard (s5.chain g).length == 3
-#guard (admit C s5 bobStale).isNone
-#guard (admit C s5 bobFresh).isSome
-#guard (admit C s5 bobForged).isNone
-#guard (admit anySig s5 bobForged).isSome
-#guard (admit C s6 addBob).isNone
-#guard (admit C s6 bobAct).isNone
-#guard (admit C s6 demote6).isNone
-#guard (admit C s7 demote7).isSome
-#guard (roster (s8.chain g)).admins == [bob]
-#guard (roster (s8.chain g)).members == [bob, alice]
+#guard (admitAt s5 bobStale).isNone
+#guard (admitAt s5 bobFresh).isSome
+#guard (admitAt s5 bobForged).isNone
+#guard (admit anySig 1 yes bobForged.time s5 bobForged).isSome
+#guard (admitAt s5 bobAct).isNone
+#guard (admitAt s4 aliceLeaves).isNone
 
 end Trace
+
+/-! ## The rules of a group that never stalls
+
+Times are plain numbers; read them as days. A proposal's id is written in the
+`p` field of the action that opens it, so that ids stay small. Each wait ends
+`skew + wait` after the recorded action that started it. -/
+
+namespace Scenario
+
+def alice : Ident := 1
+def bob : Ident := 2
+def carol : Ident := 3
+def dave : Ident := 4
+def erin : Ident := 5
+
+def cfg (silence wait : Nat) : Config := ⟨silence, wait, .moreThan 1 2⟩
+
+def act (t : Nat) (s : Ident) (pl : Payload) : Action := ⟨s, 0, 0, pl, none, t, s⟩
+def create (t : Nat) (s : Ident) (c : Config) := act t s (.genesis c)
+def add (t : Nat) (s x : Ident) := act t s (.add x)
+def propose (t : Nat) (s : Ident) (id : Nat) (m : Mutation) : Action :=
+  { act t s (.propose m) with p := id }
+def approve (t : Nat) (s : Ident) (id : Nat) := act t s (.approve id)
+def sign (t : Nat) (s : Ident) := act t s .present
+def leave (t : Nat) (s : Ident) := act t s .leave
+def data (t : Nat) (s : Ident) (d : Nat) := act t s (.app d)
+
+def idOf (a : Action) : Digest := a.p
+def yes : Judge := fun _ _ => true
+
+/-- Offer `a` to the group when the server's clock says `now`. -/
+def offer (skew : Nat) (judge : Judge) (now : Nat) (g : Group) (a : Action) : Option Group :=
+  if groupOk skew (fun _ => true) judge now [] g a then some (g.step idOf skew a).group
+  else none
+
+/-- Run actions that must all be admitted, each on time. -/
+def run (skew : Nat) (g : Option Group) (l : List Action) : Option Group :=
+  l.foldl (fun g a => g.bind fun g => offer skew yes a.time g a) g
+
+def founded (skew : Nat) (l : List Action) : Option Group := run skew (some Group.none) l
+
+def accepted (skew : Nat) (g : Option Group) (a : Action) : Bool :=
+  (run skew g [a]).isSome
+/-- Refused by a group that exists. -/
+def refused (skew : Nat) (g : Option Group) (a : Action) : Bool :=
+  g.isSome && (run skew g [a]).isNone
+
+def members (g : Option Group) := g.map (·.members)
+def admins (g : Option Group) := g.map (·.admins)
+def presentAdmins (g : Option Group) := g.map (·.presentAdmins)
+/-- The deadline of each open proposal, oldest first. -/
+def dues (g : Option Group) := g.map fun g => g.proposals.map (·.due)
+def approvals (g : Option Group) := g.map fun g => g.proposals.map (·.approvals)
+def config (g : Option Group) := g.map (·.config)
+/-- What happened before the action `a` was judged. -/
+def passed (skew : Nat) (g : Option Group) (a : Action) :=
+  g.map fun g => (g.step idOf skew a).passed
+
+/-! Founding two, three, four and five admins. -/
+
+def two (c : Config) : List Action :=
+  [create 0 alice c, add 0 alice bob, propose 0 alice 1 (.grant bob), approve 0 alice 1]
+def three (c : Config) : List Action :=
+  two c ++ [add 0 alice carol, propose 0 alice 2 (.grant carol), approve 0 bob 2]
+def four (c : Config) : List Action :=
+  three c ++ [add 0 alice dave, propose 0 alice 3 (.grant dave), approve 0 bob 3,
+    approve 0 carol 3]
+def five (c : Config) : List Action :=
+  four c ++ [add 0 alice erin, propose 0 alice 4 (.grant erin), approve 0 bob 4,
+    approve 0 carol 4]
+
+/-- Silence 30, wait 7, skew 1. -/
+abbrev month : Config := cfg 30 7
+
+#guard admins (founded 1 (five month)) == some [erin, dave, carol, bob, alice]
+
+/-! ### The lone admin back from holiday -/
+
+/-- Alice is the only admin; Bob and Carol are members. -/
+def lone : Option Group :=
+  founded 1 [create 0 alice month, add 0 alice bob, add 0 alice carol]
+
+-- While Alice is present nobody can be elected.
+#guard refused 1 lone (propose 30 bob 5 (.elect bob))
+-- She is away; Bob starts an election, which waits.
+def away : Option Group := run 1 lone [propose 95 bob 5 (.elect bob), approve 95 bob 5]
+#guard dues away == some [some 103]
+-- Back before the deadline, her signature cancels it and she decides alone.
+def home : Option Group := run 1 away [sign 100 alice]
+#guard dues home == some []
+#guard admins home == some [alice]
+#guard members (run 1 home [propose 100 alice 6 (.remove bob), approve 100 alice 6])
+  == some [carol, alice]
+-- Back after the deadline, the decision stands: Bob is an admin, and so is she.
+#guard admins (run 1 away [sign 104 alice]) == some [bob, alice]
+
+/-! ### One of two admins dies -/
+
+def pair₂ : Option Group := founded 1 (two month)
+
+-- While Bob is present Alice cannot approve her own proposal.
+#guard refused 1 (run 1 pair₂ [propose 20 alice 5 (.remove bob)]) (approve 20 alice 5)
+-- Once he is silent she can, and it waits.
+def removing : Option Group :=
+  run 1 pair₂ [propose 31 alice 5 (.remove bob), approve 31 alice 5]
+#guard dues removing == some [some 39]
+#guard members (run 1 removing [sign 38 alice]) == some [bob, alice]
+#guard members (run 1 removing [sign 39 alice]) == some [alice]
+#guard admins (run 1 removing [sign 39 alice]) == some [alice]
+
+/-! ### A waiting removal cancelled by a signature -/
+
+def contested : Option Group :=
+  run 1 pair₂ [propose 40 alice 5 (.remove bob), approve 40 alice 5]
+#guard dues contested == some [some 48]
+#guard dues (run 1 contested [sign 43 bob]) == some [none]
+#guard members (run 1 contested [sign 43 bob, sign 60 alice]) == some [bob, alice]
+-- After the deadline Bob is too late; his action is refused and not recorded,
+-- and the next recorded action settles the removal.
+#guard refused 1 contested (sign 48 bob)
+#guard members (run 1 contested [sign 49 alice]) == some [alice]
+
+/-! ### One of three, and one of four, admins dies -/
+
+-- Three: the two living are no majority of three without the proposer, so the
+-- removal waits.
+def three₁ : Option Group :=
+  run 1 (founded 1 (three month))
+    [propose 31 alice 5 (.remove carol), approve 32 bob 5]
+#guard dues three₁ == some [some 40]
+#guard admins (run 1 three₁ [sign 39 alice]) == some [carol, bob, alice]
+#guard admins (run 1 three₁ [sign 40 alice]) == some [bob, alice]
+
+-- Four: one approval of the three living is not enough, two are a majority of
+-- all and take effect at once.
+def four₁ : Option Group :=
+  run 1 (founded 1 (four month))
+    [sign 31 carol, propose 31 alice 5 (.remove dave), approve 31 bob 5]
+#guard dues four₁ == some [none]
+#guard admins (run 1 four₁ [approve 32 carol 5]) == some [carol, bob, alice]
+
+/-! ### The only admin dies -/
+
+def vacant : Option Group :=
+  run 1 lone [propose 31 bob 5 (.elect bob), approve 32 carol 5]
+#guard dues vacant == some [some 40]
+#guard presentAdmins vacant == some []
+def elected : Option Group := run 1 vacant [sign 40 bob]
+#guard admins elected == some [bob, alice]
+#guard presentAdmins elected == some [bob]
+-- The new admin removes the silent one by the ordinary rule.
+def buried : Option Group :=
+  run 1 elected [propose 40 bob 6 (.remove alice), approve 40 bob 6, sign 48 bob]
+#guard members buried == some [carol, bob]
+#guard admins buried == some [bob]
+-- With every other member silent too, Bob does it all alone.
+#guard admins (run 1 lone [propose 31 bob 5 (.elect bob), approve 31 bob 5, sign 39 bob])
+  == some [bob, alice]
+
+/-! ### Settings changed by vote -/
+
+def trio : Option Group := founded 1 (three month)
+
+def shorter : Option Group :=
+  run 1 trio [propose 1 alice 5 (.configure (cfg 10 3)), approve 1 bob 5]
+-- One approval of three is not a majority.
+#guard config shorter == some month
+-- Two are, and it takes effect at once.
+#guard config (run 1 shorter [approve 1 carol 5]) == some (cfg 10 3)
+-- Through silence it waits, under the old wait.
+def silently : Option Group :=
+  run 1 trio [propose 31 alice 5 (.configure (cfg 30 2)), approve 31 bob 5]
+#guard dues silently == some [some 39]
+#guard config (run 1 silently [sign 38 alice]) == some month
+#guard config (run 1 silently [sign 39 alice]) == some (cfg 30 2)
+-- Invalid parameters are refused, at creation and by vote.
+#guard refused 1 (some Group.none) (create 0 alice (cfg 30 1))
+#guard refused 1 (some Group.none) (create 0 alice (cfg 1 7))
+#guard refused 1 (some Group.none) (create 0 alice ⟨30, 7, .atLeast 0 1⟩)
+#guard refused 1 trio (propose 1 alice 5 (.configure (cfg 1 7)))
+
+/-! ### The application's refusal, the last admin, and fresh times -/
+
+def picky : Judge := fun _ a => a.payload != .app 13
+def never : Judge := fun _ _ => false
+
+#guard (lone.bind fun g => offer 1 picky 1 g (data 1 bob 7)).isSome
+#guard (lone.bind fun g => offer 1 picky 1 g (data 1 bob 13)).isNone
+-- The application is never asked about members.
+#guard (lone.bind fun g => offer 1 never 1 g (leave 1 bob)).isSome
+-- The last admin cannot leave other members behind.
+#guard refused 1 lone (leave 1 alice)
+-- A time ahead of the server's clock, older than the skew, or before the
+-- group's last action is refused.
+#guard (lone.bind fun g => offer 1 yes 4 g (sign 5 bob)).isNone
+#guard (lone.bind fun g => offer 1 yes 7 g (sign 5 bob)).isNone
+#guard (lone.bind fun g => offer 1 yes 6 g (sign 5 bob)).isSome
+#guard refused 1 (run 1 lone [sign 9 bob]) (sign 8 carol)
+
+/-! ### Any admin's signature cancels an election, a leave included -/
+
+/-- Alice and Bob are admins, Carol a member. Both admins are silent and
+    Carol elects herself. -/
+def electing : Option Group :=
+  run 1 (founded 1 (two month ++ [add 0 alice carol]))
+    [propose 31 carol 5 (.elect carol), approve 31 carol 5]
+
+#guard dues electing == some [some 39]
+#guard dues (run 1 electing [leave 32 alice]) == some []
+#guard admins (run 1 electing [leave 32 alice, sign 39 carol]) == some [bob]
+
+/-! ### An approval does not come back with its signer -/
+
+/-- Three admins and a member. Bob approves removing Dave, which Carol has
+    not approved. -/
+def approved : Option Group :=
+  run 1 (founded 1 (three month ++ [add 0 alice dave]))
+    [propose 1 alice 5 (.remove dave), approve 1 bob 5]
+
+#guard approvals approved == some [[bob]]
+-- Bob leaves.
+#guard approvals (run 1 approved [leave 2 bob]) == some [[]]
+-- Bob loses the admin role.
+#guard approvals (run 1 approved [propose 2 alice 6 (.revoke bob),
+  approve 2 carol 6, approve 2 bob 6]) == some [[]]
+
+/-! ## The cases of the design audit -/
+
+/-! ### A removal already waiting: the declared limit
+
+Alice, Bob and Carol are admins; Dave and Erin are members. Alice proposes
+removing Dave and Bob approves while Carol is silent. Then all three admins
+are lost. -/
+
+def doomed : Option Group :=
+  run 1 (founded 1 (three (cfg 10 5) ++ [add 0 alice dave, add 0 alice erin]))
+    [propose 11 alice 5 (.remove dave), approve 12 bob 5]
+#guard dues doomed == some [some 18]
+-- Signing does not stop it, and after the deadline Dave cannot act any more.
+#guard dues (run 1 doomed [sign 13 dave]) == some [some 18]
+#guard refused 1 doomed (sign 18 dave)
+#guard refused 1 doomed (propose 100 dave 6 (.elect dave))
+-- Any other member rescues the group.
+#guard admins (run 1 doomed [propose 23 erin 6 (.elect erin), approve 23 erin 6,
+  sign 29 erin]) == some [erin, carol, bob, alice]
+
+/-! ### A silent member's approval is dropped
+
+Alice, Bob and Carol are admins. Carol approves her own removal, which no one
+else does, and goes silent. Back, she is not under it. -/
+
+def stale : Option Group :=
+  run 300 (founded 300 (three (cfg 600 301)))
+    [propose 0 alice 5 (.remove carol), approve 0 carol 5, sign 500 alice, sign 500 bob]
+#guard approvals stale == some [[carol]]
+#guard approvals (run 300 stale [leave 602 bob]) == some [[]]
+#guard members (run 300 stale [leave 602 bob, sign 603 carol]) == some [carol, alice]
+#guard presentAdmins (run 300 stale [leave 602 bob, sign 603 carol])
+  == some [carol, alice]
+
+-- A target's consent is an approval like any other.
+#guard members (run 1 trio [propose 1 alice 5 (.remove carol), approve 1 carol 5,
+  approve 1 bob 5]) == some [bob, alice]
+
+/-! ### The whole wait after the group can see it
+
+A signed time may be `skew` behind the server's clock. -/
+
+def duo : Option Group := founded 300 (two (cfg 600 301))
+
+-- An old time is refused.
+#guard (duo.bind fun g => offer 300 yes 1000 g (propose 11 alice 5 (.remove bob))).isNone
+-- Stamped 700 and submitted at 1000, the removal is due no earlier than 1301.
+def late : Option Group :=
+  [sign 700 alice, propose 700 alice 5 (.remove bob), approve 700 alice 5].foldl
+    (fun g a => g.bind fun g => offer 300 yes 1000 g a) duo
+#guard dues late == some [some 1301]
+#guard members (run 300 late [sign 1001 alice]) == some [bob, alice]
+#guard dues (run 300 late [sign 1001 alice, sign 1002 bob]) == some [none]
+#guard members (run 300 late [sign 1001 alice, sign 1300 alice]) == some [bob, alice]
+#guard members (run 300 late [sign 1001 alice, sign 1301 alice]) == some [alice]
+
+/-! ### Silent votes do not beat the present ones
+
+Five admins. Two approve a removal and go silent; their approvals are dropped. -/
+
+def fading : Option Group :=
+  run 1 (founded 1 (five (cfg 10 5)))
+    [propose 0 alice 5 (.remove dave), approve 0 bob 5, approve 0 carol 5,
+     sign 10 alice, sign 10 dave, sign 10 erin, approve 11 erin 5]
+#guard approvals fading == some [[erin]]
+#guard dues fading == some [none]
+#guard members fading == some [erin, dave, carol, bob, alice]
+
+/-! ### Settings never bring a silent member back -/
+
+def lengthened : Option Group :=
+  run 1 (founded 1 (three (cfg 10 5) ++ [add 0 alice dave]))
+    [propose 11 alice 5 (.configure (cfg 100 5)), approve 12 alice 5, sign 18 alice]
+#guard config lengthened == some (cfg 100 5)
+#guard presentAdmins lengthened == some [alice]
+#guard admins (run 1 lengthened [propose 19 alice 6 (.grant dave), approve 19 alice 6,
+  sign 25 alice]) == some [dave, carol, bob, alice]
+
+/-! ### A deadline is fixed when the wait starts -/
+
+def twice : Option Group :=
+  run 0 (founded 0 (two (cfg 10 10)))
+    [propose 11 alice 5 (.configure (cfg 10 1)), approve 12 alice 5,
+     propose 13 alice 6 (.configure ⟨10, 1, .atLeast 2 3⟩), approve 14 alice 6]
+#guard dues twice == some [some 22, some 24]
+#guard dues (run 0 twice [sign 22 alice]) == some [some 24]
+#guard config (run 0 twice [sign 22 alice, sign 23 alice]) == some (cfg 10 1)
+#guard config (run 0 twice [sign 22 alice, sign 23 alice, sign 24 alice])
+  == some ⟨10, 1, .atLeast 2 3⟩
+
+/-! ### The application decides at the instant, whoever signs next -/
+
+/-- Three admins seen at 0; Alice casts a vote of the application at 5. -/
+def voting : Option Group := run 1 (founded 1 (three (cfg 10 5))) [data 5 alice 1]
+
+def all₃ : List Ident := [carol, bob, alice]
+def rule : ThresholdRule := .moreThan 1 2
+
+-- Bob signs at 12: first Carol and Bob fell silent at 11, then he came back.
+#guard passed 1 voting (sign 12 bob) == some
+  [⟨11, .wentSilent [carol, bob], ⟨all₃, all₃, all₃⟩, ⟨all₃, all₃, [alice]⟩, rule⟩,
+   ⟨12, .cameBack bob, ⟨all₃, all₃, [alice]⟩, ⟨all₃, all₃, [bob, alice]⟩, rule⟩]
+
+-- Those who fall silent at the same instant fall together: no view in which
+-- only one of them is left.
+def quiet : Option Group :=
+  run 300 (founded 300 (three (cfg 600 301) ++ [add 0 alice dave])) [sign 300 dave]
+def all₄ : List Ident := [dave, carol, bob, alice]
+
+#guard passed 300 quiet (sign 602 dave) == some
+  [⟨601, .wentSilent [carol, bob, alice], ⟨all₄, all₃, all₄⟩, ⟨all₄, all₃, [dave]⟩, rule⟩]
+
+-- A change of the threshold is told to the application when it takes effect,
+-- although nobody joined, left or changed role.
+def lower : Config := ⟨600, 301, .atLeast 1 2⟩
+
+def retuned : Option Group :=
+  run 300 (founded 300 (three (cfg 600 301)))
+    [data 500 alice 1, sign 500 bob, propose 602 alice 5 (.configure lower),
+     approve 603 bob 5, sign 900 alice, sign 900 bob]
+#guard dues retuned == some [some 1204]
+#guard passed 300 retuned (sign 1205 carol) == some
+  [⟨1204, .configured, ⟨all₃, all₃, [bob, alice]⟩, ⟨all₃, all₃, [bob, alice]⟩, .atLeast 1 2⟩,
+   ⟨1205, .cameBack carol, ⟨all₃, all₃, [bob, alice]⟩, ⟨all₃, all₃, all₃⟩, .atLeast 1 2⟩]
+
+/-! ### A proposal is judged against the admins of the moment
+
+Five admins and Frank, a plain member; Dave and Erin are silent. Alice and
+Bob approve removing Frank, one of the three present, so nothing waits. Then
+the revocations of Dave, Erin and Carol start to wait. When they pass, the
+admins are Bob and Alice, one approval is a majority of all of them, and
+Frank is removed at the same instant. -/
+
+def frank : Ident := 6
+
+def shrinking : Option Group :=
+  run 1 (founded 1 (five month ++ [add 0 alice frank]))
+    [sign 25 alice, sign 25 bob, sign 25 carol,
+     propose 31 alice 5 (.remove frank), approve 31 bob 5,
+     propose 31 alice 6 (.revoke dave), approve 31 bob 6, approve 31 carol 6,
+     propose 31 alice 7 (.revoke erin), approve 31 bob 7, approve 31 carol 7,
+     propose 31 alice 8 (.revoke carol), approve 31 bob 8, approve 31 carol 8]
+
+#guard dues shrinking == some [none, some 39, some 39, some 39]
+-- Frank is under no waiting removal, and signing does not stop it.
+#guard members (run 1 shrinking [sign 32 frank, sign 38 frank])
+  == some [frank, erin, dave, carol, bob, alice]
+#guard members (run 1 shrinking [sign 39 alice])
+  == some [erin, dave, carol, bob, alice]
+#guard admins (run 1 shrinking [sign 39 alice]) == some [bob, alice]
+#guard refused 1 shrinking (sign 39 frank)
+
+end Scenario
 
 end KelGroups.Sovereign

@@ -20,10 +20,12 @@ package:
     - newtype
     - control
     - exceptions
+    - js-bigints
     - keri-purs
   test:
     main: Test.Main
     dependencies:
+      - js-bigints
       - quickcheck
       - refs
       - console

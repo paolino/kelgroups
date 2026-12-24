@@ -27,7 +27,7 @@ def KelLine (C : Assumptions) (kel : List Event) : Prop :=
     a non-genesis whose `prev` is the digest of its predecessor. -/
 def ChainLine (C : Assumptions) (chain : List Action) : Prop :=
   Line Action.prev (fun a => C.digest (.ixn a))
-    (fun a => a.payload = .genesis) (fun a => a.payload ≠ .genesis) chain
+    (fun a => a.payload.isGenesis = true) (fun a => a.payload.isGenesis = false) chain
 
 section
 variable {α : Type} {link : α → Option Digest} {d : α → Digest} {first later : α → Prop}

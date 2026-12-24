@@ -23,6 +23,12 @@
 -- |
 -- | Events missing before an event (its `s` past the tip's successor
 -- | and its `p` not the tip) are a `Gap` naming that `p`.
+-- |
+-- | An event's anchors are held as their text, each a JSON string value
+-- | holding the anchor exactly as it is signed: what is read from the wire
+-- | is verified over the bytes that were read, and what is written is
+-- | signed over the bytes that will be sent. `anchor` makes one from a
+-- | value.
 module KelGroups.Client.Kel
   ( Prefix
   , Digest
@@ -39,6 +45,10 @@ module KelGroups.Client.Kel
   , decodeSignedEvent
   , encodeSignedEvent
   , wireBytes
+  , anchor
+  , anchorText
+  , eventText
+  , interaction
   ) where
 
 import Prelude
@@ -50,17 +60,12 @@ import Data.Argonaut.Core
   , fromNumber
   , fromObject
   , fromString
-  , jsonNull
   , stringify
-  , toArray
-  , toNumber
-  , toObject
   , toString
   )
-import Data.Argonaut.Parser (jsonParser)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
-import Data.Either (Either(..), either, note)
+import Data.Either (Either(..), note)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
@@ -71,13 +76,23 @@ import FFI.TextEncoder (encodeUtf8)
 import FFI.TweetNaCl as NaCl
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import JS.BigInt as BigInt
+import KelGroups.Client.Exact as Exact
+import KelGroups.Client.Exact
+  ( Exact
+  , exactArray
+  , exactInteger
+  , exactObject
+  , exactRaw
+  , exactString
+  )
 import Keri.Cesr.Decode as CesrDecode
 import Keri.Cesr.DerivationCode (DerivationCode(..), totalLength)
 import Keri.Cesr.Encode as CesrEncode
 import Keri.Crypto.Digest (computeSaid, saidPlaceholder)
 import Keri.Event (Event(..), eventDigest, eventPrefix, eventSequenceNumber)
 import Keri.Event.Serialize (serializeEvent)
-import Keri.Event.Version (intToHex)
+import Keri.Event.Version (intToHex, mkVersion, versionPlaceholder)
 import Keri.Kel (SignedEvent)
 import Keri.KeyState.PreRotation (verifyCommitment)
 
@@ -203,7 +218,7 @@ host se = case se.event of
     unless (d.sequenceNumber == 0) $ refuse "inceptionNotFirst"
     establishment refuse d.keys d.signingThreshold d.nextKeys d.nextThreshold
       (d.witnessThreshold == 0 && Array.null d.witnesses)
-    unless (signaturesMeet d.keys d.signingThreshold (serializeEvent se.event) se.signatures)
+    unless (signaturesMeet d.keys d.signingThreshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
     pure $ ValidatedKel
       { prefix: d.prefix
@@ -233,7 +248,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
           && Array.null d.witnessesRemoved
       )
     unless (reveals k.nextKeys d.keys) $ refuse "commitmentNotRevealed"
-    let msg = serializeEvent se.event
+    let msg = eventText se.event
     unless
       ( signaturesMeet d.keys d.signingThreshold msg se.signatures
           && signaturesMeet d.keys k.nextThreshold msg se.signatures
@@ -252,7 +267,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
     let refuse = invalid k.prefix d.sequenceNumber
     unless (saidOk se.event) $ refuse "saidMismatch"
     extendsTip kel refuse d.prefix d.priorDigest d.sequenceNumber
-    unless (signaturesMeet k.keys k.threshold (serializeEvent se.event) se.signatures)
+    unless (signaturesMeet k.keys k.threshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
@@ -304,7 +319,7 @@ reveals commitments revealed =
 -- | `d` is the SAID of the event: recomputed with `d` (and an
 -- | inception's `i`) set to the placeholder.
 saidOk :: Event -> Boolean
-saidOk e = computeSaid (serializeEvent (placeholder e)) == eventDigest e
+saidOk e = computeSaid (eventText (placeholder e)) == eventDigest e
   where
   placeholder = case _ of
     Inception d -> Inception d { digest = saidPlaceholder, prefix = saidPlaceholder }
@@ -348,11 +363,64 @@ base64url c =
 -- Wire form
 -- --------------------------------------------------------
 
+-- | An anchor as the client's events hold it: the canonical text of the
+-- | value.
+anchor :: Json -> Json
+anchor = fromString <<< Exact.canonical
+
+-- | The text an event holds for an anchor.
+anchorText :: Json -> String
+anchorText a = case toString a of
+  Just t -> t
+  Nothing -> Exact.canonical a
+
+-- | The canonical serialization of an event, its anchors written as the
+-- | texts it holds.
+eventText :: Event -> String
+eventText e = case e of
+  Inception d -> withAnchors d.anchors (Inception d { anchors = [] })
+  Rotation d -> withAnchors d.anchors (Rotation d { anchors = [] })
+  Interaction d -> withAnchors d.anchors (Interaction d { anchors = [] })
+  Receipt _ -> serializeEvent e
+  where
+  -- `a` is the last label of every event that has it
+  withAnchors anchors bare =
+    let
+      written = serializeEvent bare
+    in
+      String.take (String.length written - 3) written
+        <> "["
+        <> String.joinWith "," (map anchorText anchors)
+        <> "]}"
+
+-- | An interaction holding these anchors: keri-purs `mkInteraction` over
+-- | `eventText`.
+interaction
+  :: { prefix :: Prefix
+     , sequenceNumber :: Int
+     , priorDigest :: Digest
+     , anchors :: Array Json
+     }
+  -> Event
+interaction c =
+  Interaction versioned { digest = computeSaid (eventText (Interaction versioned)) }
+  where
+  blank =
+    { version: versionPlaceholder
+    , digest: saidPlaceholder
+    , prefix: c.prefix
+    , sequenceNumber: c.sequenceNumber
+    , priorDigest: c.priorDigest
+    , anchors: c.anchors
+    }
+  versioned = blank
+    { version = mkVersion (String.length (eventText (Interaction blank))) }
+
 -- | Decode the wire form of a signed event,
 -- | `{"event": <KERI event>, "signatures": [{"index": i, "signature": s}]}`,
 -- | accepting only the labels keri-hs serializes for each kind, `s` in
 -- | canonical hexadecimal and the thresholds in canonical decimal.
-decodeSignedEvent :: Json -> Either String SignedEvent
+decodeSignedEvent :: Exact -> Either String SignedEvent
 decodeSignedEvent json = do
   o <- object "signed event" json
   exactKeys "signed event" [ "event", "signatures" ] o
@@ -367,11 +435,10 @@ decodeSignedEvent json = do
     sig <- field o "signature" >>= string "signature"
     pure { index, signature: sig }
   nonNegative j = do
-    n <- note "index: not a number" (toNumber j)
-    i <- note "index: not an integer" (Int.fromNumber n)
-    if i >= 0 then pure i else Left "negative signature index"
+    n <- note "index: not a natural number" (exactInteger j)
+    note "index: too large" (Int.fromString (BigInt.toString n))
 
-decodeEvent :: Json -> Either String Event
+decodeEvent :: Exact -> Either String Event
 decodeEvent json = do
   o <- object "KERI event" json
   t <- field o "t" >>= string "t"
@@ -380,6 +447,7 @@ decodeEvent json = do
     strs k = field o k >>= array k >>= traverse (string k)
     hex k = str k >>= \v -> note (k <> ": not canonical hexadecimal") (canonicalHex v)
     dec k = str k >>= \v -> note (k <> ": not canonical decimal") (canonicalDec v)
+    anchorsOf = field o "a" >>= array "a" <#> map (fromString <<< exactRaw)
   case t of
     "icp" -> do
       exactKeys "icp" [ "v", "t", "d", "i", "s", "kt", "k", "nt", "n", "bt", "b", "c", "a" ] o
@@ -394,7 +462,7 @@ decodeEvent json = do
       witnessThreshold <- dec "bt"
       witnesses <- strs "b"
       config <- strs "c"
-      anchors <- field o "a" >>= array "a"
+      anchors <- anchorsOf
       pure $ Inception
         { version, digest, prefix, sequenceNumber, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnesses, config, anchors }
     "rot" -> do
@@ -412,7 +480,7 @@ decodeEvent json = do
       witnessesRemoved <- strs "br"
       witnessesAdded <- strs "ba"
       config <- strs "c"
-      anchors <- field o "a" >>= array "a"
+      anchors <- anchorsOf
       pure $ Rotation
         { version, digest, prefix, sequenceNumber, priorDigest, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnessesRemoved, witnessesAdded, config, anchors }
     "ixn" -> do
@@ -422,7 +490,7 @@ decodeEvent json = do
       prefix <- str "i"
       sequenceNumber <- hex "s"
       priorDigest <- str "p"
-      anchors <- field o "a" >>= array "a"
+      anchors <- anchorsOf
       pure $ Interaction { version, digest, prefix, sequenceNumber, priorDigest, anchors }
     "rct" -> do
       exactKeys "rct" [ "v", "t", "d", "i", "s" ] o
@@ -434,12 +502,11 @@ decodeEvent json = do
     other -> Left ("unknown event type " <> show other)
 
 -- | The wire form of a signed event: the event in its canonical form.
-encodeSignedEvent :: SignedEvent -> Json
+encodeSignedEvent :: SignedEvent -> String
 encodeSignedEvent se =
-  fromObject $ Object.fromFoldable
-    [ Tuple "event" (either (const jsonNull) identity (jsonParser (serializeEvent se.event)))
-    , Tuple "signatures" (signaturesJson se.signatures)
-    ]
+  "{\"event\":" <> eventText se.event <> ",\"signatures\":"
+    <> stringify (signaturesJson se.signatures)
+    <> "}"
 
 signaturesJson :: Array { index :: Int, signature :: String } -> Json
 signaturesJson = fromArray <<< map \s ->
@@ -451,22 +518,22 @@ signaturesJson = fromArray <<< map \s ->
 -- | The canonical bytes of a signed event: its serialization and its
 -- | signatures, as a string that two equal events share.
 wireBytes :: SignedEvent -> String
-wireBytes se = serializeEvent se.event <> stringify (signaturesJson se.signatures)
+wireBytes se = eventText se.event <> stringify (signaturesJson se.signatures)
 
-object :: String -> Json -> Either String (Object Json)
-object what = note (what <> ": not an object") <<< toObject
+object :: String -> Exact -> Either String (Object Exact)
+object what = note (what <> ": not an object") <<< exactObject
 
-array :: String -> Json -> Either String (Array Json)
-array what = note (what <> ": not an array") <<< toArray
+array :: String -> Exact -> Either String (Array Exact)
+array what = note (what <> ": not an array") <<< exactArray
 
-string :: String -> Json -> Either String String
-string what = note (what <> ": not a string") <<< toString
+string :: String -> Exact -> Either String String
+string what = note (what <> ": not a string") <<< exactString
 
-field :: Object Json -> String -> Either String Json
+field :: Object Exact -> String -> Either String Exact
 field o k = note ("missing " <> k) (Object.lookup k o)
 
 -- | The object has exactly these labels.
-exactKeys :: String -> Array String -> Object Json -> Either String Unit
+exactKeys :: String -> Array String -> Object Exact -> Either String Unit
 exactKeys what labels o =
   unless (Array.sort (Object.keys o) == Array.sort labels)
     $ Left (what <> ": fields must be exactly " <> show labels)

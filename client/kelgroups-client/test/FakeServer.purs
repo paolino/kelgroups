@@ -17,7 +17,8 @@ module Test.FakeServer
 import Prelude
 
 import Data.Argonaut.Core (fromArray, fromNumber, fromObject, fromString, stringify)
-import Data.Argonaut.Parser (jsonParser)
+import Data.String (joinWith)
+import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Int as Int
@@ -93,12 +94,12 @@ fakeTransport f =
               Just n -> eventSequenceNumber se.event > n
               Nothing -> true
           in
-            ok (stringify (fromArray (map encodeSignedEvent (Array.filter keep es))))
+            ok ("[" <> joinWith "," (map encodeSignedEvent (Array.filter keep es)) <> "]")
   , postAction: \body -> do
       r <- liftEffect do
         Ref.modify_ (\s -> s { posts = Array.snoc s.posts body }) f
         s <- Ref.read f
-        case jsonParser body >>= decodeSignedEvent of
+        case parseExact body >>= decodeSignedEvent of
           Left e -> pure { status: 400, body: "{\"error\":\"notDecodable\",\"detail\":" <> show e <> "}" }
           Right se -> do
             let

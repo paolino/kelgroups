@@ -12,7 +12,7 @@
 -- |
 -- | `submit` posts a signed action and, when no answer arrives, resends
 -- | the identical bytes, at most three times in all. `act` signs a
--- | payload against a view, submits it and, on a 409 for a stale head or
+-- | payload against a view at the clock's time, submits it and, on a 409 for a stale head or
 -- | tip, refreshes, re-validates and signs again against the new view,
 -- | at most five rounds. Nothing local changes on an answer: an own
 -- | action becomes history only when a later sync sees it in the server's
@@ -28,8 +28,10 @@ module KelGroups.Client.Sync
 
 import Prelude
 
-import Data.Argonaut.Core (stringify, toArray, toNumber, toObject, toString)
+import Data.Argonaut.Core (toArray, toNumber, toObject, toString)
 import Data.Argonaut.Parser (jsonParser)
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact (exactArray, parseExact)
 import Data.Array as Array
 import Data.Either (Either(..), note)
 import Data.Int as Int
@@ -37,7 +39,9 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Effect (Effect)
 import Effect.Aff (Aff, attempt)
+import Effect.Class (liftEffect)
 import Effect.Exception (message)
 import Foreign.Object as Object
 import KelGroups.Client.Group
@@ -168,8 +172,8 @@ parseIndex body = lmapIndex do
 
 decodeEvents :: String -> Either String (Array SignedEvent)
 decodeEvents body = do
-  json <- jsonParser body
-  xs <- note "not an array" (toArray json)
+  json <- parseExact body
+  xs <- note "not an array" (exactArray json)
   traverse decodeSignedEvent xs
 
 -- | Post a signed action; resend the identical bytes when no answer
@@ -177,7 +181,7 @@ decodeEvents body = do
 submit :: Transport -> SignedEvent -> Aff Submission
 submit t se = go 3
   where
-  body = stringify (encodeSignedEvent se)
+  body = encodeSignedEvent se
   go n = do
     r <- attempt (t.postAction body)
     case r of
@@ -209,18 +213,29 @@ answer { status, body } = case status, parsed of
 -- | refresh and sign again against the new view; five rounds at most,
 -- | the last outcome returned. A refusal of the refresh stops it: nothing
 -- | more is signed or sent.
-act :: Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
-act t s view0 p = go 5 view0
+-- |
+-- | `clock` gives the seconds to sign with; the server refuses a time
+-- | ahead of its own clock or too far behind it.
+act
+  :: Effect BigInt
+  -> Transport
+  -> Signer
+  -> GroupView
+  -> Payload
+  -> Aff (Either SyncRefusal Submission)
+act clock t s view0 p = go 5 view0
   where
-  go n view = case signAction s view p of
-    Left r -> pure (Left r)
-    Right se -> do
-      outcome <- submit t se
-      case outcome of
-        Refused { status: 409, error }
-          | n > 1 && (error == "prevNotHead" || error == "notTipSuccessor") -> do
-              r <- sync t (viewRecord view).group (Just view)
-              case r of
-                Left refusal -> pure (Left refusal)
-                Right view' -> go (n - 1) view'
-        _ -> pure (Right outcome)
+  go n view = do
+    now <- liftEffect clock
+    case signAction s now view p of
+      Left r -> pure (Left r)
+      Right se -> do
+        outcome <- submit t se
+        case outcome of
+          Refused { status: 409, error }
+            | n > 1 && (error == "prevNotHead" || error == "notTipSuccessor") -> do
+                r <- sync t (viewRecord view).group (Just view)
+                case r of
+                  Left refusal -> pure (Left refusal)
+                  Right view' -> go (n - 1) view'
+          _ -> pure (Right outcome)

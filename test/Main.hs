@@ -16,7 +16,9 @@ import GroupStoreSpec qualified
 import MemberKelServerSpec qualified
 import MemberKelSpec qualified
 import MemberKelStoreSpec qualified
+import NeverStallsSpec qualified
 import ServerIdentitySpec qualified
+import ServerRulesSpec qualified
 import Test.Hspec (hspec)
 import VoteGroupViewSpec qualified
 import VotePropertySpec qualified
@@ -38,3 +40,5 @@ main = hspec $ do
     VoteGroupViewSpec.spec
     VoteWitnessSpec.spec
     VotePropertySpec.spec
+    NeverStallsSpec.spec
+    ServerRulesSpec.spec

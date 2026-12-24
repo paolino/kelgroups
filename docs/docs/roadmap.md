@@ -1,5 +1,9 @@
 # Roadmap
 
+> Written before the current group rules. What it says about admin voting and
+> thresholds is history; [Group rules](group-rules.md) describes what the server
+> does.
+
 This document maps kelgroups concepts to [KERI](https://keri.one) concepts,
 tracks the gaps between the current implementation and full KERI compliance,
 and outlines the path forward.
