@@ -34,8 +34,8 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   by a member
 - **SQLite storage** — the member KEL events and little beside them; KELs and
   chains are re-checked when the database is opened
-- **Bounded for strangers** — identities in no group are limited and forgotten
-  after 30 days
+- **Bounded for strangers** — identities in no group are limited, and after
+  30 days are dropped when the server next accepts an identity event
 - **Lean 4 model** — `lean/KelGroups/Sovereign`, generic KERI types from
   [keri-lean](https://github.com/paolino/keri-lean)
 - **PureScript client** — signs in as a member, fetches every KEL of the group, validates each

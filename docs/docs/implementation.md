@@ -79,13 +79,16 @@ appended), or nobody can sign in. Any other command line prints the usage and ex
 
 Each member's own KEL is hosted by the server. A member submits its inception and its
 rotations; who may fetch a KEL is said under [Reading](#reading). The server checks the KERI rule on every append, requires
-a next-key commitment. A rotation changes no group state, and only two things beside the KERI
-rule can refuse it: the identity's group has [moved](moving-a-group.md) away, or the identity
-was never in a group and there is no room for it.
+a next-key commitment. A rotation changes no group state. Beside the KERI rule it is refused when
+the identity's group has [moved](moving-a-group.md) away, or when the identity was never in a
+group and there is no room for it or it has waited too long.
 
-**Identities in no group.** `publicWaiting` keeps at most 200 events of those who wait for one
-group that is here and 2000 of all others, and forgets them after 30 days;
-`openMemberKelsWith` takes other limits. Who is or was in a group is not limited. See
+**Identities in no group.** `publicWaiting` takes no more events of those who wait for one group
+that is here once they hold 200, nor of all others once they hold 2000. Those who came before
+their group was founded may make it more than 200. After 30 days an identity that never joined
+counts as gone when an inception or a rotation is decided, so its own rotation is answered
+`unhosted`; it is deleted when the next one is accepted. `openMemberKelsWith` takes other limits.
+Who is or was in a group is not limited. See
 [Security design](security-design.md#signing-in-to-read).
 
 ```haskell
@@ -494,9 +497,9 @@ and a group id; then the head, the roster and the chain, or the refusal with its
 signs no action; key custody is not part of it.
 
 Not established by replay: a server that serves a consistent stale snapshot (an old head with the
-KELs cut after it) cannot be told from an honest one. The client decodes each event, writes it again
-in the server's canonical form and verifies that: spacing in what it received does not reach the
-signature check. Application data handed to an application is an ordinary JavaScript value, in which
+KELs cut after it) cannot be told from an honest one. The client rebuilds each event's own fields in
+the server's canonical form and keeps the text of its anchors as received, then checks that: spacing
+between the event's own fields does not matter, a space added inside an anchor makes it fail. Application data handed to an application is an ordinary JavaScript value, in which
 integers past 2^53 are rounded.
 
 ## Lean 4 Model
@@ -526,7 +529,7 @@ signatures that satisfy the stated assumptions.
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
 | **A moved group is closed where it was.** Once the vote is recorded that server records nothing more in the group's chain, nor in the histories of identities that were made for it, until the group is started there again. A new identity naming it can still be hosted | `nothing_after_move`, `only_presence_when_due` |
 | **It is the same group elsewhere.** A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `nothing_lost`, `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
-| **Leaving works**, in a group this server still serves, unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
+| **Leaving works**, in a group this server still serves and with no move of it come due, unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
 
