@@ -6,18 +6,20 @@ You belong to a kelgroups group, or you build an application on one, and you
 want to know who can change the group and what happens when people stop
 answering. A group must not stall: if the only admin disappears, or half the
 admins do, the people who are still there can carry on, and someone who was
-merely away gets a chance to object.
+merely away gets a chance to object. That is about one server: a group that
+[voted to move](moving-a-group.md) carries on at its new one, and the server it
+left takes nothing more from its members.
 
 | You are | You want to | What you do | What you see when it is refused |
 |---|---|---|---|
-| A member | stay counted | sign anything, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
+| A member | stay counted | record any action in the group, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
 | An admin | bring someone in | add the identity they made for this group | their member KEL is not hosted or was made for another group, or they are a member already |
 | An admin | remove someone, grant or revoke the admin role, change the settings | propose it, then other admins approve | you may not approve your own proposal while another admin is present |
 | An admin | take the group to another server | propose its address, then other admins approve | the group is already there; see [Moving a group](moving-a-group.md) |
 | An admin, among three or more | remove a fellow admin who does not agree | propose it, then the others approve; the one concerned has no say | their approval is recorded and not counted |
 | A member whose admins are all silent | get an admin again | propose electing a present member, then members approve | an admin is present, so there is no election |
 | An admin who was away | be counted before a decision is made without you | sign before its deadline; it is cancelled if that costs it its majority | after the deadline it has happened |
-| Any member | leave | sign a leave | you are the last admin and others remain |
+| Any member | leave | sign a leave | you are the last admin and others remain, or a move of the group has come due |
 
 ## Settings
 
@@ -75,8 +77,8 @@ A member is present or silent, and either can end with them out of the group.
 
 ## Changes that are voted
 
-Removing a member, granting the admin role, revoking it and changing the
-settings are proposals. An admin proposes and other admins approve. The proposer
+Removing a member, granting the admin role, revoking it, changing the settings
+and [moving the group](moving-a-group.md) to another server are proposals. An admin proposes and other admins approve. The proposer
 approves in a separate action, and only when no other admin is there to do it.
 The identifier of a proposal is the digest of the action that opened it.
 
@@ -142,6 +144,11 @@ stateDiagram-v2
 
 A proposal is open, waiting on a deadline, done or dropped.
 
+A move that is done closes the group on the server it leaves. From the moment a
+waiting move comes due that server takes only a sign of presence, which records
+it; a leave or any other action is refused, and stays refused until the group is
+[started there again](moving-a-group.md).
+
 **An open proposal is judged against the admins the group has at that moment.**
 A removal of a plain member that had one approval of five admins has a majority
 once only two admins are left, and then takes effect. When three admins become
@@ -189,9 +196,11 @@ dropped. This works for a member with no removal of them open.
 - With three or more admins, enough of the others remove an admin at once,
   without that admin's consent and without a wait.
 - The server's clock decides which signed times are acceptable.
-- A removal already waiting stops only if its majority is lost. Signing
-  restores you to the count; it does not by itself cancel a removal that still
-  has its majority.
+- A removal already waiting stops if its majority is lost, or if its proposer
+  stops being an admin, even when the others who approved it are all still there.
+  Signing restores you to the count; it does not by itself cancel a removal that
+  still has its majority.
+- Signing in to read, or replacing a key, is no sign of presence.
 
 ## The application
 

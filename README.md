@@ -16,19 +16,26 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   group or which group it joins, and no other group takes it
   ([why](https://paolino.github.io/kelgroups/security-design/#one-identity-one-group))
 - **Reading is for members** — a reader signs a challenge with a current key;
-  only current members read a group and the histories in it
+  each identity reads its own history, and only current members read a group
+  and the histories in it
   ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))
 - **Group actions** — `POST /actions` admits a signed interaction carrying
   one group anchor with the time it was signed: genesis, add, propose,
   approve, leave, sign of presence or application data
 - **Voted changes** — removing a member, the admin role and the settings are
   decided by majority; a majority of those present decides after a wait. Among
-  three or more admins, the one concerned by a removal does not vote on it
+  three or more admins, an approval by the one a removal concerns is recorded
+  and not counted
+- **Moving a group** — the admins vote the group to another server, where its
+  members start it again from a copy that the server checks signature by
+  signature ([how](https://paolino.github.io/kelgroups/moving-a-group/))
 - **Elections** — with no admin present, the members present can elect one
 - **No server identity** — the server holds no key; every action is signed
   by a member
-- **SQLite storage** — one table of member KEL events; KELs and chains are
-  re-checked when the database is opened
+- **SQLite storage** — the member KEL events and little beside them; KELs and
+  chains are re-checked when the database is opened
+- **Bounded for strangers** — identities in no group are limited, and after
+  30 days are dropped when the server next accepts an identity event
 - **Lean 4 model** — `lean/KelGroups/Sovereign`, generic KERI types from
   [keri-lean](https://github.com/paolino/keri-lean)
 - **PureScript client** — signs in as a member, fetches every KEL of the group, validates each
@@ -50,9 +57,10 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 ## Documentation
 
 - [Group rules](https://paolino.github.io/kelgroups/group-rules/)
+- [Moving a group](https://paolino.github.io/kelgroups/moving-a-group/)
 - [Security design](https://paolino.github.io/kelgroups/security-design/)
 - [Implementation](https://paolino.github.io/kelgroups/implementation/)
-- [Roadmap](https://paolino.github.io/kelgroups/roadmap/)
+- [Old roadmap](https://paolino.github.io/kelgroups/roadmap/), kept as history
 
 ## Quick start
 

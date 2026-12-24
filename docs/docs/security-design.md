@@ -101,7 +101,7 @@ flowchart RL
     B1 ==>|"prev"| A2
     A3 ==>|"prev"| B1
     B3 ==>|"prev"| A3
-    GID -.->|"SAID of"| A1
+    GID -.->|"SAID of"| A0
 ```
 
 Thin arrows are KERI `p` links, each inside one KEL. Thick arrows are group
@@ -175,7 +175,9 @@ flowchart TD
 ## Identity
 
 - **Rotations live only in member KELs.** The server admits a rotation on KERI
-  validity alone; it has no position in the group chain. An action signed before
+  validity alone, unless the identity's group has moved to another server, or the
+  identity was never in a group and the server has no room for it or has kept it
+  waiting too long; it has no position in the group chain. An action signed before
   a rotation and still in flight is stale, because its `p` is no longer the
   member's tip: it is refused, and the member signs it again.
 - **Pre-rotation is mandatory.** Every inception and rotation commits to the
@@ -235,8 +237,8 @@ is opaque to it. The rules are in [Group rules](group-rules.md). In short:
 
 - the creator is the initial sole admin;
 - an admin adds a member alone, and a member leaves alone;
-- removing a member, granting or revoking admin and changing the settings are
-  decided by a majority of admins, or of the admins present after a wait; among
+- removing a member, granting or revoking admin, changing the settings and
+  moving the group to another server are decided by a majority of admins, or of the admins present after a wait; among
   three or more admins, the one concerned by a removal does not vote on it;
 - with no admin present, the members present can elect one;
 - a group with members always has an admin;
@@ -370,9 +372,10 @@ lasts can push out a challenge before it is answered.
 Anybody can make identities, and a server keeps them before anybody adds them to
 a group. It keeps at most 200 events of identities that wait to be added to one
 group, and 2000 of all others that are in none; over that it answers
-`tooManyWaiting`. It forgets those who have waited for more than 30 days as soon as
-the next identity event comes. Who is or was in a group is never counted nor
-forgotten. Those who came before their group was founded count among its 200 from
+`tooManyWaiting`. Those who have waited for more than 30 days count as gone when
+the next identity event is decided, their own rotation included (`unhosted`),
+and are deleted when one is accepted. Who is or was in a group is never counted
+nor forgotten. Those who came before their group was founded count among its 200 from
 then on: they may be more, and no others are taken until there is room. A copy of a
 group brings only who is or was in it. While somebody keeps the room of a group
 full, nobody new can present themselves to that group; its members notice nothing.
@@ -384,7 +387,9 @@ the line and used until it ends.
 ## Out of scope
 
 - **Multi-signature (k-of-n) actions.**
-- **The Reactivegas extension** comes after the base foundation works.
+- **Application rules**, such as those of
+  [Reactivegas](https://github.com/paolino/reactivegas): they are built on this
+  library, outside this repository.
 
 ## Decisions
 

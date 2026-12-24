@@ -23,7 +23,7 @@ sequenceDiagram
     participant N as Server it goes to
     A->>O: move the group to the new address, proposed and approved
     O->>O: record the vote, then close the group
-    A->>O: anything else
+    A->>O: any new action
     O-->>A: refused, with the new address
     A->>O: download the copy
     O-->>A: every history of the group
@@ -36,8 +36,10 @@ sequenceDiagram
 The vote is one like the others in [Group rules](group-rules.md): a majority of
 all admins closes the group at once, while a decision that passes only because
 somebody is silent waits, and the silent one can still object. When its time
-comes, the first sign of presence of any member records it, and nothing else is
-recorded any more.
+comes, this server takes only a sign of presence: the first one records the move,
+and a leave or any other action is refused. After that no action of the group is
+recorded here. A new identity naming the group can still be hosted; it adds
+nobody.
 
 A closed group stays readable where it was, for its members, for as long as that
 server runs.
