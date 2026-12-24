@@ -159,6 +159,8 @@ data KelRefusal
       when the server keeps as much of such identities as it wants to
       -}
       TooManyWaiting
+    | -- | Server: one removed from the group has added all they may
+      TooManyAfterRemoval
     deriving stock (Show, Eq)
 
 -- | The signed events of the KEL, oldest first.

@@ -404,6 +404,7 @@ refusalStatus = \case
     Unhosted -> status404
     GroupMovedAway _ -> status410
     TooManyWaiting -> status429
+    TooManyAfterRemoval -> status409
     AlreadyHosted -> status409
     NotTipSuccessor -> status409
     ForeignPrefix -> status409
@@ -439,6 +440,7 @@ refusalName = \case
     Unhosted -> "unhosted"
     GroupMovedAway _ -> "movedAway"
     TooManyWaiting -> "tooManyWaiting"
+    TooManyAfterRemoval -> "tooManyAfterRemoval"
 
 {- | What the refusal answers as its detail: the new address of a moved
 group, for a program to follow.

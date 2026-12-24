@@ -138,7 +138,9 @@ chainOf kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 -- | The single table a fresh database gets from 'openMemberKels'.
 memberTable :: Connection -> IO Text
 memberTable c =
-    tableNames c >>= \ts -> case filter (`notElem` ["group_since", "waiting_since"]) ts of
+    tableNames c >>= \ts -> case filter
+        (`notElem` ["group_since", "removed_history", "waiting_since"])
+        ts of
         [t] -> pure t
         _ -> fail ("expected one member KEL table, got " <> show ts)
 
