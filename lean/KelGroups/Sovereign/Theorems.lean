@@ -1,30 +1,37 @@
 /-
   KelGroups.Sovereign.Theorems — the guarantees of admission, group chain and
-  core membership (T0–T6), for every choice of the assumptions structure.
+  core membership (T0–T6), for every choice of the assumptions structure, the
+  clock skew and the application's judge.
+
+  An action now runs the group forward to its time before it has its effect,
+  and votes can take effect with it. Where that made a guarantee of the
+  previous model false, its docstring says what no longer holds and why, and
+  the statement is what does hold.
 -/
-import KelGroups.Sovereign.Invariants
+import KelGroups.Sovereign.NeverStalls
 
 namespace KelGroups.Sovereign
 
 open KERI.Crypto
 
-variable (C : Assumptions)
+variable (C : Assumptions) {skew : Nat} {judge : Judge} {now : Nat}
 
 /-! ## T0 — admission is exactly the admission conditions -/
 
 /-- T0: an action is admitted iff the signature is valid, `p` is the signer's
-    KEL tip, `prev` is the group head, the signer is a current member or the
-    action is a genesis, and the core membership rules hold; the admitted
+    KEL tip, `prev` is the group head, a genesis opens an absent group whose
+    id is its SAID and the group rules hold at the server's clock; the admitted
     state is the old one with the action appended. -/
 theorem admit_iff (s s' : State) (a : Action) :
-    admit C s a = some s' ↔
+    admit C skew judge now s a = some s' ↔
       (C.sigOk a = true ∧
        tip C (s.kel a.signer) = some a.p ∧
        head C (s.chain a.gid) = a.prev ∧
-       (a.payload = .genesis ∨ a.signer ∈ (roster (s.chain a.gid)).members) ∧
-       membershipOk C (hosted s) (s.chain a.gid) a = true) ∧
-      s' = s.append a := by
-  exact admit_some C
+       (a.payload.isGenesis = true → s.chain a.gid = [] ∧ a.gid = C.said a) ∧
+       groupOk skew (hosted s) judge now (s.chain a.gid)
+         (group C skew (s.chain a.gid)) a = true) ∧
+      s' = s.append a :=
+  admit_some C
 
 /-! ## T1 — atomic admission -/
 
@@ -33,14 +40,16 @@ theorem admit_iff (s s' : State) (a : Action) :
     exactly the action, moving that group's head to the action's digest and
     leaving every other KEL and every other group untouched. -/
 theorem admit_atomic (s : State) (a : Action) :
-    (admit C s a = none ∧ step C s (.admit a) = s) ∨
-    ∃ s', admit C s a = some s' ∧ step C s (.admit a) = s' ∧
+    (admit C skew judge now s a = none ∧
+      step C skew judge s (.admit now a) = s) ∨
+    ∃ s', admit C skew judge now s a = some s' ∧
+      step C skew judge s (.admit now a) = s' ∧
       s'.kel a.signer = s.kel a.signer ++ [.ixn a] ∧
       (∀ i, i ≠ a.signer → s'.kel i = s.kel i) ∧
       s'.chain a.gid = s.chain a.gid ++ [a] ∧
       head C (s'.chain a.gid) = some (C.digest (.ixn a)) ∧
       (∀ g, g ≠ a.gid → s'.chain g = s.chain g) := by
-  cases h : admit C s a with
+  cases h : admit C skew judge now s a with
   | none => exact .inl ⟨rfl, by simp [step, h]⟩
   | some s' =>
     obtain ⟨_, rfl⟩ := (admit_some C).mp h
@@ -60,13 +69,13 @@ theorem rotate_effect (s s' : State) (r : Rotation) (h : rotate C s r = some s')
 /-! ## T2 — single-line chain -/
 
 /-- T2 (step): an admitted action's `prev` is its group's head before admission. -/
-theorem admitted_prev_is_head (s s' : State) (a : Action) (h : admit C s a = some s') :
+theorem admitted_prev_is_head (s s' : State) (a : Action) (h : admit C skew judge now s a = some s') :
     head C (s.chain a.gid) = a.prev :=
   ((admit_some C).mp h).1.2.2.1
 
 /-- T2 (reachable): every group's chain is a single `prev`-linked line from
     its genesis, all of whose actions carry that group's id. -/
-theorem chain_is_line (s : State) (hs : Reachable C s) (g : GroupId) :
+theorem chain_is_line (s : State) (hs : Reachable C skew judge s) (g : GroupId) :
     ChainLine C (s.chain g) ∧ ∀ a ∈ s.chain g, a.gid = g :=
   let hi := inv_reachable C hs
   ⟨hi.chain_line g, hi.chain_gid g⟩
@@ -76,8 +85,8 @@ theorem chain_is_line (s : State) (hs : Reachable C s) (g : GroupId) :
 /-- T3: an action in a group's chain on a reachable state is refused at that
     state and at every later state. -/
 theorem replay_refused (s s' : State) (a : Action) (g : GroupId)
-    (hs : Reachable C s) (ha : a ∈ s.chain g) (hss' : Steps C s s') :
-    admit C s' a = none := by
+    (hs : Reachable C skew judge s) (ha : a ∈ s.chain g) (hss' : Steps C skew judge s s') :
+    admit C skew judge now s' a = none := by
   have hi := inv_reachable C (steps_trans C hs hss')
   have ha' : a ∈ s'.chain g := ((steps_prefix C hss').2 g).subset ha
   have hg := hi.chain_gid g a ha'
@@ -92,8 +101,8 @@ theorem replay_refused (s s' : State) (a : Action) (g : GroupId)
     exact (Line.props (chain_digest_inj C) (hi.chain_line g)).2.2 z hl a ha' hh.symm
 
 /-- T3 (immediate, any state): an action just admitted is refused if resent. -/
-theorem resend_refused (s s' : State) (a : Action) (h : admit C s a = some s') :
-    admit C s' a = none := by
+theorem resend_refused (s s' : State) (a : Action) (h : admit C skew judge now s a = some s') :
+    admit C skew judge now s' a = none := by
   obtain ⟨_, rfl⟩ := (admit_some C).mp h
   rw [admit_none]
   intro h'
@@ -105,7 +114,7 @@ theorem resend_refused (s s' : State) (a : Action) (h : admit C s a = some s') :
 
 /-- T4: an action whose `p` is not its signer's current KEL tip is refused. -/
 theorem stale_p_refused (s : State) (a : Action) (h : tip C (s.kel a.signer) ≠ some a.p) :
-    admit C s a = none := by
+    admit C skew judge now s a = none := by
   rw [admit_none]
   exact fun h' => h h'.2.1
 
@@ -114,7 +123,7 @@ theorem stale_p_refused (s : State) (a : Action) (h : tip C (s.kel a.signer) ≠
 theorem stale_after_rotation (s s' : State) (r : Rotation) (a : Action) (t : Digest)
     (hr : rotate C s r = some s') (ht : tip C (s.kel r.pfx) = some t)
     (hsig : a.signer = r.pfx) (hp : a.p = t) :
-    admit C s' a = none := by
+    admit C skew judge now s' a = none := by
   obtain ⟨htr, rfl⟩ := rotate_some C hr
   rw [ht] at htr
   rw [admit_none]
@@ -129,9 +138,9 @@ theorem stale_after_rotation (s s' : State) (r : Rotation) (a : Action) (t : Dig
 /-- T4: an action built against tip t is refused after any other admitted
     action of its signer, in any group. -/
 theorem stale_after_action (s s' : State) (b a : Action) (t : Digest)
-    (hb : admit C s b = some s') (ht : tip C (s.kel b.signer) = some t)
+    (hb : admit C skew judge now s b = some s') (ht : tip C (s.kel b.signer) = some t)
     (hsig : a.signer = b.signer) (hp : a.p = t) :
-    admit C s' a = none := by
+    admit C skew judge now s' a = none := by
   obtain ⟨hb', rfl⟩ := (admit_some C).mp hb
   have htb := hb'.2.1
   rw [ht] at htb
@@ -147,10 +156,10 @@ theorem stale_after_action (s s' : State) (b a : Action) (t : Digest)
 /-- T4 (reachable): once the signer's KEL has grown past tip t, an action
     built against t is refused at every later state. -/
 theorem stale_forever (s s' : State) (i : Ident) (a : Action) (t : Digest)
-    (hs : Reachable C s) (ht : tip C (s.kel i) = some t) (hss' : Steps C s s')
+    (hs : Reachable C skew judge s) (ht : tip C (s.kel i) = some t) (hss' : Steps C skew judge s s')
     (hgrow : (s.kel i).length < (s'.kel i).length)
     (hsig : a.signer = i) (hp : a.p = t) :
-    admit C s' a = none := by
+    admit C skew judge now s' a = none := by
   have hi := inv_reachable C (steps_trans C hs hss')
   obtain ⟨u, hu⟩ := (steps_prefix C hss').1 i
   obtain ⟨e, he, hde⟩ := tip_some C ht
@@ -174,56 +183,91 @@ theorem stale_forever (s s' : State) (i : Ident) (a : Action) (t : Digest)
 /-! ## T5 — membership and admin authorisation -/
 
 /-- T5: the signer of an admitted non-genesis action is a current member. -/
-theorem admitted_signer_member (s s' : State) (a : Action) (h : admit C s a = some s')
-    (hg : a.payload ≠ .genesis) :
-    a.signer ∈ (roster (s.chain a.gid)).members := by
-  exact ((admit_some C).mp h).1.2.2.2.1.resolve_left hg
+theorem admitted_signer_member (s s' : State) (a : Action)
+    (h : admit C skew judge now s a = some s')
+    (hg : a.payload.isGenesis = false) :
+    a.signer ∈ (roster C skew (s.chain a.gid)).members := by
+  have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.1
+  rw [hg] at rules
+  exact (later_advance _ _).members _ (rules.resolve_left (by decide))
 
-/-- T5: the signer of an admitted add/remove/grant/revoke is a current admin. -/
-theorem admitted_admin_signer (s s' : State) (a : Action) (x : Ident)
-    (h : admit C s a = some s')
-    (hk : a.payload = .add x ∨ a.payload = .remove x ∨
-          a.payload = .grant x ∨ a.payload = .revoke x) :
-    a.signer ∈ (roster (s.chain a.gid)).admins := by
-  have hc := ((admit_some C).mp h).1.2.2.2.2
-  rcases hk with hk | hk | hk | hk <;> simp [membershipOk, hk] at hc <;> simp [hc]
+/-- T5: adding, and proposing anything but an election, take a signer who is
+    an admin once what was due at the action's time has happened.
 
-/-- T5: an admitted leave removes its signer and changes nobody else. -/
-theorem leave_only_signer (s s' : State) (a : Action) (h : admit C s a = some s')
-    (hl : a.payload = .leave) :
-    a.signer ∉ (roster (s'.chain a.gid)).members ∧
-    a.signer ∉ (roster (s'.chain a.gid)).admins ∧
-    ∀ y, y ≠ a.signer →
-      (y ∈ (roster (s'.chain a.gid)).members ↔ y ∈ (roster (s.chain a.gid)).members) ∧
-      (y ∈ (roster (s'.chain a.gid)).admins ↔ y ∈ (roster (s.chain a.gid)).admins) := by
-  obtain ⟨_, rfl⟩ := (admit_some C).mp h
-  simp only [State.append, upd_same, roster_append, applyCore, hl, List.mem_filter]
-  refine ⟨by simp, by simp, fun y hy => by simp [hy]⟩
+    Changed: removing, granting and revoking are no longer actions of one
+    admin but proposals; and the signer may have become an admin just then, by
+    an election that fell due, so the admins are those of the group run
+    forward, not those recorded before. -/
+theorem admitted_admin_signer (s s' : State) (a : Action)
+    (h : admit C skew judge now s a = some s')
+    (hk : (∃ x, a.payload = .add x) ∨
+      ∃ m, a.payload = .propose m ∧ m.isElect = false) :
+    a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.admins := by
+  have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.2.1
+  rcases hk with ⟨x, hk⟩ | ⟨m, hk, hm⟩
+  · simp only [membershipOk, hk, Bool.and_eq_true] at rules
+    exact List.contains_iff_mem.mp rules.1.1
+  · simp only [membershipOk, hk, hm, Bool.false_or, Bool.and_eq_true] at rules
+    exact List.contains_iff_mem.mp rules.1.1
 
-/-- T5: an admitted remove of x leaves x neither member nor admin. -/
-theorem removed_not_member (s s' : State) (a : Action) (x : Ident)
-    (h : admit C s a = some s') (hr : a.payload = .remove x) :
-    x ∉ (roster (s'.chain a.gid)).members ∧ x ∉ (roster (s'.chain a.gid)).admins := by
-  obtain ⟨_, rfl⟩ := (admit_some C).mp h
-  simp [State.append, roster_append, applyCore, hr, List.mem_filter]
+/-- T5: an admitted leave leaves its signer neither member nor admin.
+
+    Changed: it is no longer true that a leave changes nobody else. Votes that
+    fell due happen first, and judging the open proposals after the leave can
+    enact one that had no majority while the signer counted. -/
+theorem leave_removes_signer (s s' : State) (a : Action)
+    (hs : Reachable C skew judge s)
+    (h : admit C skew judge now s a = some s') (hl : a.payload = .leave) :
+    a.signer ∉ (roster C skew (s'.chain a.gid)).members ∧
+    a.signer ∉ (roster C skew (s'.chain a.gid)).admins := by
+  obtain ⟨adm, rfl⟩ := (admit_some C).mp h
+  have sound := (inv_admit C (inv_reachable C hs) adm).sound a.gid
+  have chain : (s.append a).chain a.gid = s.chain a.gid ++ [a] := by
+    simp [State.append]
+  rw [chain] at sound ⊢
+  have gone : a.signer ∉ (group C skew (s.chain a.gid ++ [a])).members := by
+    intro hm
+    rw [group_append, step_group] at hm
+    have := judge_members skew _ a.time _ hm
+    simp [direct, hl] at this
+  exact ⟨gone, fun ha => gone (sound.admins_members _ ha)⟩
+
+/-- T5: enacting a valid removal of x leaves x neither member nor admin.
+
+    Changed: a removal is a vote, so there is no admitted remove action to
+    speak of; what holds is what enacting one does. -/
+theorem removed_not_member (g : Group) (t : Nat) (p : Proposal) (x : Ident)
+    (hm : p.mutation = .remove x)
+    (hv : (Mutation.remove x).validAt g = true) :
+    x ∉ (enact g t p).1.members ∧ x ∉ (enact g t p).1.admins := by
+  have valid : (Mutation.remove x).validAt
+      { g with proposals := g.proposals.filter (·.id != p.id) } = true := hv
+  unfold enact
+  simp only [hm]
+  rw [if_pos valid]
+  unfold lapse
+  dsimp only
+  rw [(hush_keeps _ _ _).1, (hush_keeps _ _ _).2.1]
+  simp [cleanup, Mutation.apply]
 
 /-- T5: every action of a non-member in an existing group is refused. -/
 theorem nonmember_refused (s : State) (a : Action)
-    (hm : a.signer ∉ (roster (s.chain a.gid)).members) (hne : s.chain a.gid ≠ []) :
-    admit C s a = none := by
+    (hm : a.signer ∉ (roster C skew (s.chain a.gid)).members)
+    (hne : s.chain a.gid ≠ []) : admit C skew judge now s a = none := by
   rw [admit_none]
   intro h
-  rcases h.2.2.2.1 with hg | hm'
+  rcases (admissible_rules C h).2.2.2.1 with hg | hm'
   · exact hne (admissible_genesis C h hg)
-  · exact hm hm'
+  · exact hm ((later_advance _ _).members _ hm')
 
 /-- T5: membership of a group is gained only by an admitted add of that
     identifier into that group, or by its own genesis of the group. -/
 theorem member_gained_only_by_add (s : State) (op : Op) (g : GroupId) (x : Ident)
-    (hx : x ∉ (roster (s.chain g)).members)
-    (hx' : x ∈ (roster ((step C s op).chain g)).members) :
-    ∃ a, op = .admit a ∧ a.gid = g ∧
-      (a.payload = .add x ∨ (a.payload = .genesis ∧ a.signer = x)) := by
+    (hx : x ∉ (roster C skew (s.chain g)).members)
+    (hx' : x ∈ (roster C skew ((step C skew judge s op).chain g)).members) :
+    ∃ now a, op = .admit now a ∧ a.gid = g ∧
+      (a.payload = .add x ∨
+        ((∃ c, a.payload = .genesis c) ∧ a.signer = x)) := by
   cases op with
   | host e =>
     exfalso; apply hx
@@ -235,27 +279,36 @@ theorem member_gained_only_by_add (s : State) (op : Op) (g : GroupId) (x : Ident
     cases h : rotate C s r with
     | none => simpa [step, h] using hx'
     | some s' => obtain ⟨_, rfl⟩ := rotate_some C h; simpa [step, h] using hx'
-  | admit a =>
-    cases h : admit C s a with
+  | admit now a =>
+    cases h : admit C skew judge now s a with
     | none => exfalso; simp [step, h] at hx'; exact hx hx'
     | some s' =>
       obtain ⟨_, rfl⟩ := (admit_some C).mp h
       simp only [step, h, Option.getD_some] at hx'
       by_cases hg : g = a.gid
       · subst hg
-        simp only [State.append, upd_same, roster_append] at hx'
-        refine ⟨a, rfl, rfl, ?_⟩
-        cases hp : a.payload <;> simp [applyCore, hp, List.mem_filter] at hx' <;> simp_all
+        have chain : (s.append a).chain a.gid = s.chain a.gid ++ [a] := by
+          simp [State.append]
+        rw [chain] at hx'
+        unfold roster at hx'
+        rw [group_append] at hx'
+        refine ⟨now, a, rfl, rfl, ?_⟩
+        rcases step_members (skew := skew) hx' with old | new | new
+        · exact absurd old hx
+        · exact .inl new
+        · exact .inr new
       · simp only [State.append, upd_other _ _ hg] at hx'; exact absurd hx' hx
 
 /-! ## T6 — last-admin guard -/
 
 /-- T6: on every reachable state no group has members and no admin, and
     every admin is a member. -/
-theorem admin_guard (s : State) (hs : Reachable C s) (g : GroupId) :
-    ((roster (s.chain g)).members ≠ [] → (roster (s.chain g)).admins ≠ []) ∧
-    ∀ y ∈ (roster (s.chain g)).admins, y ∈ (roster (s.chain g)).members := by
-  let hi := inv_reachable C hs
-  exact ⟨hi.guard g, hi.admins_members g⟩
+theorem admin_guard (s : State) (hs : Reachable C skew judge s) (g : GroupId) :
+    ((roster C skew (s.chain g)).members ≠ [] →
+      (roster C skew (s.chain g)).admins ≠ []) ∧
+    ∀ y ∈ (roster C skew (s.chain g)).admins,
+      y ∈ (roster C skew (s.chain g)).members :=
+  let sound := (inv_reachable C hs).sound g
+  ⟨sound.guard, sound.admins_members⟩
 
 end KelGroups.Sovereign
