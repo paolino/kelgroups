@@ -68,6 +68,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
+import KelGroups.Address (Address)
 import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
@@ -140,6 +141,8 @@ data KelRefusal
       AlreadyHosted
     | -- | A rotation or an action of a prefix that is not hosted
       Unhosted
+    | -- | A rotation of an identity whose group was moved to this address
+      GroupMovedAway Address
     deriving stock (Show, Eq)
 
 -- | The signed events of the KEL, oldest first.

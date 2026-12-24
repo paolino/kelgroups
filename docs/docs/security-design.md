@@ -373,8 +373,6 @@ the line and used until it ends.
 
 ## Out of scope
 
-- **Host replacement** happens out of band. Export is the KEL set every member
-  already holds; nothing is server-only.
 - **Multi-signature (k-of-n) actions.**
 - **The Reactivegas extension** comes after the base foundation works.
 
@@ -388,7 +386,7 @@ the line and used until it ends.
 | Where membership lives | in the core | left to applications | the server admits, and replay counts, only actions from current members |
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
 | When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
-| Moving to another host | out of band | a host-move action in the protocol | every member already holds the full KEL set; no host identity is in the signed bytes |
+| Moving to another server | voted by the admins, and signed in the history | copying the files out of band | without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see [Moving a group](moving-a-group.md) |
 | Identity across groups | a separate identity in each group | one identity for all of a person's groups | members read a whole history, so it holds one group only; a group moves with everything about its identities, and a replaced key has one history to reach |
 
 ## Open

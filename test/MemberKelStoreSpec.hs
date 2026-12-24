@@ -133,13 +133,13 @@ withOpened path act =
     withKels path $ \kels -> withConnection path $ \c ->
         act Opened{opConn = c, opKels = kels}
 
--- | The single table 'openMemberKels' creates in a fresh database.
+-- | The table of member KELs in a fresh database.
 memberTable :: FilePath -> IO Text
 memberTable path =
     withKels path $ \_ ->
-        withConnection path tableNames >>= \case
+        withConnection path tableNames >>= \ts -> case filter (/= "group_since") ts of
             [t] -> pure t
-            ts -> error ("expected one member KEL table, got " <> show ts)
+            _ -> error ("expected one member KEL table, got " <> show ts)
 
 submitAll
     :: MemberKels () -> [SignedEvent] -> IO [Either KelRefusal MemberKel]
@@ -574,18 +574,20 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
 
         it
             "INV-40-SCHEMA/store: a freshly opened database holds only the \
-            \member KEL table and no row; a file that also holds the old \
+            \tables of this store and no row; a file that also holds the old \
             \path's tables opens and leaves them untouched"
             $ withDb
             $ \path -> do
                 fresh <- withKels path $ \_ -> withConnection path dumpTables
-                fresh `shouldBe` [("member_kel_events", [])]
+                fresh
+                    `shouldBe` [("group_since", []), ("member_kel_events", [])]
                 withDb $ \old -> do
                     withConnection old oldPathTables
                     before <- withConnection old dumpTables
                     opened <- withKels old $ \_ -> withConnection old dumpTables
                     after <- withConnection old dumpTables
-                    filter ((/= "member_kel_events") . fst) opened `shouldBe` before
+                    filter ((`notElem` ["group_since", "member_kel_events"]) . fst) opened
+                        `shouldBe` before
                     after `shouldBe` opened
                     map fst after `shouldSatisfy` ("member_kel_events" `elem`)
 

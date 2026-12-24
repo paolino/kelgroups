@@ -29,6 +29,7 @@ server holds no key: every action is signed by a member. The rules follow the Le
 ## Documentation
 
 - [Group Rules](group-rules.md) — who can change a group, and what happens when people stop answering
+- [Moving a group](moving-a-group.md) — how a group leaves a server, and how it goes on at another
 - [Security Design](security-design.md) — what the server can and cannot do, what members sign, key loss and theft
 - [Implementation](implementation.md) — modules, member KELs, group actions, membership, store, endpoints
 - [Key Export](key-export.md) — member keys as JWK

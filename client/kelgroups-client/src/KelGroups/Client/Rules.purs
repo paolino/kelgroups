@@ -47,6 +47,7 @@ import Data.Set (Set)
 import Data.Set as Set
 import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
+import KelGroups.Client.Address (Address)
 import KelGroups.Client.Kel (Digest, Prefix)
 
 -- | How many of `n` voters an application question needs.
@@ -71,6 +72,7 @@ data Mutation
   | Revoke Prefix
   | Configure Config
   | Elect Prefix
+  | MoveTo Address
 
 derive instance eqMutation :: Eq Mutation
 
@@ -81,6 +83,7 @@ instance showMutation :: Show Mutation where
     Revoke x -> "Revoke " <> x
     Configure c -> "Configure " <> show c
     Elect x -> "Elect " <> x
+    MoveTo a -> "MoveTo " <> show a
 
 -- | Lean `Payload`. A proposal's id is the digest of the action that
 -- | opens it.
@@ -123,7 +126,8 @@ type Proposal =
   , due :: Maybe BigInt
   }
 
--- | The replayed state of a group.
+-- | The replayed state of a group. `place` is where the admins last moved
+-- | it, none as long as it is where it was founded.
 type State =
   { roster :: Roster
   , seen :: Map Prefix BigInt
@@ -131,6 +135,7 @@ type State =
   , config :: Config
   , proposals :: Array Proposal
   , lastTime :: BigInt
+  , place :: Maybe Address
   }
 
 -- | What an action is to the group.
@@ -150,6 +155,7 @@ emptyState =
   , config: { silence: zero, wait: zero, threshold: AtLeast zero zero }
   , proposals: []
   , lastTime: zero
+  , place: Nothing
   }
 
 -- | A rule asks for between 1 and `n` approvals for every positive `n`.
@@ -265,6 +271,7 @@ applyMutation t m s = case m of
       s { roster = Roster r { admins = Array.filter (_ /= x) r.admins } }
   Configure c -> s { config = c }
   Elect x -> promote x
+  MoveTo a -> s { place = Just a }
   where
   promote x =
     let
@@ -287,6 +294,7 @@ validAt s m = do
       notAdmin x
       unless (Set.member x s.here) $ Left "candidateSilent"
       unless (Array.null (presentAdmins s)) $ Left "adminPresent"
+    MoveTo a -> when (s.place == Just a) $ Left "alreadyThere"
   unless (guardOk (applyMutation zero m s).roster) $ Left "lastAdmin"
   where
   member x = unless (Array.elem x (members s)) $ Left "targetNotMember"

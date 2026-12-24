@@ -17,6 +17,9 @@ open KERI.Crypto
 /-- A member identifier: the prefix (SAID) of a hosted KEL. -/
 abbrev Ident := SAID
 
+/-- Where a server is reached. -/
+abbrev Address := Nat
+
 /-- A group identifier: the identifier of its founder. -/
 abbrev GroupId := SAID
 
@@ -64,6 +67,8 @@ inductive Mutation where
   | configure (c : Config)
   /-- Members make `x` an admin while no admin is present. -/
   | elect (x : Ident)
+  /-- The group goes on on the server at this address, and nowhere else. -/
+  | move (to : Address)
   deriving DecidableEq, Repr
 
 /-- Whether the members, not the admins, vote on the change. -/

@@ -9,7 +9,8 @@ License     : Apache-2.0
 The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
 store opens and closes itself; it creates only that table and
-neither reads nor drops any other table the file holds: prefix, sequence
+neither reads nor drops any other table the file holds, but
+@group_since@: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
 rows of those KELs; the group chains, their groups and the state of
@@ -20,10 +21,12 @@ Stored KELs are not trusted: opening re-checks every stored KEL
 with the KERI rule of "KelGroups.Kel", rebuilds every chain with
 "KelGroups.Group", replays the application over it and refuses to
 open on a violation. A database holding group actions from before
-actions carried a time is refused: there is no migration. Member
+actions carried a time is refused: there is no migration. A group that came from
+another server also has a row in @group_since@: the address its admins
+had last moved it to by then. Member
 events and group actions are decided against the in-memory state
 and persisted under one lock: a refusal writes nothing, an
-acceptance is one INSERT (one SQLite transaction) and the state in
+acceptance is one SQLite transaction and the state in
 memory is replaced only after it succeeds, in one step no
 asynchronous exception can split.
 
@@ -39,11 +42,13 @@ module KelGroups.Kel.Store
     , submitMemberEvent
     , lookupMemberKel
     , admitAction
+    , startFrom
+    , StoreRefusal (..)
+    , hostedNow
     , lookupChain
     , lookupGroup
     , lookupIndexed
     , lookupApplication
-    , hostedNow
     ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
@@ -55,7 +60,7 @@ import Control.Concurrent.STM
     , writeTVar
     )
 import Control.Exception (bracketOnError, uninterruptibleMask_)
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Data.Aeson (eitherDecodeStrict)
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Bifunctor (first)
@@ -69,13 +74,23 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.SQLite.Simple
     ( Connection
+    , Only (..)
     , close
     , execute
     , execute_
     , open
     , query_
+    , withImmediateTransaction
     )
-import KelGroups.App (AppRules (..))
+import KelGroups.Address (Address, address, addressText)
+import KelGroups.App (AppRefusal, AppRules (..))
+import KelGroups.Copy
+    ( Copy (..)
+    , How
+    , StartRefusal
+    , Started (..)
+    , startGroup
+    )
 import KelGroups.Group
     ( Admission (..)
     , Admitted (..)
@@ -87,6 +102,7 @@ import KelGroups.Group
     , admit
     , chainGroup
     , groupIndex
+    , movedAway
     , rebuildChains
     , retried
     )
@@ -94,6 +110,7 @@ import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
     , host
+    , kelHome
     , kelPrefix
     , replayKel
     , rotate
@@ -152,6 +169,14 @@ openMemberKels rules clock path =
             \, digest TEXT NOT NULL \
             \, PRIMARY KEY (prefix, sn) \
             \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS group_since \
+            \( group_id TEXT PRIMARY KEY \
+            \, address TEXT NOT NULL \
+            \)"
+        came <-
+            query_ conn "SELECT group_id, address FROM group_since"
         rows <-
             query_
                 conn
@@ -164,11 +189,13 @@ openMemberKels rules clock path =
                 $ do
                     kels <- loadKels rows
                     chains <- rebuildChains kels
+                    since <- Map.fromList <$> traverse (cameFrom chains) came
                     apps <- traverse (application rules) chains
                     pure
                         ( Hosted
                             { hostedKels = kels
                             , hostedChains = chains
+                            , hostedSince = since
                             }
                         , apps
                         )
@@ -183,6 +210,14 @@ openMemberKels rules clock path =
                 , mksState = var
                 }
 
+-- | A row of @group_since@; its group must be here.
+cameFrom
+    :: Map Text Chain -> (Text, Text) -> Either String (Text, Address)
+cameFrom chains (g, a) = do
+    unless (Map.member g chains) $
+        Left (T.unpack g <> ": came from another server and is not here")
+    (g,) <$> first ((T.unpack g <>) . (": " <>) . T.unpack) (address a)
+
 application :: AppRules s -> Chain -> Either String s
 application rules chain =
     first refused $ snd <$> replayChain rules chain
@@ -196,7 +231,8 @@ closeMemberKels MemberKels{mksConn} = close mksConn
 
 {- | Submit an inception (hosted iff its prefix is not) or a
 rotation (appended iff its prefix is hosted); any other event is
-refused. A refusal stores nothing. No chain changes.
+refused, and so is a rotation of an identity whose group is no longer
+here. A refusal stores nothing. No chain changes.
 -}
 submitMemberEvent
     :: MemberKels s
@@ -205,7 +241,7 @@ submitMemberEvent
 submitMemberEvent kels@MemberKels{mksLock, mksState} se =
     withMVar mksLock $ \() -> do
         (hosted, apps) <- readTVarIO mksState
-        case decide (hostedKels hosted) se of
+        case decide hosted se of
             Left r -> pure (Left r)
             Right kel -> do
                 commit
@@ -267,6 +303,60 @@ admitAction
                         before
             pure ((admittedState, Map.insert g after apps), admission)
 
+{- | Start a group from a copy at the current time, on the server reached
+at the given address: all of it is stored, or nothing.
+-}
+startFrom
+    :: MemberKels s
+    -> Maybe Address
+    -> How
+    -> Copy
+    -> IO (Either StoreRefusal Group)
+startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how copy =
+    withMVar mksLock $ \() -> do
+        (hosted, apps) <- readTVarIO mksState
+        now <- mksClock
+        case started now hosted of
+            Left r -> pure (Left r)
+            Right
+                (Started{startedHosted, startedChain, startedDrops, startedAdds}, app) -> do
+                    uninterruptibleMask_ $ do
+                        withImmediateTransaction mksConn $ do
+                            forM_ startedDrops $
+                                execute
+                                    mksConn
+                                    "DELETE FROM member_kel_events WHERE prefix = ?"
+                                    . Only
+                            forM_ startedAdds (insertEvent mksConn)
+                            execute
+                                mksConn
+                                "DELETE FROM group_since WHERE group_id = ?"
+                                (Only g)
+                            forM_ (Map.lookup g (hostedSince startedHosted)) $ \a ->
+                                execute
+                                    mksConn
+                                    "INSERT INTO group_since (group_id, address) \
+                                    \VALUES (?, ?)"
+                                    (g, addressText a)
+                        atomically $
+                            writeTVar mksState (startedHosted, Map.insert g app apps)
+                    pure (Right (chainGroup startedChain))
+  where
+    g = copyGroup copy
+    started now hosted = do
+        s <- first CopyRefused (startGroup now here how hosted copy)
+        app <-
+            first (uncurry AppRefusedCopy) $
+                snd <$> replayChain mksRules (startedChain s)
+        pure (s, app)
+
+-- | Why a copy is not stored.
+data StoreRefusal
+    = CopyRefused StartRefusal
+    | -- | The application refuses the action with this digest
+      AppRefusedCopy Text AppRefusal
+    deriving stock (Show, Eq)
+
 {- | The hosted KELs and chains as committed now, one consistent state
 to decide and answer a read from.
 -}
@@ -317,21 +407,28 @@ commit MemberKels{mksConn, mksState} se state =
     -- commit and publish are one step: no asynchronous
     -- exception may leave the row on disk but not in memory
     uninterruptibleMask_ $ do
-        execute
-            mksConn
-            "INSERT INTO member_kel_events \
-            \(prefix, sn, event_bytes, signatures, digest) \
-            \VALUES (?, ?, ?, ?, ?)"
-            (toRow se)
+        insertEvent mksConn se
         atomically $ writeTVar mksState state
 
+insertEvent :: Connection -> SignedEvent -> IO ()
+insertEvent conn =
+    execute
+        conn
+        "INSERT INTO member_kel_events \
+        \(prefix, sn, event_bytes, signatures, digest) \
+        \VALUES (?, ?, ?, ?, ?)"
+        . toRow
+
 decide
-    :: Map Text MemberKel -> SignedEvent -> Either KelRefusal MemberKel
-decide kels se@SignedEvent{event} = case event of
+    :: Hosted -> SignedEvent -> Either KelRefusal MemberKel
+decide hosted@Hosted{hostedKels = kels} se@SignedEvent{event} = case event of
     Inception{}
         | Map.member pfx kels -> Left AlreadyHosted
         | otherwise -> host se
-    Rotation{} -> maybe (Left Unhosted) (`rotate` se) (Map.lookup pfx kels)
+    Rotation{} -> do
+        kel <- maybe (Left Unhosted) (`rotate` se) (Map.lookup pfx kels)
+        mapM_ (Left . GroupMovedAway) (movedAway hosted (kelHome kel))
+        pure kel
     other -> Left (UnexpectedEventKind (eventType other))
   where
     pfx = eventPrefix event

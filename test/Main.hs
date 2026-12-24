@@ -16,6 +16,7 @@ import GroupStoreSpec qualified
 import MemberKelServerSpec qualified
 import MemberKelSpec qualified
 import MemberKelStoreSpec qualified
+import MoveSpec qualified
 import NeverStallsSpec qualified
 import ReadAccessServerSpec qualified
 import ServerIdentitySpec qualified
@@ -42,5 +43,6 @@ main = hspec $ do
     VoteWitnessSpec.spec
     VotePropertySpec.spec
     NeverStallsSpec.spec
+    MoveSpec.spec
     ServerRulesSpec.spec
     ReadAccessServerSpec.spec

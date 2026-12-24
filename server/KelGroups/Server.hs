@@ -62,7 +62,16 @@ import KelGroups.Access
     , redeemChallenge
     , sessionReader
     )
+import KelGroups.Address (address, addressText)
 import KelGroups.App (AppRefusal (..))
+import KelGroups.Copy
+    ( Copy (..)
+    , How (Continue)
+    , StartRefusal (..)
+    , copyOf
+    , decodeCopy
+    , encodeCopy
+    )
 import KelGroups.Group
     ( Admission (..)
     , Chain
@@ -79,6 +88,7 @@ import KelGroups.Group
     , chainGroup
     , encodePayload
     , groupIndex
+    , movedAway
     , silentMembers
     )
 import KelGroups.History (historyShown)
@@ -93,8 +103,10 @@ import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
+    , StoreRefusal (..)
     , admitAction
     , hostedNow
+    , startFrom
     , submitMemberEvent
     )
 import KelGroups.ReadProof (readProof)
@@ -115,6 +127,7 @@ import Network.HTTP.Types
     , status403
     , status404
     , status409
+    , status410
     , status422
     )
 import Network.Wai
@@ -147,6 +160,9 @@ kelApp access kels mFallback req respond =
             handleGetGroup access kels g req respond
         ("GET", ["groups", g, "kel", pfx]) ->
             handleGetHistory access kels g pfx req respond
+        ("GET", ["groups", g, "copy"]) ->
+            handleGetCopy access kels g req respond
+        ("POST", ["groups"]) -> handlePostGroup access kels req respond
         ("POST", ["actions"]) -> handlePostAction kels req respond
         ("POST", ["challenges"]) ->
             handlePostChallenge access req respond
@@ -186,7 +202,7 @@ handlePostKel kels req respond = do
                     refusalResponse
                         (refusalStatus refusal)
                         (refusalName refusal)
-                        (T.pack (show refusal))
+                        (kelRefusalDetail refusal)
                 Right kel ->
                     responseLBS status200 jsonHeaders $
                         encode $
@@ -324,6 +340,8 @@ groupRefusalStatus = \case
     OwnProposal -> status403
     AdminPresent -> status409
     CandidateSilent -> status409
+    AlreadyThere -> status409
+    MovedAway _ -> status410
     ApplicationRefused _ -> status422
 
 {- | Stable machine-readable name of a group action refusal; the
@@ -355,18 +373,23 @@ groupRefusalName = \case
     OwnProposal -> "ownProposal"
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
+    AlreadyThere -> "alreadyThere"
+    MovedAway _ -> "movedAway"
     ApplicationRefused r -> refusalClass r
 
 -- | What the refusal answers as its detail.
 groupRefusalDetail :: GroupRefusal -> Text
 groupRefusalDetail = \case
     ApplicationRefused r -> refusalDetail r
+    MovedAway a -> addressText a
+    KelRefused r -> kelRefusalDetail r
     other -> T.pack (show other)
 
 -- | HTTP status of a refusal (data model D4).
 refusalStatus :: KelRefusal -> Status
 refusalStatus = \case
     Unhosted -> status404
+    GroupMovedAway _ -> status410
     AlreadyHosted -> status409
     NotTipSuccessor -> status409
     ForeignPrefix -> status409
@@ -398,6 +421,15 @@ refusalName = \case
     InvalidSignatures -> "invalidSignatures"
     AlreadyHosted -> "alreadyHosted"
     Unhosted -> "unhosted"
+    GroupMovedAway _ -> "movedAway"
+
+{- | What the refusal answers as its detail: the new address of a moved
+group, for a program to follow.
+-}
+kelRefusalDetail :: KelRefusal -> Text
+kelRefusalDetail = \case
+    GroupMovedAway a -> addressText a
+    other -> T.pack (show other)
 
 -- | @{"error": <class>, "detail": <text>}@.
 refusalResponse :: Status -> Text -> Text -> Response
@@ -459,12 +491,14 @@ handlePostSession access kels req respond = do
                             "notProven"
                             "the challenge is used or over, or it is \
                             \not signed with a current key of the reader"
-            _ ->
-                respond $
-                    refusalResponse
-                        (mkStatus 421 "Misdirected Request")
-                        "wrongServerName"
-                        "this server does not answer to that name"
+            _ -> respond wrongServerName
+
+wrongServerName :: Response
+wrongServerName =
+    refusalResponse
+        (mkStatus 421 "Misdirected Request")
+        "wrongServerName"
+        "this server does not answer to that name"
 
 -- | The host name the request was sent to, in lower case.
 sentTo :: Request -> Maybe Text
@@ -560,7 +594,8 @@ with the head; sorted by prefix, every signer of an action of the
 group and every identity added to it with the tip of its history as the
 reader is shown it; and the group as of its last action: members,
 admins, who is silent, the settings, the open proposals with their
-deadlines and the time of that action.
+deadlines and the time of that action; and the address the group has
+moved to, null while it is served here.
 -}
 handleGetGroup
     :: Access -> MemberKels s -> Text -> Application
@@ -584,6 +619,8 @@ handleGetGroup access kels g req respond =
                                        , Just kel <-
                                             [Map.lookup pfx (hostedKels hosted)]
                                        ]
+                                , "movedTo"
+                                    .= (addressText <$> movedAway hosted g)
                                 ]
                                     <> groupFields (chainGroup chain)
 
@@ -613,6 +650,95 @@ handleGetHistory access kels g pfx req respond =
     involvedKel kels' chain = do
         _ <- lookup pfx (indexKels (groupIndex kels' chain))
         Map.lookup pfx kels'
+
+-- --------------------------------------------------------
+-- Moving: GET /groups/<gid>/copy, POST /groups
+-- --------------------------------------------------------
+
+{- | The whole group in one value, as a current member could gather it
+from the histories, also after the group has moved. 403 @notAMember@ for
+anybody else, whether the group exists or not.
+-}
+handleGetCopy
+    :: Access -> MemberKels s -> Text -> Application
+handleGetCopy access kels g req respond =
+    reading access kels req respond $ \hosted reader ->
+        case memberOf hosted reader g *> copyOf hosted g of
+            Nothing -> notAMember
+            Just copy ->
+                responseLBS status200 jsonHeaders $
+                    Encoding.encodingToLazyByteString (encodeCopy copy)
+
+{- | Start a group from its copy, sent by anybody: 200 with its id when its
+history ends with the move to this server, under the name the request was
+sent to. 421 @wrongServerName@ for a name that is not this server's;
+otherwise the refusal status of 'startRefusalStatus', nothing stored.
+
+A copy that does not end here is never started by asking the server: that
+is a recovery, for whoever runs it.
+-}
+handlePostGroup :: Access -> MemberKels s -> Application
+handlePostGroup access kels req respond = do
+    body <- strictRequestBody req
+    case eitherDecode body >>= decodeCopy of
+        Left err ->
+            respond $ refusalResponse status400 "notDecodable" (T.pack err)
+        Right copy -> case sentTo req of
+            Just host | ownName access host -> do
+                r <- startFrom kels (rightToMaybe (address host)) Continue copy
+                respond $ case r of
+                    Right _ ->
+                        responseLBS status200 jsonHeaders $
+                            encode $
+                                object ["group" .= copyGroup copy]
+                    Left (CopyRefused refusal) ->
+                        refusalResponse
+                            (startRefusalStatus refusal)
+                            (startRefusalName refusal)
+                            (startRefusalDetail refusal)
+                    Left (AppRefusedCopy _ refusal) ->
+                        refusalResponse
+                            status422
+                            (refusalClass refusal)
+                            (refusalDetail refusal)
+            _ -> respond wrongServerName
+  where
+    rightToMaybe = either (const Nothing) Just
+
+-- | HTTP status of the refusal of a copy.
+startRefusalStatus :: StartRefusal -> Status
+startRefusalStatus = \case
+    StillServed -> status409
+    BadHistory _ -> status422
+    NotOfThisGroup _ -> status422
+    Diverges _ -> status409
+    BadLine _ -> status422
+    CopyAhead -> status422
+    NotMovedHere _ -> status403
+
+-- | Stable machine-readable name of the refusal of a copy.
+startRefusalName :: StartRefusal -> Text
+startRefusalName = \case
+    StillServed -> "stillServed"
+    BadHistory _ -> "badHistory"
+    NotOfThisGroup _ -> "notOfThisGroup"
+    Diverges _ -> "diverges"
+    BadLine _ -> "badLine"
+    CopyAhead -> "copyAhead"
+    NotMovedHere _ -> "notMovedHere"
+
+{- | What the refusal is about: an identity, the reason, or the address the
+history moves the group to, empty when it moves it nowhere.
+-}
+startRefusalDetail :: StartRefusal -> Text
+startRefusalDetail = \case
+    StillServed -> "the group is served here"
+    BadHistory r -> kelRefusalDetail r
+    NotOfThisGroup pfx -> pfx
+    Diverges pfx -> pfx
+    BadLine why -> T.pack why
+    CopyAhead -> "its last action is ahead of the server's clock"
+    NotMovedHere to -> maybe "" addressText to
 
 -- | The chain of a group, to a current member of it.
 memberOf :: Hosted -> Text -> Text -> Maybe Chain

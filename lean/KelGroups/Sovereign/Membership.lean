@@ -44,11 +44,13 @@ structure Group where
   proposals : List Proposal
   /-- Time of the last recorded action. -/
   last : Nat
+  /-- The last address its admins moved it to; none if they never did. -/
+  place : Option Address
 
 /-- The state before a genesis. Its parameters are placeholders: no action but
     a genesis is admitted on it, and a genesis brings its own. -/
 def Group.none : Group :=
-  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0⟩, [], 0⟩
+  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0⟩, [], 0, Option.none⟩
 
 /-- Members and admins of a group. -/
 def Group.roster (g : Group) : Roster := ⟨g.members, g.admins⟩
@@ -161,6 +163,7 @@ def Mutation.apply (g : Group) (t : Nat) : Mutation → Group
   | .revoke x => { g with admins := g.admins.filter (· != x) }
   | .configure c => { g with config := c }
   | .elect x => { g.see x t with admins := x :: g.admins }
+  | .move a => { g with place := some a }
 
 /-- What an enacted change is to the application. -/
 def Mutation.change : Mutation → Change
@@ -169,6 +172,7 @@ def Mutation.change : Mutation → Change
   | .revoke x => .revoked x
   | .configure _ => .configured
   | .elect x => .granted x
+  | .move _ => .configured
 
 /-- Whether the change makes sense on `g`: checked when it is proposed and
     again when it takes effect. -/
@@ -180,7 +184,8 @@ def Mutation.validAt (g : Group) (m : Mutation) : Bool :=
     | .configure _ => true
     | .elect x =>
       g.members.contains x && !g.admins.contains x && g.here x &&
-        g.presentAdmins.isEmpty) &&
+        g.presentAdmins.isEmpty
+    | .move a => g.place != some a) &&
   guardOk (m.apply g 0).roster
 
 /-- New parameters must be valid. Checked once, when proposed. -/

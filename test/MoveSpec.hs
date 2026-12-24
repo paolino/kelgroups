@@ -1,0 +1,613 @@
+{-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE RecordWildCards #-}
+
+{- |
+Module      : MoveSpec
+Description : The admins move a group to another server
+Copyright   : (c) 2026 Paolo Veronelli
+License     : Apache-2.0
+
+The model's @PlaceExample@ with real keys and signatures, then the same on
+a stored server: a group closes with the vote that moves it, continues at
+the voted address and nowhere else, and starts elsewhere only as a
+recovery.
+-}
+module MoveSpec (spec) where
+
+import Control.Exception (SomeException, try)
+import Control.Monad (forM_, void)
+import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Aeson.KeyMap qualified as KM
+import Data.Either (isLeft)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromJust)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Database.SQLite.Simple (execute_, withConnection)
+import GroupFixtures (actWith, testTime)
+import KelGroups.Address (Address, address, addressText)
+import KelGroups.App (noApp)
+import KelGroups.Copy
+    ( Copy (..)
+    , How (..)
+    , StartRefusal (..)
+    , Started (..)
+    , copyOf
+    , decodeCopy
+    , encodeCopy
+    , startGroup
+    )
+import KelGroups.Group
+    ( Admitted (..)
+    , Config (..)
+    , GroupRefusal (..)
+    , Hosted (..)
+    , Mutation (..)
+    , Payload (..)
+    , Proposal (..)
+    , Roster (..)
+    , ThresholdRule (..)
+    , actionAnchor
+    , admit
+    , chainActions
+    , chainGroup
+    , groupRoster
+    , movedAway
+    , proposals
+    )
+import KelGroups.Group qualified as Group
+import KelGroups.Kel (KelRefusal (..), replayKel)
+import KelGroups.Kel.Codec (encodeSignedEvent)
+import KelGroups.Kel.Store
+    ( MemberKels
+    , StoreRefusal (..)
+    , admitAction
+    , closeMemberKels
+    , hostedNow
+    , openMemberKels
+    , startFrom
+    , submitMemberEvent
+    )
+import Keri.Event (eventDigest)
+import Keri.Kel (SignedEvent (..))
+import MemberKelFixtures
+    ( Chain (..)
+    , genKeySet
+    , rotateChain
+    , startChain
+    , startIn
+    )
+import MemberKelStoreSpec (dumpTables, withDb)
+import ServerFixtures
+    ( Srv
+    , getSigned
+    , hostName
+    , request
+    , requestWith
+    , withServer
+    )
+import Test.Hspec
+    ( Spec
+    , describe
+    , expectationFailure
+    , it
+    , shouldBe
+    , shouldReturn
+    , shouldSatisfy
+    )
+import Test.QuickCheck (generate)
+
+-- --------------------------------------------------------
+-- People and servers
+-- --------------------------------------------------------
+
+at :: Text -> Address
+at = either (error . show) id . address
+
+there, elsewhere :: Address
+there = at "there.example"
+elsewhere = at "elsewhere.example:8443"
+
+{- | Silence and waiting are 400 seconds, and a signed time may be 300
+behind the clock.
+-}
+settings :: Config
+settings = Config 400 400 (AtLeast 1 2)
+
+-- | What a server holds, and everybody's keys.
+data World = World
+    { server :: Hosted
+    , people :: Map Text Chain
+    }
+
+data Cast = Cast
+    { alice :: Text
+    , bob :: Text
+    , world :: World
+    -- ^ Alice founded the group at 0 and added Bob
+    }
+
+none :: Hosted
+none = Hosted Map.empty Map.empty Map.empty
+
+hosting :: Chain -> Hosted -> Hosted
+hosting c h = case chEvents c of
+    e : es -> case replayKel e es of
+        Right kel ->
+            h{hostedKels = Map.insert (chPrefix c) kel (hostedKels h)}
+        Left r -> error (show r)
+    [] -> error "no events"
+
+cast :: IO Cast
+cast = castAt 0
+
+-- | Everything at this time.
+castAt :: Integer -> IO Cast
+castAt t = generate $ do
+    a <- startChain <$> genKeySet <*> genKeySet
+    b <- startIn (chPrefix a) <$> genKeySet <*> genKeySet
+    let alice = chPrefix a
+        bob = chPrefix b
+        w0 =
+            World
+                { server = hosting a (hosting b none)
+                , people = Map.fromList [(alice, a), (bob, b)]
+                }
+        world =
+            ok (does t alice (Genesis settings) w0)
+                `andThen` does t alice (Add bob)
+    pure Cast{..}
+
+ok :: (Show e) => Either e a -> a
+ok = either (error . ("setup refused: " <>) . show) id
+
+andThen :: (Show e) => a -> (a -> Either e b) -> b
+andThen w f = ok (f w)
+
+-- | The group of the only founder among the people.
+theGroup :: World -> Text
+theGroup = fst . fromJust . Map.lookupMin . hostedChains . server
+
+-- | What a member signs on what the server has.
+signed :: Integer -> Text -> Payload -> World -> (SignedEvent, Chain)
+signed t who pl World{server, people} =
+    actWith [actionAnchor t place pl] (people Map.! who)
+  where
+    place = case (pl, Map.lookupMin (hostedChains server)) of
+        (Genesis _, _) -> Nothing
+        (_, Just (g, chain)) -> Just (g, Group.head chain)
+        _ -> Nothing
+
+does
+    :: Integer -> Text -> Payload -> World -> Either GroupRefusal World
+does t who pl w = do
+    let (se, c) = signed t who pl w
+    Admitted{admittedState} <- admit t (server w) se
+    pure w{server = admittedState, people = Map.insert who c (people w)}
+
+{- | The world with the group moved here, and every event of it in an order
+a server takes: the first ones of everybody, then the actions.
+-}
+movedTo
+    :: Address -> Integer -> Cast -> (World, [SignedEvent], [SignedEvent])
+movedTo to t Cast{alice, world} =
+    ( gone
+    , [e | c <- Map.elems (people gone), e <- take 1 (chEvents c)]
+    , map Group.signed . chainActions $
+        hostedChains (server gone) Map.! theGroup gone
+    )
+  where
+    gone = alone t alice (MoveTo to) world
+
+-- | Only what the server answers.
+answer
+    :: Integer -> Text -> Payload -> World -> Either GroupRefusal ()
+answer t who pl = void . does t who pl
+
+-- | Propose and approve, both by this admin, who is the only one present.
+alone :: Integer -> Text -> Mutation -> World -> World
+alone t who m w =
+    let w' = ok (does t who (Propose m) w)
+    in  ok (does t who (Approve (opened w')) w')
+
+-- | The id of the last proposal opened.
+opened :: World -> Text
+opened w =
+    proposalId . last . proposals . chainGroup $
+        hostedChains (server w) Map.! theGroup w
+
+recorded :: World -> Int
+recorded w =
+    length . chainActions $ hostedChains (server w) Map.! theGroup w
+
+leftFor :: World -> Maybe Address
+leftFor w = movedAway (server w) (theGroup w)
+
+-- | The copy a member downloads.
+copied :: World -> Copy
+copied w = fromJust (copyOf (server w) (theGroup w))
+
+-- | Start a copy at 9000 on this server, reached at this address.
+starting
+    :: Hosted -> Address -> How -> Copy -> Either StartRefusal Hosted
+starting h here how c =
+    startedHosted <$> startGroup 9000 (Just here) how h c
+
+-- --------------------------------------------------------
+-- Checks
+-- --------------------------------------------------------
+
+spec :: Spec
+spec = describe "Moving a group" $ do
+    describe "closing" $ do
+        it "closes with the vote: nothing more is recorded, not even presence" $ do
+            Cast{..} <- cast
+            leftFor world `shouldBe` Nothing
+            let gone = alone 1 alice (MoveTo there) world
+            leftFor gone `shouldBe` Just there
+            forM_ [App "x", Present, Leave] $ \pl ->
+                answer 2 bob pl gone `shouldBe` Left (MovedAway there)
+
+        it "tells a stranger nothing" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+            c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
+            let w =
+                    gone
+                        { server = hosting c (server gone)
+                        , people = Map.insert (chPrefix c) c (people gone)
+                        }
+            answer 2 (chPrefix c) Present w `shouldBe` Left NotAMember
+
+        it
+            "waits when it is decided while somebody is silent, and ends with a bare presence"
+            $ do
+                Cast{..} <- cast
+                let two = alone 0 alice (Grant bob) world
+                    -- Bob is silent from 401; decided at 500, due at 500+300+400
+                    waiting = alone 500 alice (MoveTo there) two
+                admins
+                    ( groupRoster
+                        (chainGroup (hostedChains (server two) Map.! theGroup two))
+                    )
+                    `shouldSatisfy` ((== 2) . length)
+                leftFor waiting `shouldBe` Nothing
+                answer 1199 alice (App "x") waiting `shouldBe` Right ()
+                answer 1200 alice (App "x") waiting
+                    `shouldBe` Left (MovedAway there)
+                answer 1200 bob Leave waiting `shouldBe` Left (MovedAway there)
+                let closed = ok (does 1200 bob Present waiting)
+                leftFor closed `shouldBe` Just there
+                answer 1200 alice Present closed
+                    `shouldBe` Left (MovedAway there)
+
+        it "stops waiting when the silent admin comes back" $ do
+            Cast{..} <- cast
+            let two = alone 0 alice (Grant bob) world
+                back =
+                    alone 500 alice (MoveTo there) two
+                        `andThen` does 600 bob Present
+                        `andThen` does 900 bob Present
+                        `andThen` does 900 alice Present
+            answer 1200 alice (App "x") back `shouldBe` Right ()
+
+        it "refuses a move to where the group already is" $ do
+            Cast{..} <- cast
+            let new = ok (starting none there Continue (copied moved'))
+                moved' = alone 1 alice (MoveTo there) world
+            answer 9000 alice (Propose (MoveTo there)) moved'{server = new}
+                `shouldBe` Left AlreadyThere
+
+    describe "starting" $ do
+        it "goes on at the voted address with the same head" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+                new = ok (starting none there Continue (copied gone))
+            Group.head (hostedChains new Map.! theGroup gone)
+                `shouldBe` Group.head
+                    (hostedChains (server gone) Map.! theGroup gone)
+            answer 9000 bob (App "x") gone{server = new} `shouldBe` Right ()
+
+        it "starts anywhere else only as a recovery" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+            void (starting none elsewhere Continue (copied gone))
+                `shouldBe` Left (NotMovedHere (Just there))
+            void (starting none there Continue (copied world))
+                `shouldBe` Left (NotMovedHere Nothing)
+            void (starting none elsewhere Recover (copied gone))
+                `shouldBe` Right ()
+            void (starting none there Recover (copied world))
+                `shouldBe` Right ()
+
+        it "does not continue a server without an address" $ do
+            Cast{..} <- cast
+            void (startGroup 9000 Nothing Continue none (copied world))
+                `shouldBe` Left (NotMovedHere Nothing)
+
+        it "refuses a copy with something missing or changed" $ do
+            Cast{..} <- cast
+            let c@Copy{copyKels} = copied (alone 1 alice (MoveTo there) world)
+                refused c' =
+                    void (starting none there Recover c')
+                        `shouldSatisfy` isLeft
+                only n = c{copyKels = [k | (i, k) <- zip [0 :: Int ..] copyKels, i /= n]}
+            forM_ [0, 1] $ refused . only
+            -- the last action of Alice, signed for another payload
+            let (forged, _) = signed 1 alice Leave world
+                short = [k | k <- copyKels, eventsBy alice k]
+                cut = map init short <> [k | k <- copyKels, not (eventsBy alice k)]
+            refused
+                c
+                    { copyKels =
+                        map (<> [forged{signatures = []}]) (take 1 cut) <> drop 1 cut
+                    }
+            refused c{copyKels = copyKels <> take 1 copyKels}
+            refused c{copyGroup = bob}
+
+        it
+            "refuses a group that is served here, a second start and a copy of the future"
+            $ do
+                Cast{..} <- cast
+                let gone = alone 1 alice (MoveTo there) world
+                    new = ok (starting none there Continue (copied gone))
+                void (starting (server world) there Continue (copied gone))
+                    `shouldBe` Left StillServed
+                void (starting new there Recover (copied gone))
+                    `shouldBe` Left StillServed
+                void (startGroup 0 (Just there) Continue none (copied gone))
+                    `shouldBe` Left CopyAhead
+
+        it
+            "is not stopped by an identity hosted there beforehand with other keys"
+            $ do
+                Cast{..} <- cast
+                next <- generate genKeySet
+                let gone = alone 1 alice (MoveTo there) world
+                    fresh = (people world Map.! bob)
+                    first' = fresh{chEvents = take 1 (chEvents fresh)}
+                    squatted =
+                        hosting (snd (rotateChain next first')) none
+                    new = ok (starting squatted there Continue (copied gone))
+                hostedKels new `shouldBe` hostedKels (server gone)
+
+        it "comes back to the first server and goes on from what that had" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+                new = gone{server = ok (starting none there Continue (copied gone))}
+                again = alone 9000 alice (MoveTo elsewhere) new
+                home' = ok (starting (server gone) elsewhere Continue (copied again))
+            recorded again{server = home'} `shouldBe` recorded again
+            answer 9000 bob Present again{server = home'} `shouldBe` Right ()
+            -- not from a copy that is behind, nor from one that parted
+            void (starting (server gone) elsewhere Continue (copied world))
+                `shouldBe` Left (NotMovedHere (Just there))
+            let parted = ok (does 1 bob (App "other") world)
+                parted' = alone 1 alice (MoveTo elsewhere) parted
+            void (starting (server gone) elsewhere Continue (copied parted'))
+                `shouldSatisfy` isLeft
+
+        it "tells nothing of this server to somebody without the history" $ do
+            Cast{..} <- cast
+            let gone = alone 1 alice (MoveTo there) world
+                nothing = Copy (theGroup gone) []
+            -- made for the group by somebody it never knew
+            c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
+            forM_ [nothing, nothing{copyKels = [chEvents c]}] $ \asked ->
+                forM_ [server world, server gone] $ \held -> do
+                    void (starting none elsewhere Continue asked)
+                        `shouldSatisfy` isLeft
+                    void (starting held elsewhere Continue asked)
+                        `shouldBe` void (starting none elsewhere Continue asked)
+
+        it "is written and read back the same" $ do
+            Cast{..} <- cast
+            let c = copied (alone 1 alice (MoveTo there) world)
+            (fmap decodeCopy . decode . encodingToLazyByteString . encodeCopy) c
+                `shouldBe` Just (Right c)
+
+    describe "a stored server" $ do
+        it "keeps a started group over a restart, with its other groups" $ do
+            one <- cast
+            other <- cast
+            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            withDb $ \path -> do
+                before <- withStore path $ \kels -> do
+                    replay kels (world other)
+                    startFrom kels (Just there) Continue (copied gone)
+                        >>= (`shouldSatisfy` either (const False) (const True))
+                    hostedNow kels
+                Map.size (hostedChains before) `shouldBe` 2
+                withStore path $ \kels -> do
+                    hostedNow kels `shouldReturn` before
+                    let (se, _) = signed 9000 (bob one) (App "x") gone
+                    admitAction kels se
+                        >>= (`shouldSatisfy` either (const False) (const True))
+
+        it "keeps a closed group closed over a restart, new keys included" $ do
+            Cast{..} <- cast
+            next <- generate genKeySet
+            let gone = alone 1 alice (MoveTo there) world
+                (turned, _) = rotateChain next (people gone Map.! bob)
+            withDb $ \path -> do
+                withStore path $ \kels -> do
+                    startFrom kels Nothing Recover (copied world)
+                        >>= (`shouldSatisfy` either (const False) (const True))
+                    pure ()
+                rows <- withConnection path dumpTables
+                -- the vote reaches this server, which then lets go
+                withStoreAt 1 path $ \kels -> do
+                    let (p, c) = signed 1 alice (Propose (MoveTo there)) world
+                        w = ok (does 1 alice (Propose (MoveTo there)) world)
+                        (a, _) = signed 1 alice (Approve (opened w)) w
+                    void (admitAction kels p) >> void (admitAction kels a)
+                    chSn c `shouldBe` chSn (people w Map.! alice)
+                withStore path $ \kels ->
+                    void <$> submitMemberEvent kels turned
+                        `shouldReturn` Left (GroupMovedAway there)
+                (/= rows) <$> withConnection path dumpTables
+                    `shouldReturn` True
+
+        it "stores nothing of a refused copy" $ do
+            one <- cast
+            other <- cast
+            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            withDb $ \path -> withStore path $ \kels -> do
+                replay kels (world other)
+                rows <- withConnection path dumpTables
+                was <- hostedNow kels
+                r <- startFrom kels (Just elsewhere) Continue (copied gone)
+                r `shouldBe` Left (CopyRefused (NotMovedHere (Just there)))
+                withConnection path dumpTables `shouldReturn` rows
+                hostedNow kels `shouldReturn` was
+
+        it "stores all of a copy or nothing" $ do
+            one <- cast
+            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            withDb $ \path -> withStore path $ \kels -> do
+                -- Alice's inception goes in, and later a row is refused
+                withConnection path $ \c ->
+                    execute_
+                        c
+                        "CREATE TRIGGER injected BEFORE INSERT ON group_since \
+                        \BEGIN SELECT RAISE(ABORT, 'injected'); END"
+                rows <- withConnection path dumpTables
+                r <- try (startFrom kels (Just there) Continue (copied gone))
+                either (const True :: SomeException -> Bool) (const False) r
+                    `shouldBe` True
+                withConnection path dumpTables `shouldReturn` rows
+                Map.size . hostedKels <$> hostedNow kels `shouldReturn` 0
+                withConnection path (`execute_` "DROP TRIGGER injected")
+                startFrom kels (Just there) Continue (copied gone)
+                    >>= (`shouldSatisfy` either (const False) (const True))
+
+    describe "over HTTP" $ do
+        it "goes from one server to the other in the hands of a member" $
+            twoServers $ \old new Cast{..} w -> do
+                let g = theGroup w
+                    path = "/groups/" <> T.unpack g
+                    b = people w Map.! bob
+                    field k = \case
+                        (200, Object o) -> KM.lookup k o
+                        _ -> Nothing
+                closed <- getSigned old b path
+                field "movedTo" closed `shouldBe` Just (String (hostName new))
+                (status', copy) <- getSigned old b (path <> "/copy")
+                status' `shouldBe` 200
+                decodeCopy copy `shouldBe` Right (copied w)
+                let (late, _) = signed testTime bob (App "x") w
+                    act srv e =
+                        request srv "POST" "/actions" . Just $
+                            encodingToLazyByteString (encodeSignedEvent e)
+                act old late >>= (`shouldBe` refusal 410 "movedAway" (hostName new))
+                request new "POST" "/groups" (Just (encode copy))
+                    `shouldReturn` (200, object ["group" .= g])
+                opened' <- getSigned new b path
+                field "movedTo" opened' `shouldBe` Just Null
+                field "head" opened' `shouldBe` field "head" closed
+                fst <$> act new late `shouldReturn` 200
+                request new "POST" "/groups" (Just (encode copy))
+                    `shouldReturn` refusal
+                        409
+                        "stillServed"
+                        "the group is served here"
+
+        it "gives the copy to members only" $
+            twoServers $ \old _ _ w -> do
+                stranger <- generate $ startChain <$> genKeySet <*> genKeySet
+                forM_ (chEvents stranger) $ \e ->
+                    request old "POST" "/kel" . Just $
+                        encodingToLazyByteString (encodeSignedEvent e)
+                let ask g = getSigned old stranger ("/groups/" <> T.unpack g <> "/copy")
+                fst <$> ask (theGroup w) `shouldReturn` 403
+                there' <- ask (theGroup w)
+                ask "Enot-a-group" `shouldReturn` there'
+                fst
+                    <$> request
+                        old
+                        "GET"
+                        ("/groups/" <> T.unpack (theGroup w) <> "/copy")
+                        Nothing
+                    `shouldReturn` 401
+
+        it "starts nothing the admins did not send there" $
+            twoServers $ \old new Cast{..} w -> do
+                let start srv headers =
+                        requestWith srv headers "POST" "/groups"
+                            . Just
+                            . encodingToLazyByteString
+                            . encodeCopy
+                start new [] (copied world)
+                    `shouldReturn` refusal 403 "notMovedHere" ""
+                start old [] (copied w)
+                    `shouldReturn` refusal 403 "notMovedHere" (hostName new)
+                fst <$> start new [("Host", "evil.example")] (copied w)
+                    `shouldReturn` 421
+                fst <$> request new "POST" "/groups" (Just "{}")
+                    `shouldReturn` 400
+                start new [] (copied w)
+                    `shouldReturn` (200, object ["group" .= theGroup w])
+
+    describe "an address" $ do
+        it "has one spelling" $ do
+            forM_ ["a.example", "localhost:8080", "10.0.0.1:3000", "x-1.org"] $ \t ->
+                addressText <$> address t `shouldBe` Right t
+            forM_
+                [ ""
+                , "https://a.example"
+                , "a.example/"
+                , "A.example"
+                , "a..example"
+                , "a.example."
+                , "a.example:443"
+                , "a.example:80"
+                , "a.example:0"
+                , "a.example:08"
+                , "a.example:65536"
+                , "a.example:"
+                , "-a.example"
+                , "a b"
+                ]
+                $ \t -> address t `shouldSatisfy` isLeft
+  where
+    eventsBy who = \case
+        e : _ -> eventDigest (event e) == who
+        [] -> False
+
+refusal :: Int -> Text -> Text -> (Int, Value)
+refusal code name detail =
+    (code, object ["error" .= name, "detail" .= detail])
+
+{- | A server whose group has just moved to the second one, which knows
+nothing of it yet.
+-}
+twoServers :: (Srv -> Srv -> Cast -> World -> IO a) -> IO a
+twoServers run = withServer $ \old -> withServer $ \new -> do
+    people <- castAt testTime
+    let (w, hosted, actions) = movedTo (at (hostName new)) testTime people
+        send path e = do
+            r <-
+                request old "POST" path . Just $
+                    encodingToLazyByteString (encodeSignedEvent e)
+            fst r `shouldBe` 200
+    mapM_ (send "/kel") hosted
+    mapM_ (send "/actions") actions
+    run old new people w
+
+withStore :: FilePath -> (MemberKels () -> IO a) -> IO a
+withStore = withStoreAt 9000
+
+withStoreAt :: Integer -> FilePath -> (MemberKels () -> IO a) -> IO a
+withStoreAt now path k = do
+    kels <- openMemberKels noApp (pure now) path
+    r <- k kels
+    closeMemberKels kels
+    pure r
+
+-- | Put a world on a stored server, as a recovery.
+replay :: MemberKels () -> World -> IO ()
+replay kels w =
+    startFrom kels Nothing Recover (copied w)
+        >>= either (expectationFailure . show) (const (pure ()))

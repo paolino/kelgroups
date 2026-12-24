@@ -16,6 +16,7 @@ module Test.World
   , found
   , foundAt
   , act
+  , sign
   , actAt
   , rotateIn
   , ident

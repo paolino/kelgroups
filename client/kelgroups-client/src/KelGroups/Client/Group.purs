@@ -17,7 +17,8 @@
 -- | `{"proposal": <digest>, "t": "approve"}`, `{"t": "leave"}`,
 -- | `{"t": "present"}` and `{"data": <any>, "t": "app"}`, where a mutation
 -- | is `{"member": <prefix>, "t": "remove"}` (likewise `grant`, `revoke`,
--- | `elect`) or `{"config": <config>, "t": "configure"}`. A genesis names
+-- | `elect`), `{"config": <config>, "t": "configure"}` or
+-- | `{"t": "move", "to": <address>}`. A genesis names
 -- | no group: its group id is its signer's identifier, whose inception
 -- | says that it founds one. Every other member's inception names it.
 -- |
@@ -40,13 +41,14 @@ module KelGroups.Client.Group
   , decodeAction
   , encodeAnchor
   , replayGroup
+  , closedFor
   , signAction
   ) where
 
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core (Json, fromObject, fromString, toString)
+import Data.Argonaut.Core (Json, fromObject, fromString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
@@ -63,6 +65,7 @@ import FFI.Uint8Array as U8
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import JS.BigInt (BigInt)
+import KelGroups.Client.Address (Address, address, addressText)
 import KelGroups.Client.Exact
   ( Exact
   , exactInteger
@@ -121,7 +124,8 @@ type Action =
 -- | A group as replayed from a refusal-free sync: its head, its chain
 -- | (genesis first), its roster and the rest of its state as of the last
 -- | action (parameters, open proposals, who is present), and the validated
--- | KELs it came from.
+-- | KELs it came from. `movedTo` is where the group went when the server it
+-- | was read from no longer records anything of it.
 newtype GroupView = GroupView
   { group :: GroupId
   , head :: Digest
@@ -129,6 +133,7 @@ newtype GroupView = GroupView
   , roster :: Roster
   , state :: State
   , kels :: Map Prefix ValidatedKel
+  , movedTo :: Maybe Address
   }
 
 derive instance eqGroupView :: Eq GroupView
@@ -141,8 +146,15 @@ instance showGroupView :: Show GroupView where
 -- | `replayGroup`.
 viewRecord
   :: GroupView
-  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel }
+  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, movedTo :: Maybe Address }
 viewRecord (GroupView v) = v
+
+-- | The view of a group that its server says has moved to this address. Its
+-- | word is taken only when the history moves the group there.
+closedFor :: String -> GroupView -> Maybe GroupView
+closedFor to (GroupView v) = case v.state.place of
+  Just a | addressText a == to -> Just (GroupView v { movedTo = Just a })
+  _ -> Nothing
 
 -- | Who signs: an identifier and its Ed25519 secret key (tweetnacl form).
 type Signer = { prefix :: Prefix, secretKey :: Uint8Array }
@@ -224,6 +236,9 @@ parseMutation json = do
     "configure" -> do
       exactKeys "mutation" [ "t", "config" ] o
       Configure <$> (field o "config" >>= parseConfig)
+    "move" -> do
+      exactKeys "mutation" [ "t", "to" ] o
+      MoveTo <$> (field o "to" >>= string "to" >>= address)
     other -> Left ("unknown mutation " <> show other)
 
 parseConfig :: Exact -> Either String Config
@@ -288,6 +303,7 @@ mutationJson = case _ of
   Revoke x -> member "revoke" x
   Elect x -> member "elect" x
   Configure c -> obj [ Tuple "config" (configJson c), tag "configure" ]
+  MoveTo a -> obj [ tag "move", Tuple "to" (fromString (addressText a)) ]
   where
   member t x = obj [ Tuple "member" (fromString x), tag t ]
 
@@ -346,6 +362,7 @@ replayGroup g h kels = do
     , roster: state.roster
     , state
     , kels
+    , movedTo: Nothing
     }
   where
   maybe' d = case _ of

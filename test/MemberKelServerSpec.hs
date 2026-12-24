@@ -676,13 +676,14 @@ removedSpec = do
 
     it
         "INV-40-SCHEMA/cli: the executable opens a fresh database with \
-        \only the member KEL table and no row; it serves a file holding \
+        \only the tables of this store and no row; it serves a file holding \
         \the old path's tables and leaves them untouched"
         $ do
             ch <- generate genRotChain
             fresh <- withDb $ \db ->
                 withServerExeOn db $ \_ -> withConnection db dumpTables
-            fresh `shouldBe` [("member_kel_events", [])]
+            fresh
+                `shouldBe` [("group_since", []), ("member_kel_events", [])]
             withDb $ \db -> do
                 withConnection db oldPathTables
                 before <- withConnection db dumpTables
@@ -691,4 +692,5 @@ removedSpec = do
                     postKelTo mgr port (firstEvent ch)
                 after <- withConnection db dumpTables
                 served `shouldBe` 200
-                filter ((/= "member_kel_events") . fst) after `shouldBe` before
+                filter ((`notElem` ["group_since", "member_kel_events"]) . fst) after
+                    `shouldBe` before

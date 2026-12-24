@@ -58,6 +58,7 @@ theorem enact_keeps_signer {g : Group} {t : Nat} {p : Proposal} {x : Ident}
       | remove y => exact ⟨s, h⟩
       | revoke y => exact ⟨s, h⟩
       | configure c => exact ⟨s, h⟩
+      | move a => exact ⟨s, h⟩
     obtain ⟨s, h⟩ := applied
       { g with proposals := g.proposals.filter (·.id != p.id) } seen here
     refine ⟨?_, ?_⟩
@@ -158,11 +159,13 @@ theorem enact_since {g : Group} {x : Ident} {s S t i : Nat} {p : Proposal}
       | remove y => exact h'
       | revoke y => exact h'
       | configure c => exact h'
+      | move a => exact h'
     have h' := applied { g with proposals := g.proposals.filter (·.id != p.id) } h
     have silence : S ≤ (p.mutation.apply
         { g with proposals := g.proposals.filter (·.id != p.id) } i).config.silence := by
       cases hm : p.mutation with
       | configure c => exact low.2 p hp c hm
+      | move a => exact low.1
       | remove y => exact low.1
       | grant y => exact low.1
       | revoke y => exact low.1

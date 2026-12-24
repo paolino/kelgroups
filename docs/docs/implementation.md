@@ -157,6 +157,7 @@ the text a reader signs.
 | `/kel/<prefix>[?after=<sn>]` | GET | An identity's own history, for that identity |
 | `/groups/<gid>` | GET | The [group index](#group-index), for a current member |
 | `/groups/<gid>/kel/<prefix>[?after=<sn>]` | GET | The history of an identity that is or was in the group, for a current member |
+| `/groups/<gid>/copy` | GET | The [whole group](moving-a-group.md) in one value, for a current member, also after it has moved |
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
@@ -208,7 +209,8 @@ identity founds one group, the same on every server.
 | `{"t": "app", "data": d}` | judged by the application |
 
 A mutation is `{"t": "remove" | "grant" | "revoke" | "elect", "member": x}` or
-`{"t": "configure", "config": c}`. Any other shape — no anchor, two anchors, a missing or extra
+`{"t": "configure", "config": c}` or `{"t": "move", "to": address}`, where the address is a host
+name in lower case, with its port when it is not the usual one. Any other shape — no anchor, two anchors, a missing or extra
 key, an unknown tag — is not a group action. An action without a `time` was recorded by an
 earlier version of the server: it is not migrated, and a database holding one does not open.
 
@@ -239,6 +241,37 @@ action, or a group is not one `prev`-linked line from its genesis whose every ac
 rules at its position. The server's clock is not consulted on replay: times only have to not go
 back.
 
+`KelGroups.Copy` is a whole group in one value, `{"copy": "kelgroups 1", "group": id, "kels":
+[[event, ..], ..]}`, and `startGroup` what a server makes of one: the histories are checked and
+the chain rebuilt as on opening a database. `startFrom` stores the result, in one SQLite
+transaction, with the address the admins had last moved the group to. The group is served as long
+as that is still so (`movedAway`). Why, and what a copy cannot prove, is in
+[Moving a group](moving-a-group.md).
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/groups` | POST | Start a group from its copy, sent by anybody, when its history ends with the move to the name the request was sent to; 200 `{"group"}` |
+
+Any other copy is a recovery and is for whoever runs the server: `startFrom` with `Recover`. A
+server that wants a say in which groups come to it puts it before this endpoint, as before the
+action that creates a group: the group's id is its founder's identifier.
+
+| Refusal | Status | `error` |
+|---|---|---|
+| not a copy of a group | 400 | `notDecodable` |
+| sent to a name that is not this server's | 421 | `wrongServerName` |
+| a history that breaks the KERI rules, with the reason | 422 | `badHistory` |
+| a history of an identity of another group, or given twice, with the identifier | 422 | `notOfThisGroup` |
+| actions that are not one line that meets the rules, with the reason | 422 | `badLine` |
+| the last action ahead of the server's clock | 422 | `copyAhead` |
+| the application refuses an action | 422 | the application's own name |
+| the history moves the group elsewhere, or nowhere; the detail is that address or empty | 403 | `notMovedHere` |
+| the group is served here | 409 | `stillServed` |
+| a history other than the one recorded here, with the identifier | 409 | `diverges` |
+
+The last three are answered only for a copy that some server would take, so that nobody learns
+from them which groups are here.
+
 | Endpoint | Method | Description |
 |---|---|---|
 | `/actions` | POST | Admit a signed group action (wire form of `POST /kel`); 200 `{"group", "head", "prefix", "sn"}`, the same body for an identical retry |
@@ -268,6 +301,8 @@ A refusal stores nothing.
 | the signer approved it already | 409 | `alreadyApproved` |
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
+| a move to where the admins last moved the group | 409 | `alreadyThere` |
+| any action of a member of a group that has moved, and a rotation of an identity made for it; the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
 
 ### Application
@@ -295,8 +330,11 @@ and re-checks everything.
  "members": ["<prefix>"], "admins": ["<prefix>"], "silent": ["<prefix>"],
  "settings": <config>, "time": 1800000000,
  "proposals": [{"id": "<digest>", "proposer": "<prefix>", "mutation": <mutation>,
-                "approvals": ["<prefix>"], "due": null}]}
+                "approvals": ["<prefix>"], "due": null}],
+ "movedTo": null}
 ```
+
+`movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
 
 `kels` lists, sorted by prefix, every identity that signed an action of the group or was added to
 it, former members included, with the tip of its history. It answers current members only
@@ -319,6 +357,8 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `taken` |
 | `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
 | `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
+| `KelGroups.Client.Address` | The address of a server, in its only spelling |
+| `KelGroups.Client.Copy` | A whole group in a file: `downloadCopy`, `readCopy` (every signature checked and every action performed again), `startCopy` where the admins moved the group |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
 
 ```purescript
@@ -425,7 +465,7 @@ integers past 2^53 are rounded.
 Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
-(`Membership`), the server state and admission (`Admission`), and the scenarios the rules are
+(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), and the scenarios the rules are
 checked against (`Example`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
@@ -445,6 +485,8 @@ signatures that satisfy the stated assumptions.
 | **One identity, one group.** Nobody is a member of two groups or acts in two; no identity is added to a group other than the one it was made for or founds; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
+| **A moved group is closed where it was.** Once the vote is recorded that server records nothing more of the group nor of the identities made for it, until the group is started there again | `nothing_after_move`, `only_presence_when_due` |
+| **It is the same group elsewhere.** A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `nothing_lost`, `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
 | **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
@@ -494,6 +536,7 @@ answer after the server received the request.
 | `KelSpec` | `INV-41-KEL/unit`: every clause of the KERI rule on inception, rotation and interaction; non-group interactions |
 | `PurposeSpec` | `INV-61-INCEPTION/unit`: what an inception may say, and the way the client writes it |
 | `RulesSpec` | The group rules: a selection of the Lean scenarios against the client |
+| `MoveSpec` | Addresses, the vote that moves a group, a server that says a group has left, and the reading of a copy |
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets; `INV-61-ONE-GROUP/unit`: who is added and who founds |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |

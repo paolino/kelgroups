@@ -38,6 +38,8 @@ library pure
   visibility:      public
   hs-source-dirs:  lib
   exposed-modules:
+    KelGroups.Address
+    KelGroups.Copy
     KelGroups.App
     KelGroups.Group
     KelGroups.GroupView
@@ -120,6 +122,7 @@ test-suite invariants
     MemberKelServerSpec
     MemberKelSpec
     MemberKelStoreSpec
+    MoveSpec
     NeverStallsSpec
     ReadAccessServerSpec
     ServerFixtures
