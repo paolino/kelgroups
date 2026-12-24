@@ -13,6 +13,7 @@ merely away gets a chance to object.
 | A member | stay counted | sign anything, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
 | An admin | bring someone in | add their identity | their member KEL is not hosted, or they are a member already |
 | An admin | remove someone, grant or revoke the admin role, change the settings | propose it, then other admins approve | you may not approve your own proposal while another admin is present |
+| An admin | take the group to another server | propose its address, then other admins approve | the group is already there; see [Moving a group](moving-a-group.md) |
 | An admin, among three or more | remove a fellow admin who does not agree | propose it, then the others approve; the one concerned has no say | their approval is recorded and not counted |
 | A member whose admins are all silent | get an admin again | propose electing a present member, then members approve | an admin is present, so there is no election |
 | An admin who was away | be counted before a decision is made without you | sign before its deadline; it is cancelled if that costs it its majority | after the deadline it has happened |

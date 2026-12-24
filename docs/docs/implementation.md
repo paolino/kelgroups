@@ -155,7 +155,8 @@ signer becomes the sole member and admin.
 | `{"t": "app", "data": d}` | judged by the application |
 
 A mutation is `{"t": "remove" | "grant" | "revoke" | "elect", "member": x}` or
-`{"t": "configure", "config": c}`. Any other shape — no anchor, two anchors, a missing or extra
+`{"t": "configure", "config": c}` or `{"t": "move", "to": address}`, where the address is a host
+name in lower case, with its port when it is not the usual one. Any other shape — no anchor, two anchors, a missing or extra
 key, an unknown tag — is not a group action. An action without a `time` was recorded by an
 earlier version of the server: it is not migrated, and a database holding one does not open.
 
@@ -186,6 +187,13 @@ action, or a group is not one `prev`-linked line from its genesis whose every ac
 rules at its position. The server's clock is not consulted on replay: times only have to not go
 back.
 
+`KelGroups.Copy` is a whole group in one value, `{"copy": "kelgroups 1", "group": id, "kels":
+[[event, ..], ..]}`, and `startGroup` what a server makes of one: the histories are checked and
+the chain rebuilt as on opening a database. `startFrom` stores the result, in one SQLite
+transaction, with the address the admins had last moved the group to. The group is served as long
+as that is still so (`movedAway`). Why, and what a copy cannot prove, is in
+[Moving a group](moving-a-group.md).
+
 | Endpoint | Method | Description |
 |---|---|---|
 | `/actions` | POST | Admit a signed group action (wire form of `POST /kel`); 200 `{"group", "head", "prefix", "sn"}`, the same body for an identical retry |
@@ -213,6 +221,8 @@ A refusal stores nothing.
 | the signer approved it already | 409 | `alreadyApproved` |
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
+| a move to where the admins last moved the group | 409 | `alreadyThere` |
+| any action of a member of a group that has moved, and a rotation of an identity made for it; the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
 
 ### Application
@@ -339,7 +349,7 @@ integers past 2^53 are rounded.
 Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
-(`Membership`), the server state and admission (`Admission`), and the scenarios the rules are
+(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), and the scenarios the rules are
 checked against (`Example`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
@@ -358,6 +368,8 @@ signatures that satisfy the stated assumptions.
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
+| **A moved group is closed where it was.** Once the vote is recorded that server records nothing more of the group nor of the identities made for it, until the group is started there again | `nothing_after_move`, `only_presence_when_due` |
+| **It is the same group elsewhere.** A started group goes on from its recorded history, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
 | **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
