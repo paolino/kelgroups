@@ -168,17 +168,35 @@ theorem encEvent_no_self_prev (a : Action) : a.prev ≠ some (encEvent (.ixn a))
   rw [h] at hlt
   simp only [encOpt] at hlt; omega
 
+/-- The inceptions of the people below, by their identifiers: Alice, Bob, who
+    asked to join her group, Carol, who asked to join a group 9, and Dave. -/
+def made : Ident → Option Inception
+  | 1 => some ⟨1, none, none, 10⟩
+  | 2 => some ⟨2, some 1, some 1, 20⟩
+  | 3 => some ⟨3, some 9, none, 30⟩
+  | 4 => some ⟨4, none, none, 40⟩
+  | _ => none
+
 /-- A concrete witness: injective digests; a signature verifies iff it is the
-    signer's own (abstract) key; every KERI event valid; a SAID of the signer
+    signer's own (abstract) key; an inception is valid for whom it was made and every
+    rotation is; a SAID of the signer
     and its KEL link only, to keep group ids small. -/
 def concrete : Assumptions where
   digest := encEvent
   sigOk a := a.sig == a.signer
-  icpOk _ := true
+  icpOk e := made e.pfx == some e
   rotOk _ _ := true
   digest_inj := encEvent_inj
   no_self_p := encEvent_no_self_p
   no_self_prev := encEvent_no_self_prev
+  icp_unique e e' h h' same := by
+    have h := beq_iff_eq.mp h
+    rw [same, beq_iff_eq.mp h'] at h
+    exact (Option.some.inj h).symm
+  icp_no_self e h := by
+    have h := beq_iff_eq.mp h
+    unfold made at h
+    split at h <;> cases h <;> simp
 
 /-! ## Evaluated admission trace
 
@@ -266,6 +284,17 @@ def founds (x : Ident) (gid : GroupId) : Action :=
 #guard (admitAt s6 (founds dave dave)).isSome
 #guard (admitAt s6 (founds dave 9)).isNone
 #guard (admitAt (stepAt s6 (founds dave dave)) (founds dave dave)).isNone
+-- not even with an action that goes on from his last one, alone or after the group's.
+def s7 : State := stepAt s6 (founds dave dave)
+def again (prev : Option Digest) : Action :=
+  ⟨dave, dave, tipOf s7 dave, .genesis ⟨3, 2, .atLeast 1 2⟩, prev, 2, dave⟩
+#guard (s7.chain dave).length == 1
+#guard (admitAt s7 (again none)).isNone
+#guard (admitAt s7 (again (headOf s7 dave))).isNone
+-- Nobody has an identifier with another inception, here or elsewhere.
+#guard (host C s6 { icpB with group := none }).isNone
+#guard (host C State.empty { icpB with group := none }).isNone
+#guard (host C State.empty ⟨7, some 7, none, 31⟩).isNone
 
 end Trace
 

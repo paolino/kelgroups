@@ -332,6 +332,100 @@ theorem founder_is_the_group (s : State) (hs : Reachable C skew judge s) {g : Gr
     {a : Action} (ha : a ∈ s.chain g) (hg : a.payload.isGenesis = true) : a.signer = g :=
   (inv_reachable C hs).founder g a ha hg
 
+/-- An identifier's history starts with its own valid inception. -/
+def Begun (s : State) : Prop :=
+  ∀ x e es, s.kel x = .icp e :: es → e.pfx = x ∧ C.icpOk e = true
+
+theorem begun_append {s : State} (h : Begun C s) {x : Ident} {ev : Event}
+    (hn : ∀ e, ev ≠ .icp e) {y : Ident} {e : Inception} {es : List Event}
+    (hk : upd s.kel x (s.kel x ++ [ev]) y = .icp e :: es) : e.pfx = y ∧ C.icpOk e = true := by
+  by_cases hy : y = x
+  · subst hy
+    rw [upd_same] at hk
+    cases ho : s.kel y with
+    | nil => rw [ho] at hk; exact absurd (List.cons.inj hk).1 (hn e)
+    | cons o os =>
+      rw [ho] at hk
+      exact h y e os (by rw [ho, (List.cons.inj hk).1])
+  · rw [upd_other _ _ hy] at hk; exact h y e es hk
+
+theorem begun_reachable {s : State} (hs : Reachable C skew judge s) : Begun C s := by
+  induction hs with
+  | refl => intro x e es h; cases h
+  | tail op _ ih =>
+    rename_i t _
+    cases op with
+    | host e =>
+      simp only [step, host]
+      split
+      · rename_i hok
+        intro x e' es hk
+        by_cases hx : x = e.pfx
+        · subst hx
+          simp only [Option.getD_some, upd_same] at hk
+          cases (List.cons.inj hk).1
+          exact ⟨rfl, (Bool.and_eq_true _ _ ▸ hok).2⟩
+        · simp only [Option.getD_some, upd_other _ _ hx] at hk
+          exact ih x e' es hk
+      · exact ih
+    | rotate r =>
+      simp only [step, rotate]
+      split
+      · intro x e es hk
+        exact begun_append C ih (by intro e h; cases h) hk
+      · exact ih
+    | admit now a =>
+      simp only [step, admit]
+      split
+      · intro x e es hk
+        exact begun_append C ih (by intro e h; cases h) hk
+      · exact ih
+
+theorem home_of {s : State} (h : Begun C s) {x : Ident} {g : GroupId}
+    (hx : home (s.kel x) = some g) : ∃ e, e.pfx = x ∧ C.icpOk e = true ∧ e.home = g := by
+  cases hk : s.kel x with
+  | nil => rw [hk] at hx; cases hx
+  | cons ev es =>
+    cases ev with
+    | icp e => rw [hk] at hx; exact ⟨e, (h x e es hk).1, (h x e es hk).2, Option.some.inj hx⟩
+    | _ => rw [hk] at hx; cases hx
+
+/-- T5: nor does it act in two groups on two servers, whoever runs them and
+    whatever application they serve: an identifier is for the same group
+    everywhere. -/
+theorem acts_in_one_group_everywhere {skew' : Nat} {judge' : Judge} (s t : State)
+    (hs : Reachable C skew judge s) (ht : Reachable C skew' judge' t) {g h : GroupId}
+    {a b : Action} (ha : a ∈ s.chain g) (hb : b ∈ t.chain h) (hab : a.signer = b.signer) :
+    g = h := by
+  obtain ⟨e, he, ok, rfl⟩ :=
+    home_of C (begun_reachable C hs) ((inv_reachable C hs).signers g a ha)
+  obtain ⟨e', he', ok', rfl⟩ :=
+    home_of C (begun_reachable C ht) ((inv_reachable C ht).signers h b hb)
+  rw [C.icp_unique e e' ok ok' (by rw [he, he', hab])]
+
+/-- T5: whoever founded a group was made to found, and named no group. -/
+theorem founder_named_no_group (s : State) (hs : Reachable C skew judge s) {g : GroupId}
+    {a : Action} (ha : a ∈ s.chain g) (hg : a.payload.isGenesis = true) :
+    ∃ e es, s.kel g = .icp e :: es ∧ e.group = none := by
+  have hi := inv_reachable C hs
+  have who := hi.founder g a ha hg
+  have hh := hi.signers g a ha
+  rw [who] at hh
+  cases hk : s.kel g with
+  | nil => rw [hk] at hh; cases hh
+  | cons ev es =>
+    cases ev with
+    | icp e =>
+      obtain ⟨hp, ok⟩ := begun_reachable C hs g e es hk
+      refine ⟨e, es, rfl, ?_⟩
+      cases hn : e.group with
+      | none => rfl
+      | some n =>
+        rw [hk] at hh
+        simp only [home, Inception.home, hn, Option.getD_some, Option.some.injEq] at hh
+        exact absurd (hn.trans (by rw [hh, hp])) (C.icp_no_self e ok)
+    | _ => rw [hk] at hh; cases hh
+
 /-! ## T6 — last-admin guard -/
 
 /-- T6: on every reachable state no group has members and no admin, and
