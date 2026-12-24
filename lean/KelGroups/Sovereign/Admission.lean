@@ -30,9 +30,15 @@ def tip (kel : List Event) : Option Digest :=
 def head (chain : List Action) : Option Digest :=
   chain.getLast?.map (fun a => C.digest (.ixn a))
 
-/-- Whether an identifier's KEL is hosted. -/
-def hosted (s : State) (x : Ident) : Bool :=
-  !(s.kel x).isEmpty
+/-- The only group a KEL's owner can take part in, as its inception says;
+    none when unhosted. -/
+def home : List Event → Option GroupId
+  | .icp e :: _ => some e.home
+  | _ => none
+
+/-- Whether an identifier's KEL is hosted and made for this group. -/
+def madeFor (s : State) (gid : GroupId) (x : Ident) : Bool :=
+  home (s.kel x) == some gid
 
 /-- Host a new KEL from a KERI-valid inception of an unhosted identifier. -/
 def host (s : State) (e : Inception) : Option State :=
@@ -57,14 +63,15 @@ def roster (skew : Nat) (chain : List Action) : Roster := (group C skew chain).r
 
 /-- The admission conditions: signature valid; `p` is the signer's KEL tip;
     `prev` is the group head; a genesis opens an absent group whose id is its
-    SAID; and the group rules (`groupOk`) hold, against the server's clock
+    signer's identifier, which was made to found it; and the group rules (`groupOk`) hold, against the server's clock
     `now`, the clock skew it allows and the application's judge. -/
 def Admissible (skew : Nat) (judge : Judge) (now : Nat) (s : State) (a : Action) : Prop :=
   C.sigOk a = true ∧
   tip C (s.kel a.signer) = some a.p ∧
   head C (s.chain a.gid) = a.prev ∧
-  (a.payload.isGenesis = true → s.chain a.gid = [] ∧ a.gid = C.said a) ∧
-  groupOk skew (hosted s) judge now (s.chain a.gid) (group C skew (s.chain a.gid)) a = true
+  (a.payload.isGenesis = true → 
+    s.chain a.gid = [] ∧ a.gid = a.signer ∧ home (s.kel a.signer) = some a.gid) ∧
+  groupOk skew (madeFor s a.gid) judge now (s.chain a.gid) (group C skew (s.chain a.gid)) a = true
 
 instance (skew : Nat) (judge : Judge) (now : Nat) (s : State) (a : Action) :
     Decidable (Admissible C skew judge now s a) := by

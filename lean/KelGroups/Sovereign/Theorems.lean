@@ -20,15 +20,17 @@ variable (C : Assumptions) {skew : Nat} {judge : Judge} {now : Nat}
 
 /-- T0: an action is admitted iff the signature is valid, `p` is the signer's
     KEL tip, `prev` is the group head, a genesis opens an absent group whose
-    id is its SAID and the group rules hold at the server's clock; the admitted
-    state is the old one with the action appended. -/
+    id is its signer's identifier, made to found it, and the group rules hold at
+    the server's clock; the admitted state is the old one with the action
+    appended. -/
 theorem admit_iff (s s' : State) (a : Action) :
     admit C skew judge now s a = some s' ↔
       (C.sigOk a = true ∧
        tip C (s.kel a.signer) = some a.p ∧
        head C (s.chain a.gid) = a.prev ∧
-       (a.payload.isGenesis = true → s.chain a.gid = [] ∧ a.gid = C.said a) ∧
-       groupOk skew (hosted s) judge now (s.chain a.gid)
+       (a.payload.isGenesis = true → 
+         s.chain a.gid = [] ∧ a.gid = a.signer ∧ home (s.kel a.signer) = some a.gid) ∧
+       groupOk skew (madeFor s a.gid) judge now (s.chain a.gid)
          (group C skew (s.chain a.gid)) a = true) ∧
       s' = s.append a :=
   admit_some C
@@ -298,6 +300,37 @@ theorem member_gained_only_by_add (s : State) (op : Op) (g : GroupId) (x : Ident
         · exact .inl new
         · exact .inr new
       · simp only [State.append, upd_other _ _ hg] at hx'; exact absurd hx' hx
+
+/-- T5: nobody is a member of two groups. -/
+theorem one_group (s : State) (hs : Reachable C skew judge s) {g h : GroupId} {x : Ident}
+    (hg : x ∈ (roster C skew (s.chain g)).members)
+    (hh : x ∈ (roster C skew (s.chain h)).members) : g = h := by
+  have hi := inv_reachable C hs
+  exact Option.some.inj ((hi.homes g x hg).symm.trans (hi.homes h x hh))
+
+/-- T5: whoever ever acted in a group acted in no other, so the histories of a
+    group's people hold nothing of another group. -/
+theorem acts_in_one_group (s : State) (hs : Reachable C skew judge s) {g h : GroupId}
+    {a b : Action} (ha : a ∈ s.chain g) (hb : b ∈ s.chain h) (hab : a.signer = b.signer) :
+    g = h := by
+  have hi := inv_reachable C hs
+  exact Option.some.inj ((hi.signers g a ha).symm.trans (hab ▸ hi.signers h b hb))
+
+/-- T5: adding an identity made for another group, or to found one, is
+    refused. -/
+theorem made_for_another_refused (s : State) (a : Action) (x : Ident)
+    (hp : a.payload = .add x) (hx : home (s.kel x) ≠ some a.gid) :
+    admit C skew judge now s a = none := by
+  rw [admit_none]
+  intro h
+  have hr := (admissible_rules C h).2.2.2.2.1
+  simp only [membershipOk, hp, madeFor, Bool.and_eq_true, beq_iff_eq] at hr
+  exact hx hr.2
+
+/-- T5: a group is founded by the identity whose identifier it has. -/
+theorem founder_is_the_group (s : State) (hs : Reachable C skew judge s) {g : GroupId}
+    {a : Action} (ha : a ∈ s.chain g) (hg : a.payload.isGenesis = true) : a.signer = g :=
+  (inv_reachable C hs).founder g a ha hg
 
 /-! ## T6 — last-admin guard -/
 

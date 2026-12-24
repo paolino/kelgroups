@@ -384,12 +384,13 @@ def replay (idOf : Action → Digest) (skew : Nat) (chain : List Action) : Group
 /-! ## The group rules of admission -/
 
 /-- The rules for an action against the group run forward to its time, with
-    the signer present. `hosted x` says x's KEL is hosted. Membership of the
+    the signer present. `ours x` says x's KEL is hosted and made for this group.
+    Membership of the
     signer and the rules on time are `groupOk`'s. -/
-def membershipOk (skew : Nat) (hosted : Ident → Bool) (g : Group) (a : Action) : Bool :=
+def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) : Bool :=
   match a.payload with
   | .genesis c => c.valid skew
-  | .add x => g.admins.contains a.signer && !g.members.contains x && hosted x
+  | .add x => g.admins.contains a.signer && !g.members.contains x && ours x
   | .propose m =>
     (m.isElect || g.admins.contains a.signer) && m.configOk skew && m.validAt g
   | .approve i =>
@@ -423,12 +424,12 @@ def fresh (skew now last t : Nat) : Bool :=
   decide (last ≤ t) && decide (t ≤ now) && decide (now ≤ t + skew)
 
 /-- The group conditions of admission. -/
-def groupOk (skew : Nat) (hosted : Ident → Bool) (judge : Judge) (now : Nat)
+def groupOk (skew : Nat) (ours : Ident → Bool) (judge : Judge) (now : Nat)
     (chain : List Action) (g : Group) (a : Action) : Bool :=
   let s := (advance g a.time).1
   fresh skew now g.last a.time &&
   (a.payload.isGenesis || s.members.contains a.signer) &&
-  membershipOk skew hosted (s.see a.signer a.time) a &&
+  membershipOk skew ours (s.see a.signer a.time) a &&
   appOk judge chain a
 
 end KelGroups.Sovereign

@@ -695,7 +695,7 @@ theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     (ht : (group C skew (s.chain gid)).last ≤ t)
     (hm : m ∈ (advance (group C skew (s.chain gid)) t).1.members)
     (hr : ∀ a : Action, a.signer = m → a.payload = payload →
-      membershipOk skew (hosted s)
+      membershipOk skew (madeFor s gid)
         ((advance (group C skew (s.chain gid)) t).1.see m t) a = true) :
     ∃ (a : Action) (s' : State), a.signer = m ∧ a.gid = gid ∧ a.time = t ∧
       a.payload = payload ∧ admit C skew judge t s a = some s' ∧ Inv C skew s' ∧
@@ -703,7 +703,7 @@ theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         ((group C skew (s.chain gid)).step (idOf C) skew a).group ∧
       ∀ p ∈ (group C skew (s.chain gid)).proposals, p.id ≠ idOf C a := by
   have hm₀ := (later_advance _ t).members m hm
-  have hkel := hi.hosted gid m hm₀
+  have hkel := hi.hosted C hm₀
   have hne := member_of_nonempty_chain C hm₀
   obtain ⟨e, he⟩ : ∃ e, (s.kel m).getLast? = some e :=
     ⟨_, List.getLast?_eq_some_getLast hkel⟩
@@ -1080,7 +1080,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   -- the proposal
   have calm₀ := calm_still (u := t) c (Nat.le_add_right _ _)
   have hr₁ : ∀ a : Action, a.signer = m → a.payload = .propose mu →
-      membershipOk skew (hosted s)
+      membershipOk skew (madeFor s gid)
         ((advance (group C skew (s.chain gid)) t).1.see m t) a = true := by
     intro a hs hp
     rw [calm₀, see_again c.here]
@@ -1178,7 +1178,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have onlyM : g.members.filter g.here = [m] :=
     filter_only c.sound.members_nodup c.member c.here c.alone
   have hr₂ : ∀ b : Action, b.signer = m → b.payload = .approve p₀.id →
-      membershipOk skew (hosted s₁) ((advance h t).1.see m t) b = true := by
+      membershipOk skew (madeFor s₁ gid) ((advance h t).1.see m t) b = true := by
     intro b hbs hbp
     rw [calm₁, see_again hereh]
     have found : (A ++ [p₀]).find? (·.id == p₀.id) = some p₀ := by

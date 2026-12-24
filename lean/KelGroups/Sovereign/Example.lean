@@ -44,10 +44,10 @@ def encPayload : Payload → Nat
   | .present => encList [5]
   | .app d => encList [6, d]
 
-/-- Events are told apart by list length (2, 3, 7); digest-valued fields come
+/-- Events are told apart by list length (4, 3, 7); digest-valued fields come
     first, where they are squared least, to keep codes small. -/
 def encEvent : Event → Nat
-  | .icp e => encList [e.pfx, e.body]
+  | .icp e => encList [e.body, e.pfx, encOpt e.group, encOpt e.intro]
   | .rot r => encList [r.p, r.pfx, r.body]
   | .ixn a =>
     encList [a.p, encOpt a.prev, encPayload a.payload, a.gid, a.signer, a.time, a.sig]
@@ -122,8 +122,15 @@ theorem encPayload_inj {p p' : Payload} (h : encPayload p = encPayload p') : p =
 theorem encEvent_inj (e e' : Event) (h : encEvent e = encEvent e') : e = e' := by
   cases e with
   | icp i =>
-    cases e' <;> (simp only [encEvent] at h; have := encList_inj _ _ h; simp_all)
-    cases i; simp_all
+    cases e' with
+    | icp i' =>
+      simp only [encEvent] at h
+      have := encList_inj _ _ h
+      simp only [List.cons.injEq, and_true] at this
+      cases i; cases i'
+      simp_all
+      exact ⟨encOpt_inj this.2.2.1, encOpt_inj this.2.2.2⟩
+    | _ => simp only [encEvent] at h; have := encList_inj _ _ h; simp_all
   | rot r =>
     cases e' <;> (simp only [encEvent] at h; have := encList_inj _ _ h; simp_all)
     cases r; simp_all
@@ -166,7 +173,6 @@ theorem encEvent_no_self_prev (a : Action) : a.prev ≠ some (encEvent (.ixn a))
     and its KEL link only, to keep group ids small. -/
 def concrete : Assumptions where
   digest := encEvent
-  said a := encList [a.signer, a.p]
   sigOk a := a.sig == a.signer
   icpOk _ := true
   rotOk _ _ := true
@@ -185,8 +191,8 @@ namespace Trace
 def C := concrete
 def alice : Ident := 1
 def bob : Ident := 2
-def icpA : Inception := ⟨alice, 10⟩
-def icpB : Inception := ⟨bob, 20⟩
+def icpA : Inception := ⟨alice, none, none, 10⟩
+def icpB : Inception := ⟨bob, some alice, some 1, 20⟩
 def tipOf (s : State) (i : Ident) : Digest := (tip C (s.kel i)).getD 0
 def headOf (s : State) (g : GroupId) : Option Digest := head C (s.chain g)
 def yes : Judge := fun _ _ => true
@@ -197,7 +203,7 @@ def s1 : State := step C 1 yes (step C 1 yes State.empty (.host icpA)) (.host ic
 
 def gen0 : Action :=
   ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2⟩, none, 0, alice⟩
-def gen : Action := { gen0 with gid := C.said gen0 }
+def gen : Action := { gen0 with gid := alice }
 def g : GroupId := gen.gid
 def s2 : State := stepAt s1 gen
 
@@ -236,6 +242,30 @@ def aliceLeaves : Action := ⟨alice, g, tipOf s4 alice, .leave, headOf s4 g, 2,
 #guard (admit anySig 1 yes bobForged.time s5 bobForged).isSome
 #guard (admitAt s5 bobAct).isNone
 #guard (admitAt s4 aliceLeaves).isNone
+
+/-! ### An identity is for one group
+
+Carol asked to join a group of hers, 9. Dave founds his own. -/
+
+def carol : Ident := 3
+def dave : Ident := 4
+def hostAt (s : State) (e : Inception) : State := step C 1 yes s (.host e)
+def s6 : State := hostAt (hostAt s4 ⟨carol, some 9, none, 30⟩) ⟨dave, none, none, 40⟩
+def adds (x : Ident) : Action := ⟨alice, g, tipOf s6 alice, .add x, headOf s6 g, 2, alice⟩
+def founds (x : Ident) (gid : GroupId) : Action :=
+  ⟨x, gid, tipOf s6 x, .genesis ⟨3, 2, .atLeast 1 2⟩, none, 2, x⟩
+
+-- Alice can add neither, nor somebody the server never heard of.
+#guard (admitAt s6 (adds carol)).isNone
+#guard (admitAt s6 (adds dave)).isNone
+#guard (admitAt s6 (adds 5)).isNone
+-- Carol founds nothing: not her group, nor one named after her.
+#guard (admitAt s6 (founds carol 9)).isNone
+#guard (admitAt s6 (founds carol carol)).isNone
+-- Dave founds the group with his identifier and no other, and once.
+#guard (admitAt s6 (founds dave dave)).isSome
+#guard (admitAt s6 (founds dave 9)).isNone
+#guard (admitAt (stepAt s6 (founds dave dave)) (founds dave dave)).isNone
 
 end Trace
 
