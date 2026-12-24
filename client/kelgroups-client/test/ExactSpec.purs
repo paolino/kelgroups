@@ -26,7 +26,7 @@ import KelGroups.Client.Group (GroupView, Mutation(..), Payload(..), Roster(..),
 import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Test.Check (check, effectful)
 import Test.FakeServer (fakeCalls, fakeTransport, newFake)
-import Test.Fixtures (digestOf, genKeys, incept, interactText)
+import Test.Fixtures (digestOf, genKeys, incept, interactText, joining)
 import Test.QuickCheck ((===))
 import Test.QuickCheck.Gen (randomSampleOne)
 
@@ -80,15 +80,15 @@ type Founded =
 founded :: BigInt -> Settings -> Aff Founded
 founded time settings = do
   a <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
-  b <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+  b <- liftEffect (randomSampleOne (joining a.prefix <$> genKeys <*> genKeys))
   signer <- case Array.head a.current.pairs of
     Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
     Nothing -> fail "no key"
   let
     Tuple genesis a' = interactText [ genesisText time settings ] a
-    g = digestOf genesis
+    g = a.prefix
   f <- liftEffect
-    (newFake g g [ Tuple a.prefix a'.events, Tuple b.prefix b.events ])
+    (newFake g (digestOf genesis) [ Tuple a.prefix a'.events, Tuple b.prefix b.events ])
   let transport = fakeTransport f
   view <- resync transport g Nothing
   pure
