@@ -352,7 +352,8 @@ signatures that satisfy the stated assumptions.
 | What a member can count on | Theorems |
 |---|---|
 | **The group never stalls.** From every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
-| **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
+| **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
+| **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |
 | **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
