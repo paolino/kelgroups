@@ -9,7 +9,7 @@ server it leaves or the one it goes to.
 | You are | You want to | What you get | What you see when it is refused |
 |---|---|---|---|
 | A member | keep a copy | the whole history of the group in one file, to be checked by anybody | nothing: every member may, also after the group has moved |
-| An admin | move the group | propose the new address; when enough admins approve, the group closes here and goes on there | the address is not written as a server's name, or the group is already there |
+| An admin | move the group | propose the new address; when enough admins approve, the group closes here and goes on there | the address is not written as a server's name, or it is the one the admins last moved the group to |
 | A member of a moved group | go on | this server names the new address; there, the same identity, group and history | the group was not started at the new address yet |
 | A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, was altered, or does not end up at that address |
 | Someone running a server | bring back a group whose server is gone | start it from the last copy somebody has, as a recovery | the group is already being served here |
@@ -85,3 +85,6 @@ those of the copy, does not stand in the way: the copy decides.
 - The address is a host name, with a port when it is not the usual one, in lower
   case. Moving to a server that then changes its name needs another vote or a
   recovery.
+- A server does not know its own name when the admins vote, so a group that was
+  never moved can be voted to the address it is already at. It closes there like
+  for any other address, and any member starts it again there from the copy.

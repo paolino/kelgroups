@@ -518,6 +518,123 @@ theorem started {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {here :
   · rename_i e; rw [e]; exact List.nil_prefix
   · exact this
 
+/-- In a line everything but the last element is linked to. -/
+theorem Line.followed {α : Type} {link : α → Option Digest} {d : α → Digest}
+    {first later : α → Prop} {l : List α} (h : Line link d first later l) :
+    ∀ x ∈ l, l.getLast? = some x ∨ ∃ y ∈ l, link y = some (d x) := by
+  induction h with
+  | nil => simp
+  | one a _ _ => intro x hx; simp at hx; subst hx; exact .inl rfl
+  | snoc l a b _ hlast _ hb ih =>
+    intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · refine .inr ?_
+      rcases ih x hx with e | ⟨y, hy, hy'⟩
+      · rw [hlast] at e
+        exact ⟨b, by simp, by rw [hb, Option.some.inj e]⟩
+      · exact ⟨y, List.mem_append_left _ hy, hy'⟩
+    · simp at hx; subst hx; exact .inl (by simp)
+
+/-- Two histories of the same actions are the same history. -/
+theorem chain_of_actions {l₁ l₂ : List Action} (h₁ : ChainLine C l₁) (h₂ : ChainLine C l₂)
+    (same : ∀ a, a ∈ l₁ ↔ a ∈ l₂) : l₁ = l₂ := by
+  refine chain_of_head C h₁ h₂ ?_
+  have inj : ∀ x y : Action, C.digest (.ixn x) = C.digest (.ixn y) → x = y :=
+    chain_digest_inj C
+  cases e₁ : l₁.getLast? with
+  | none =>
+    have : l₁ = [] := List.getLast?_eq_none_iff.mp e₁
+    subst this
+    have : l₂ = [] := List.eq_nil_iff_forall_not_mem.mpr fun a ha => by
+      have := (same a).mpr ha; simp at this
+    rw [this]
+  | some z =>
+    have hz := (same z).mp (List.mem_of_getLast? e₁)
+    rcases h₂.followed z hz with e₂ | ⟨y, hy, linked⟩
+    · simp [head, e₁, e₂]
+    · exact absurd linked ((h₁.props inj).2.2 z e₁ y ((same y).mpr hy))
+
+/-- After a copy the actions here are those that were here and those of the
+    copy, no more and no less. -/
+theorem perform_copy_actions {skew : Nat} {judge : Judge} {gid : GroupId} :
+    ∀ (ops : List Op) (s t : State), perform_copy C skew judge gid ops s = some t →
+      ∀ a, a ∈ t.chain gid ↔ (a ∈ s.chain gid ∨ ∃ now, Op.admit now a ∈ ops) := by
+  intro ops
+  induction ops with
+  | nil => intro s t h a; simp [perform_copy] at h; subst h; simp
+  | cons op ops ih =>
+    intro s t h a
+    unfold perform_copy at h
+    split at h
+    · cases h
+    · rename_i hc
+      split at h
+      · rename_i held
+        rw [ih s t h a]
+        constructor
+        · rintro (h | ⟨now, h⟩)
+          · exact .inl h
+          · exact .inr ⟨now, List.mem_cons_of_mem _ h⟩
+        · rintro (h | ⟨now, h⟩)
+          · exact .inl h
+          · rcases List.mem_cons.mp h with e | h
+            · subst e
+              have ha : a.gid = gid := by simp [Op.concerns] at hc; exact hc.1
+              simp only [Op.held, List.contains_iff_mem, ha] at held
+              exact .inl held
+            · exact .inr ⟨now, h⟩
+      · obtain ⟨u, hu, ht⟩ := Option.bind_eq_some_iff.mp h
+        rw [ih u t ht a]
+        have one : a ∈ u.chain gid ↔ (a ∈ s.chain gid ∨ ∃ now, Op.admit now a = op) := by
+          cases op with
+          | host e => obtain ⟨_, rfl⟩ := host_some C hu; simp
+          | rotate r => obtain ⟨_, rfl⟩ := rotate_some C hu; simp
+          | admit now b =>
+            obtain ⟨_, rfl⟩ := (admit_some C).mp hu
+            have hb : b.gid = gid := by simp [Op.concerns] at hc; exact hc.1
+            simp [State.append, hb]
+        rw [one]
+        constructor
+        · rintro ((h | ⟨now, h⟩) | ⟨now, h⟩)
+          · exact .inl h
+          · exact .inr ⟨now, h ▸ List.mem_cons_self⟩
+          · exact .inr ⟨now, List.mem_cons_of_mem _ h⟩
+        · rintro (h | ⟨now, h⟩)
+          · exact .inl (.inl h)
+          · rcases List.mem_cons.mp h with e | h
+            · exact .inl (.inr ⟨now, e⟩)
+            · exact .inr ⟨now, h⟩
+
+/-- A copy that has all that was recorded of a group on another server, and
+    nothing else, starts the very same group: the whole history, and with it
+    the members, admins, open proposals, approvals, deadlines and times, whether
+    the group was never here or an earlier part of its history was. -/
+theorem nothing_lost {skew : Nat} {judge : Judge} {src w w' : Server} {now : Nat}
+    {here : Address} {gid : GroupId} {copy : List Op} {recover : Bool}
+    (hsrc : Lives C skew judge src) (hw : Lives C skew judge w)
+    (whole : ∀ a, a ∈ src.state.chain gid ↔ ∃ at_, Op.admit at_ a ∈ copy)
+    (earlier : ∀ a ∈ w.state.chain gid, a ∈ src.state.chain gid)
+    (h : w.start C skew judge now here gid copy recover = some w') :
+    w'.state.chain gid = src.state.chain gid ∧
+      group C skew (w'.state.chain gid) = group C skew (src.state.chain gid) := by
+  have hw' : Lives C skew judge w' := by
+    have := Lives.step (C := C) (.start now here gid copy recover) hw
+    simpa [Server.step, h] using this
+  obtain ⟨_, ht, _⟩ := start_some C h
+  have same : w'.state.chain gid = src.state.chain gid := by
+    refine chain_of_actions C ((inv_reachable C (lives_reachable C hw')).chain_line gid)
+      ((inv_reachable C (lives_reachable C hsrc)).chain_line gid) fun a => ?_
+    rw [perform_copy_actions C _ _ _ ht a, whole a]
+    constructor
+    · rintro (h | h)
+      · refine (whole a).mp (earlier a ?_)
+        split at h
+        · exact h
+        · exact h
+      · exact h
+    · exact .inr
+  exact ⟨same, by rw [same]⟩
+
 /-- It is the same group: two servers, or a server and a client, whose histories
     of it have the same head have the same members, admins, open proposals,
     approvals, deadlines, times and settings, whatever was moved or started. -/

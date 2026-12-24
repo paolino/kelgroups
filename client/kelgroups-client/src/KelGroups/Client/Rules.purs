@@ -446,15 +446,20 @@ step skew s m =
 
 -- | Lean `membershipOk`, after the signer is known to be a member: the
 -- | rules for a move against the group run forward to its time with the
--- | signer present. `hosted` tells whether a KEL is among the validated
--- | ones. A refusal is the server's class.
+-- | signer present. `ours` refuses an identity whose KEL is not among the
+-- | validated ones or that was made for another group. A refusal is the
+-- | server's class.
 membershipOk
-  :: BigInt -> (Prefix -> Boolean) -> State -> Move -> Either String Unit
-membershipOk skew hosted s m = case m.payload of
+  :: BigInt
+  -> (Prefix -> Either String Unit)
+  -> State
+  -> Move
+  -> Either String Unit
+membershipOk skew ours s m = case m.payload of
   Genesis c -> unless (configValid skew c) $ Left "invalidConfig"
   Add x -> do
     byAdmin
-    unless (hosted x) $ Left "memberNotHosted"
+    ours x
     when (Array.elem x (members s)) $ Left "alreadyMember"
   Propose q -> do
     unless (isElect q) byAdmin
@@ -480,19 +485,31 @@ membershipOk skew hosted s m = case m.payload of
   where
   byAdmin = unless (Array.elem m.signer (admins s)) $ Left "notAnAdmin"
 
--- | Lean `groupOk` as a replay checks it: the time does not go back, the
--- | signer is a member once what was due has happened (or the move is a
--- | genesis), and `membershipOk` holds with the signer present. Gives the
--- | group after the step, or the server's refusal class.
+-- | Lean `groupOk` as a replay checks it, in the server's order: a
+-- | genesis is signed by the founder whose identifier the group has; the
+-- | time does not go back, the signer is a member once what was due has
+-- | happened (or the move is a genesis), and `membershipOk` holds with the
+-- | signer present. `home` is the group each identity was made for, none
+-- | when its KEL is not among the validated ones. Gives the group after
+-- | the step, or the server's refusal class.
 admit
-  :: BigInt -> (Prefix -> Boolean) -> State -> Move -> Either String State
-admit skew hosted s m = do
+  :: BigInt
+  -> (Prefix -> Maybe Prefix)
+  -> Prefix
+  -> State
+  -> Move
+  -> Either String State
+admit skew home group s m = do
+  when (genesis && home m.signer /= Just group) $ Left "notAFounder"
   unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
-  let
-    settled = advance m.time s
-    genesis = case m.payload of
-      Genesis _ -> true
-      _ -> false
+  let settled = advance m.time s
   unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
-  membershipOk skew hosted (see m.signer m.time settled) m
+  membershipOk skew ours (see m.signer m.time settled) m
   pure (step skew s m)
+  where
+  genesis = case m.payload of
+    Genesis _ -> true
+    _ -> false
+  ours x = case home x of
+    Nothing -> Left "memberNotHosted"
+    Just g -> unless (g == group) $ Left "madeForAnotherGroup"

@@ -98,7 +98,7 @@ render st = HH.div [ HP.class_ (HH.ClassName "app") ]
           , HE.onValueInput SetKey
           ]
       , HH.input
-          [ HP.placeholder "group id"
+          [ HP.placeholder "group id: its founder's identifier"
           , HP.value st.group
           , HE.onValueInput SetGroup
           ]

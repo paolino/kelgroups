@@ -78,6 +78,7 @@ hostedNow :: MemberKels s -> IO Hosted
 The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 
 - its `d` is its SAID; an inception's `i` equals its `d` and its `s` is 0;
+- an inception's `a` is exactly one anchor saying what the identity is for (below);
 - a rotation or interaction extends the tip: `i` is the KEL prefix, `p` the digest of the last
   event, `s` the last `s` + 1;
 - inception and rotation commit to next keys (`n` non-empty, 1 <= `nt` <= |`n`|) and have
@@ -104,6 +105,18 @@ Interactions are group actions, admitted only through `POST /actions` (below).
 |---|---|---|
 | `/kel` | POST | Submit an inception or a rotation; 200 `{"prefix", "sn", "digest"}` |
 
+**What an identity is for.** An inception holds one anchor and nothing else:
+
+```json
+{"t": "found"}
+{"t": "join", "group": "<group id>"}
+```
+
+either of them optionally with `"introduction": "<digest>"`. A digest is a canonical CESR
+Blake2b-256 digest, and no other label and no `null` is taken. A founder's group is its own
+identifier; a joining identity's is the one named. The store keeps it with the KEL, and only that
+group takes the identity ([One identity, one group](security-design.md#one-identity-one-group)).
+
 Wire form of a signed event, the POST body and each element of the GET array:
 
 ```json
@@ -120,6 +133,7 @@ thresholds in decimal; a history returns each event in that canonical byte form.
 | body or event not decodable | 400 | `notDecodable` |
 | interaction or receipt at `POST /kel` | 422 | `unexpectedEventKind` |
 | SAID mismatch, `i` != `d`, inception `s` not 0 | 422 | `saidMismatch`, `prefixNotSaid`, `inceptionNotFirst` |
+| an inception that does not say, and only say, what its identity is for | 422 | `noGroupNamed` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
@@ -180,8 +194,9 @@ and `time` (when it was signed, in seconds). The group chain is nothing but the 
 {"silence": 2592000, "wait": 604800, "threshold": {"t": "moreThan", "num": 1, "den": 2}}
 ```
 
-A genesis names no group and no `prev`: its group id is the genesis event's own `d`, and its
-signer becomes the sole member and admin.
+A genesis names no group and no `prev`: its group id is its signer's identifier, whose
+inception says that it founds one, and its signer becomes the sole member and admin. So an
+identity founds one group, the same on every server.
 
 | Payload | Effect |
 |---|---|
@@ -202,7 +217,7 @@ earlier version of the server: it is not migrated, and a database holding one do
 ```haskell
 step :: Integer -> Group -> Move -> Stepped
 advance :: Integer -> Group -> (Group, [Happening])
-membershipOk :: Integer -> (Text -> Bool) -> Group -> Move -> Either GroupRefusal ()
+membershipOk :: Integer -> (Text -> Either GroupRefusal ()) -> Group -> Move -> Either GroupRefusal ()
 admit :: Integer -> Hosted -> SignedEvent -> Either GroupRefusal Admitted
 rebuildChains :: Map Text MemberKel -> Either String (Map Text Chain)
 
@@ -277,6 +292,8 @@ A refusal stores nothing.
 | settings not above 300 seconds, or a threshold out of range | 422 | `invalidConfig` |
 | an admin's action by a member who is no admin | 403 | `notAnAdmin` |
 | add of an identity whose KEL is not hosted | 404 | `memberNotHosted` |
+| add of an identity made for another group, or to found one | 422 | `madeForAnotherGroup` |
+| genesis by an identity made for a group | 422 | `notAFounder` |
 | add of a member; remove or grant of a non-member | 409 | `alreadyMember`, `targetNotMember` |
 | grant or election of an admin; revoke of a non-admin | 409 | `alreadyAdmin`, `targetNotAdmin` |
 | the action would leave members and no admin | 409 | `lastAdmin` |
@@ -347,6 +364,9 @@ KELs see the same group, whatever order the KELs arrive in.
 ```purescript
 validateKel :: Array SignedEvent -> Either SyncRefusal ValidatedKel
 extendKel :: ValidatedKel -> Array SignedEvent -> Either SyncRefusal ValidatedKel
+kelHome :: ValidatedKel -> Prefix
+kelIntroduction :: ValidatedKel -> Maybe Digest
+inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int } -> Event
 replayGroup :: GroupId -> Digest -> Map Prefix ValidatedKel -> Either SyncRefusal GroupView
 signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
@@ -375,12 +395,14 @@ past `s` 0, means events are missing: `Gap {missing: <its p>}`. An interaction t
 one group anchor refuses its KEL (`notAGroupAction`).
 
 **Walk and fold.** From the index head, every `prev` is looked up among the group actions of the
-validated KELs back to the genesis whose `d` is the group id (Lean `ChainLine`); actions that extend
+validated KELs back to the genesis of the group (Lean `ChainLine`); actions that extend
 the head are followed to the end of the line. A digest found nowhere is a `Gap`; an action of the
 group off that one line, a second action on one `prev`, or a `prev` (or head) in another group is
 `NotOnLine` (the smallest such digest). The group is stepped along the line; each action must
-meet the group conditions of admission at its position (times not going back, a member signs,
-`membershipOk`, an added identity counting as hosted when its KEL is among the validated ones), else
+meet the group conditions of admission at its position (the founder signs the genesis of its own
+identifier, times not going back, a member signs,
+`membershipOk`, an added identity made for this group and counting as hosted when its KEL is among
+the validated ones), else
 `RuleViolation {digest, class}` with the server's class. The result is a `GroupView`: group, head,
 chain, roster, the rest of the group's state and the validated KELs.
 
@@ -460,10 +482,11 @@ signatures that satisfy the stated assumptions.
 | **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |
 | **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
+| **One identity, one group.** Nobody is a member of two groups or acts in two; an identity made for another group, or to found one, is not added; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
 | **A moved group is closed where it was.** Once the vote is recorded that server records nothing more of the group nor of the identities made for it, until the group is started there again | `nothing_after_move`, `only_presence_when_due` |
-| **It is the same group elsewhere.** A started group goes on from its recorded history, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
+| **It is the same group elsewhere.** A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `nothing_lost`, `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
 | **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
@@ -511,12 +534,13 @@ answer after the server received the request.
 | Test module | Scope |
 |---|---|
 | `KelSpec` | `INV-41-KEL/unit`: every clause of the KERI rule on inception, rotation and interaction; non-group interactions |
+| `PurposeSpec` | `INV-61-INCEPTION/unit`: what an inception may say, and the way the client writes it |
 | `RulesSpec` | The group rules: a selection of the Lean scenarios against the client |
 | `MoveSpec` | Addresses, the vote that moves a group, a server that says a group has left, and the reading of a copy |
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
-| `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets |
+| `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets; `INV-61-ONE-GROUP/unit`: who is added and who founds |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |
-| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` and `INV-44-READ/e2e` (who reads a group) against the real server |
+| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e`, `INV-44-READ/e2e` (who reads a group), `INV-61-INCEPTION/e2e` and `INV-61-ONE-GROUP/e2e` (the server and the client refuse the same bytes) against the real server |
 | `JwkSpec` | Key export and import as JWK |
 | `ReaderSpec` | `INV-44-SIGNIN/unit`: what a reader signs, and when it signs in again |
 | `SubmitSpec` | `INV-44-OUTCOME/unit`: what became of a posted action, whatever came back |

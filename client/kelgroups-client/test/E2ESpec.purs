@@ -12,10 +12,12 @@ import Prelude
 import Data.Argonaut.Core (fromString)
 import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
-import Data.Either (Either(..))
+import Data.Either (Either(..), isRight)
 import Data.Foldable (for_)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
+import Data.String (Pattern(..), contains, stripPrefix)
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..), fst)
 import Effect.Aff (Aff, throwError)
 import Effect.Class (liftEffect)
@@ -23,21 +25,24 @@ import Effect.Exception (error)
 import Effect.Ref as Ref
 import FFI.Fetch as Fetch
 import KelGroups.Client.Api (httpTransport, systemClock)
+import KelGroups.Client.Copy (downloadCopy, readCopy, startCopy)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, signAction, viewRecord)
-import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
+import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, replayGroup, signAction, viewRecord)
+import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
 import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
 import Test.ExactSpec (appData, beyond, genesisText, serverOrder)
-import Test.Fixtures (digestOf, genKeys, incept, interactText)
-import Data.String (Pattern(..), contains)
+import Test.Fixtures (genKeys, incept, inceptAs, interactText, joining)
+import Test.PurposeSpec as Purpose
+import Keri.Crypto.Digest (computeSaid)
 import Test.GroupSpec (matches)
+import Test.MoveSpec (movedBy)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
 import Test.Transports (dropEvent, kelCalls, losing, newCalls, omitPrefix, posts, recording, reverseIndex)
-import Test.World (Intent(..), Team, World, genTeamAt, ident, rotateIn, signerOf)
+import Test.World (Intent(..), Team, World, foundAt, genTeamAt, ident, kels, rotateIn, signerOf)
 import Test.World as W
 
 -- --------------------------------------------------------
@@ -69,8 +74,12 @@ serverTeam base = do
 -- | A change signed by the scenario, every action of it admitted by the
 -- | server.
 serverAct :: String -> String -> Intent -> World -> Aff World
-serverAct base s i w = do
-  let w' = W.act s i w
+serverAct base s i w = serverSigned base w (W.act s i w)
+
+-- | What the scenario signed since, every action of it admitted by the
+-- | server.
+serverSigned :: String -> World -> World -> Aff World
+serverSigned base w w' = do
   for_ (Array.drop (Array.length w.log) w'.log) \l ->
     postTo base "/actions" l.event >>= admitted "action"
   pure w'
@@ -124,6 +133,11 @@ viewOf :: Either SyncRefusal GroupView -> Aff GroupView
 viewOf = case _ of
   Right v -> pure v
   Left r -> fail ("sync refused: " <> show r)
+
+copied :: Either SyncRefusal String -> Aff String
+copied = case _ of
+  Right text -> pure text
+  Left r -> fail ("no copy: " <> show r)
 
 signer :: String -> World -> Aff Signer
 signer p w = case signerOf p w of
@@ -318,7 +332,7 @@ checks base =
             Nothing -> fail "no inception"
           let
             Tuple genesis _ = interactText [ genesisText now beyond ] a
-            g = digestOf genesis
+            g = a.prefix
           postTo base "/actions" genesis >>= admitted "genesis"
           v0 <- sync http g Nothing >>= viewOf
           calls <- newCalls
@@ -362,6 +376,74 @@ checks base =
                 (Tuple (map admittedHead r2) (map priorOf next1) === Tuple (Right d2) (Right d1))
             , Tuple "a sync that sees the lost one makes it history"
                 (Tuple (tipOf t.a v2) (occurrences d2 v2) === Tuple d2 1)
+            ]
+      ]
+  , check "INV-61-INCEPTION/e2e"
+      "the server and the client accept the same inceptions"
+      [ effectful "each of the written cases, the same bytes to both" do
+          let
+            one c = do
+              cur <- liftEffect (randomSampleOne genKeys)
+              nxt <- liftEffect (randomSampleOne genKeys)
+              let id = inceptAs c.anchors cur nxt
+              case Array.head id.events of
+                Nothing -> pure (Tuple c.name (Failed "no inception"))
+                Just se -> do
+                  r <- postTo base "/kel" se
+                  let
+                    server
+                      | r.status == 200 = true
+                      | otherwise = false
+                    client = isRight (validateKel id.events)
+                    wanted = isJust c.says
+                  pure $ Tuple c.name
+                    ( Tuple (Tuple server client) (server || says "noGroupNamed" r)
+                        === Tuple (Tuple wanted wanted) true
+                    )
+          traverse one Purpose.cases
+      ]
+  , check "INV-61-ONE-GROUP/e2e"
+      "the server and the client refuse the same actions on the same bytes"
+      [ effectful "an add of an identity made elsewhere, or to found" do
+          t <- serverTeam base
+          other <- liftEffect
+            (randomSampleOne (joining (computeSaid "another group") <$> genKeys <*> genKeys))
+          founding <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+          let
+            one name id = do
+              case Array.head id.events of
+                Just icp -> postTo base "/kel" icp >>= admitted "inception"
+                Nothing -> throwError (error "no inception")
+              let
+                w = W.act t.a (IAdd id.prefix)
+                  t.world { ids = Map.insert id.prefix id t.world.ids }
+              r <- case Array.last w.log of
+                Just l -> postTo base "/actions" l.event
+                Nothing -> throwError (error "no action")
+              pure
+                [ Tuple (name <> ", the server")
+                    (says "madeForAnotherGroup" r === true)
+                , Tuple (name <> ", the client")
+                    (replayed w === Left (RuleViolation { digest: w.head, class: "madeForAnotherGroup" }))
+                ]
+          first <- one "made for another group" other
+          second <- one "a founder's" founding
+          pure (first <> second)
+      , effectful "a founding by an identity made for a group" do
+          now <- liftEffect systemClock
+          a <- liftEffect
+            (randomSampleOne (joining (computeSaid "another group") <$> genKeys <*> genKeys))
+          case Array.head a.events of
+            Just icp -> postTo base "/kel" icp >>= admitted "inception"
+            Nothing -> throwError (error "no inception")
+          let w = foundAt now a []
+          r <- case Array.head w.log of
+            Just l -> postTo base "/actions" l.event
+            Nothing -> throwError (error "no genesis")
+          pure
+            [ Tuple "the server" (says "notAFounder" r === true)
+            , Tuple "the client"
+                (replayed w === Left (RuleViolation { digest: w.head, class: "notAFounder" }))
             ]
       ]
   , check "INV-44-READ/e2e"
@@ -447,6 +529,32 @@ checks base =
           r <- sync elsewhere t.world.group Nothing
           pure [ Tuple "refused" (statusOf r === 401) ]
       ]
+  , check "move/e2e"
+      "the file the server gives is the group, and starts it again where the admins moved it"
+      [ effectful "closed, downloaded, read, started by a member, and gone on with" do
+          t <- serverTeam base
+          let
+            here = fromMaybe base (stripPrefix (Pattern "http://") base)
+            again = W.act t.b (IApp (fromString "after"))
+          before <- serverAct base t.b (IApp (fromString "before")) t.world
+          moved <- serverSigned base before (movedBy here t { world = before })
+          reader <- signer t.b moved >>= liftEffect <<< newReader base
+          closed <- case Array.last (again moved).log of
+            Just l -> postTo base "/actions" l.event
+            Nothing -> fail "no action"
+          file <- downloadCopy reader t.world.group >>= copied
+          started <- startCopy reader file
+          served <- sync (httpTransport reader) t.world.group Nothing
+          after <- serverSigned base moved (again moved)
+          later <- downloadCopy reader t.world.group >>= copied
+          pure
+            [ Tuple "closed where it was" (says "movedAway" closed === true)
+            , Tuple "the file is the group" (matches moved (readCopy file))
+            , Tuple "started" (started === Right unit)
+            , Tuple "the same group" (matches moved served)
+            , Tuple "and later files too" (matches after (readCopy later))
+            ]
+      ]
   ]
 
 -- | Two views, both produced, and equal.
@@ -479,3 +587,12 @@ either' d f = case _ of
   Right a -> f a
   Left _ -> d
 
+-- | Whether the server refused with this class.
+says :: String -> { status :: Int, body :: String } -> Boolean
+says cls r = contains (Pattern ("\"error\":\"" <> cls <> "\"")) r.body
+
+-- | What the client makes of a scenario's own KELs.
+replayed :: World -> Either SyncRefusal Unit
+replayed w = do
+  vs <- traverse (\(Tuple p es) -> Tuple p <$> validateKel es) (kels w)
+  map (const unit) (replayGroup w.group w.head (Map.fromFoldable vs))
