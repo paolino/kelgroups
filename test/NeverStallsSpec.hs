@@ -12,6 +12,7 @@ histories that mirror the statements about them.
 -}
 module NeverStallsSpec (spec) where
 
+import Data.Either (isRight)
 import Data.Foldable (foldl', forM_)
 import Data.List (nub)
 import Data.Maybe (isJust)
@@ -35,10 +36,13 @@ import KelGroups.Group
     , Stepped (..)
     , ThresholdRule (..)
     , advance
+    , awaited
     , decodePayload
+    , electorate
     , emptyGroup
     , encodePayload
     , groupOk
+    , mayApprove
     , presentAdmins
     , presentMembers
     , thresholdCount
@@ -695,6 +699,10 @@ concernedSpec = describe "the admin concerned has no say" $ do
         adminsOf g `shouldBe` Right [carol, bob, alice]
         adminsOf (run 1 g [approve 1 bob "5"])
             `shouldBe` Right [bob, alice]
+    it "is not waited for" $ do
+        let asked f = fmap (\g -> map (f g) (proposals g))
+        asked awaited against `shouldBe` Right [[bob]]
+        asked electorate against `shouldBe` Right [[bob, alice]]
     it "still needs somebody besides the proposer" $
         refusal 1 against (approve 1 alice "5")
             `shouldBe` Just OwnProposal
@@ -1352,6 +1360,19 @@ properties = modifyMaxSuccess (const 2000) $ do
                                         (presentAdmins g)
                                 | (x, q) <- waitingOnThem
                                 ]
+    prop "says who may approve as the rules admit and count it" $
+        forAll genReachable $ \g ->
+            conjoin
+                [ counterexample (show (x, q)) $
+                    mayApprove x g q
+                        === ( isRight (offer skew1 now g (approve now x i))
+                                && x `elem` electorate g q
+                            )
+                | let now = lastTime g
+                , q <- proposals g
+                , let i = proposalId q
+                , x <- people
+                ]
     prop "a signer is present after any admitted move" $
         forAll genReachable $ \g ->
             not (null (members (groupRoster g))) ==>

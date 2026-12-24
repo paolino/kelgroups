@@ -78,6 +78,9 @@ module KelGroups.Group
     , presentAdmins
     , presentMembers
     , silentMembers
+    , electorate
+    , mayApprove
+    , awaited
     , majority
     , guardOk
 
@@ -756,6 +759,35 @@ passesPresent g q
     admins' = presentAdmins g
     members' = presentMembers g
     ownOnly = all (== proposer q)
+
+{- | Whose approval can count for a proposal, silent or not: the admins
+with a say, or, for an election, the members.
+-}
+electorate :: Group -> Proposal -> [Text]
+electorate g q
+    | isElect (mutation q) = groupMembers g
+    | otherwise = withSay g (mutation q) (groupAdmins g)
+
+{- | Whether an approval signed by them now is admitted and counted. Who
+signs is present, so a silent one may, and an admin who comes back ends an
+election.
+-}
+mayApprove :: Text -> Group -> Proposal -> Bool
+mayApprove x g q =
+    x `elem` electorate g q
+        && x `notElem` approvals q
+        && (x /= proposer q || voters == [x])
+        && not (isElect (mutation q) && not (null (presentAdmins g')))
+  where
+    g' = g{here = Set.insert x (here g)}
+    voters
+        | isElect (mutation q) = presentMembers g'
+        | otherwise = presentAdmins g'
+
+-- | Those present whose approval a proposal can still get.
+awaited :: Group -> Proposal -> [Text]
+awaited g q =
+    [x | x <- presentMembers g, mayApprove x g q]
 
 -- --------------------------------------------------------
 -- Changes
