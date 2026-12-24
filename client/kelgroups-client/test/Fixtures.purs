@@ -26,6 +26,7 @@ module Test.Fixtures
   , interact
   , interactText
   , resaid
+  , sizedAs
   , withEvent
   , lastEvent
   , testTime
@@ -57,10 +58,9 @@ import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (fromRight)
 import Data.Maybe (fromMaybe)
-import Data.String as String
 import Data.Tuple (Tuple(..))
 import FFI.KeyBytes (fromArray, fromSeed)
-import FFI.TextEncoder (encodeUtf8)
+import FFI.TextEncoder (byteLength, encodeUtf8)
 import FFI.TweetNaCl (KeyPair)
 import FFI.TweetNaCl as NaCl
 import Foreign.Object as Object
@@ -193,7 +193,7 @@ inceptWith anchors f cur nxt =
           }
       in
         Inception d
-          { version = mkVersion (String.length (eventText (Inception blank))) }
+          { version = mkVersion (byteLength (eventText (Inception blank))) }
     other -> other
 
 -- | Rotate to the committed keys, committing to `nxt`.
@@ -209,7 +209,6 @@ rotate nxt id =
       , signingThreshold: revealed.threshold
       , nextKeys: map commit nxt.pairs
       , nextThreshold: nxt.threshold
-      , config: []
       , anchors: []
       }
     se = signWith revealed.pairs e
@@ -253,10 +252,24 @@ lastEvent id = fromMaybe
   )
   (Array.last id.events)
 
--- | Recompute `d` (and an inception's `i` when it was the SAID) over the
--- | event as it stands.
+-- | Recompute the declared size, `d` and an inception's `i` when it was the
+-- | SAID, over the event as it stands.
 resaid :: Event -> Event
-resaid = case _ of
+resaid = sizedAs 0
+
+-- | The same, declaring so many bytes more than it has.
+sizedAs :: Int -> Event -> Event
+sizedAs more event = resaidOnly case event of
+  Inception d -> Inception d { version = size }
+  Rotation d -> Rotation d { version = size }
+  Interaction d -> Interaction d { version = size }
+  other -> other
+  where
+  -- digests and version strings always have the same length
+  size = mkVersion (more + byteLength (eventText event))
+
+resaidOnly :: Event -> Event
+resaidOnly = case _ of
   Inception d ->
     let
       self = d.prefix == d.digest

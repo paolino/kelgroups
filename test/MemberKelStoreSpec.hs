@@ -30,6 +30,7 @@ import Control.Concurrent.MVar
     )
 import Control.Exception (SomeException, bracket, catch, try)
 import Control.Monad (forM)
+import Data.Aeson (Value (..))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
@@ -137,7 +138,7 @@ withOpened path act =
 memberTable :: FilePath -> IO Text
 memberTable path =
     withKels path $ \_ ->
-        withConnection path tableNames >>= \ts -> case filter (/= "group_since") ts of
+        withConnection path tableNames >>= \ts -> case filter (`notElem` ["group_since", "waiting_since"]) ts of
             [t] -> pure t
             _ -> error ("expected one member KEL table, got " <> show ts)
 
@@ -454,7 +455,7 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                     changedRot =
                         mapRotation
                             ( \RotationData{..} ->
-                                RotationData{config = ["x"], ..}
+                                RotationData{anchors = [String "x"], ..}
                             )
                             (event rotSe)
                     -- breaks only the reveal: right p, s, SAID, own signatures
@@ -580,13 +581,20 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
             $ \path -> do
                 fresh <- withKels path $ \_ -> withConnection path dumpTables
                 fresh
-                    `shouldBe` [("group_since", []), ("member_kel_events", [])]
+                    `shouldBe` [ ("group_since", [])
+                               , ("member_kel_events", [])
+                               , ("waiting_since", [])
+                               ]
                 withDb $ \old -> do
                     withConnection old oldPathTables
                     before <- withConnection old dumpTables
                     opened <- withKels old $ \_ -> withConnection old dumpTables
                     after <- withConnection old dumpTables
-                    filter ((`notElem` ["group_since", "member_kel_events"]) . fst) opened
+                    filter
+                        ( (`notElem` ["group_since", "member_kel_events", "waiting_since"])
+                            . fst
+                        )
+                        opened
                         `shouldBe` before
                     after `shouldBe` opened
                     map fst after `shouldSatisfy` ("member_kel_events" `elem`)

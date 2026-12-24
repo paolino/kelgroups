@@ -60,6 +60,7 @@ import Test.Fixtures
   , interact
   , pubKey
   , resaid
+  , sizedAs
   , rotate
   , signIdx
   , signWith
@@ -158,7 +159,6 @@ nextRot id keys kt nxt = mkRotation
   , signingThreshold: kt
   , nextKeys: map commit nxt.pairs
   , nextThreshold: nxt.threshold
-  , config: []
   , anchors: []
   }
 
@@ -209,6 +209,13 @@ onKind f = case _ of
   Rotation d -> Rotation (f.rot d)
   Interaction d -> Interaction (f.ixn d)
   other -> other
+
+-- | An event after the inception, with these anchors.
+saying :: Array Json -> Event -> Event
+saying anchors = onKind { icp: identity, rot: _ { anchors = anchors }, ixn: _ { anchors = anchors } }
+
+memo :: String -> Json
+memo t = obj [ Tuple "memo" (fromString t) ]
 
 summary
   :: Either SyncRefusal ValidatedKel
@@ -318,6 +325,22 @@ checks =
                   }
               )
               "witnessesPresent"
+        , clause "an accented text is taken" extending \k -> do
+            tg <- genTarget k 1 1
+            let se = edited tg (saying [ memo "caffè ☕\n\t\"tè\"" ])
+            pure $ map kelTip (validateKel (Array.snoc tg.before se)) === Right (digestOf se)
+        , Array.concat $ [ fromNumber 0.01, obj [ Tuple "a" (fromNumber 2.5) ], memo "a\x000008b", memo "a\x00000cb" ] <#> \v ->
+            clause "a number not whole, a backspace or a form feed" extending \k -> do
+              tg <- genTarget k 1 1
+              pure $ refused tg (edited tg (saying [ v ])) "notAsKeriWrites"
+        , clause "configuration traits" [ Icp ] \k -> do
+            tg <- genTarget k 1 1
+            pure $ refused tg
+              (edited tg $ onKind { icp: _ { config = [ "EO" ] }, rot: identity, ixn: identity })
+              "notAsKeriWrites"
+        , clause "a declared size that is not its own" all3 \k -> do
+            tg <- genTarget k 1 1
+            pure $ refused tg (signWith tg.pairs (sizedAs 1 tg.event)) "notAsKeriWrites"
         , clause "foreign prefix" extending \k -> do
             tg <- genTarget k 1 1
             other <- genTarget Icp 1 1

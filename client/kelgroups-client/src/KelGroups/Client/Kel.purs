@@ -77,7 +77,7 @@ import Data.String as String
 import Data.String.CodeUnits (toCharArray)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import FFI.TextEncoder (encodeUtf8)
+import FFI.TextEncoder (byteLength, encodeUtf8)
 import FFI.TweetNaCl as NaCl
 import Foreign.Object (Object)
 import Foreign.Object as Object
@@ -275,7 +275,7 @@ inception c =
     , anchors: [ anchor (purposeAnchor c.purpose c.introduction) ]
     }
   versioned = blank
-    { version = mkVersion (String.length (eventText (Inception blank))) }
+    { version = mkVersion (byteLength (eventText (Inception blank))) }
   said = computeSaid (eventText (Inception versioned))
 
 -- | Validate a whole KEL, inception first.
@@ -327,6 +327,7 @@ host se = case se.event of
       (d.witnessThreshold == 0 && Array.null d.witnesses)
     unless (signaturesMeet d.keys d.signingThreshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
+    unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     pure $ ValidatedKel
       { prefix: d.prefix
       , events: [ se ]
@@ -365,6 +366,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
           && signaturesMeet d.keys k.nextThreshold msg se.signatures
       )
       $ refuse "invalidSignatures"
+    unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
       , tip = d.digest
@@ -380,6 +382,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
     extendsTip kel refuse d.prefix d.priorDigest d.sequenceNumber
     unless (signaturesMeet k.keys k.threshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
+    unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
       , tip = d.digest
@@ -418,6 +421,20 @@ establishment refuse keys kt next nt noWitnesses = do
   unless (kt >= 1 && kt <= Array.length keys && nt <= Array.length next)
     $ refuse "thresholdOutOfRange"
   unless noWitnesses $ refuse "witnessesPresent"
+
+-- | KERI programs write an event again from what they read in it, and refuse
+-- | it when the bytes differ. So its size is the one it declares, and its
+-- | anchors hold nothing that they write in another way: only whole numbers
+-- | of up to 4300 digits, and texts without a backspace or a form feed.
+asKeriWrites :: Event -> Boolean
+asKeriWrites e = case e of
+  Inception d -> sized d.version && Array.null d.config && plain d.anchors
+  Rotation d -> sized d.version && plain d.anchors
+  Interaction d -> sized d.version && plain d.anchors
+  Receipt _ -> false
+  where
+  sized version = version == mkVersion (byteLength (eventText e))
+  plain = Array.all (Exact.plain <<< anchorText)
 
 -- | The revealed keys are exactly the committed ones, in order.
 reveals :: Array String -> Array String -> Boolean
@@ -525,12 +542,12 @@ interaction c =
     , anchors: c.anchors
     }
   versioned = blank
-    { version = mkVersion (String.length (eventText (Interaction blank))) }
+    { version = mkVersion (byteLength (eventText (Interaction blank))) }
 
 -- | Decode the wire form of a signed event,
 -- | `{"event": <KERI event>, "signatures": [{"index": i, "signature": s}]}`,
 -- | accepting only the labels keri-hs serializes for each kind, `s` in
--- | canonical hexadecimal and the thresholds in canonical decimal.
+-- | canonical hexadecimal, and so the thresholds.
 decodeSignedEvent :: Exact -> Either String SignedEvent
 decodeSignedEvent json = do
   o <- object "signed event" json
@@ -557,7 +574,6 @@ decodeEvent json = do
     str k = field o k >>= string k
     strs k = field o k >>= array k >>= traverse (string k)
     hex k = str k >>= \v -> note (k <> ": not canonical hexadecimal") (canonicalHex v)
-    dec k = str k >>= \v -> note (k <> ": not canonical decimal") (canonicalDec v)
     anchorsOf = field o "a" >>= array "a" <#> map (fromString <<< exactRaw)
   case t of
     "icp" -> do
@@ -566,34 +582,33 @@ decodeEvent json = do
       digest <- str "d"
       prefix <- str "i"
       sequenceNumber <- hex "s"
-      signingThreshold <- dec "kt"
+      signingThreshold <- hex "kt"
       keys <- strs "k"
-      nextThreshold <- dec "nt"
+      nextThreshold <- hex "nt"
       nextKeys <- strs "n"
-      witnessThreshold <- dec "bt"
+      witnessThreshold <- hex "bt"
       witnesses <- strs "b"
       config <- strs "c"
       anchors <- anchorsOf
       pure $ Inception
         { version, digest, prefix, sequenceNumber, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnesses, config, anchors }
     "rot" -> do
-      exactKeys "rot" [ "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "ba", "br", "c", "a" ] o
+      exactKeys "rot" [ "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "br", "ba", "a" ] o
       version <- str "v"
       digest <- str "d"
       prefix <- str "i"
       sequenceNumber <- hex "s"
       priorDigest <- str "p"
-      signingThreshold <- dec "kt"
+      signingThreshold <- hex "kt"
       keys <- strs "k"
-      nextThreshold <- dec "nt"
+      nextThreshold <- hex "nt"
       nextKeys <- strs "n"
-      witnessThreshold <- dec "bt"
+      witnessThreshold <- hex "bt"
       witnessesRemoved <- strs "br"
       witnessesAdded <- strs "ba"
-      config <- strs "c"
       anchors <- anchorsOf
       pure $ Rotation
-        { version, digest, prefix, sequenceNumber, priorDigest, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnessesRemoved, witnessesAdded, config, anchors }
+        { version, digest, prefix, sequenceNumber, priorDigest, signingThreshold, keys, nextThreshold, nextKeys, witnessThreshold, witnessesRemoved, witnessesAdded, anchors }
     "ixn" -> do
       exactKeys "ixn" [ "v", "t", "d", "i", "s", "p", "a" ] o
       version <- str "v"
@@ -653,8 +668,3 @@ canonicalHex :: String -> Maybe Int
 canonicalHex t = do
   n <- Int.fromStringAs Int.hexadecimal t
   if n >= 0 && intToHex n == t then Just n else Nothing
-
-canonicalDec :: String -> Maybe Int
-canonicalDec t = do
-  n <- Int.fromString t
-  if n >= 0 && show n == t then Just n else Nothing

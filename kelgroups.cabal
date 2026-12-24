@@ -130,6 +130,7 @@ test-suite invariants
     ServerFixtures
     ServerIdentitySpec
     ServerRulesSpec
+    WaitingSpec
     VoteFixtures
     VoteGroupViewSpec
     VotePropertySpec
