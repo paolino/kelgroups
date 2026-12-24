@@ -32,12 +32,21 @@ asynchronous exception can split.
 
 The store is opened with the application's rules and a clock. The
 clock is read once for each admission; how far behind it a signed time
-may be is 'KelGroups.Group.clockSkew'. Reopening does not look at the
-clock.
+may be is 'KelGroups.Group.clockSkew'. Reopening looks at it only when
+an earlier version did not keep since when an identity waits.
+
+Anybody can make identities and have them hosted, so what is kept of
+those in no group is limited ('Waiting'): they are forgotten after some
+time, when the next event comes, and over a number of events no more is taken. Members do not
+notice: their identities, and those of who was ever in a group, are kept
+and take rotations as before.
 -}
 module KelGroups.Kel.Store
     ( MemberKels
     , openMemberKels
+    , openMemberKelsWith
+    , Waiting (..)
+    , publicWaiting
     , closeMemberKels
     , submitMemberEvent
     , lookupMemberKel
@@ -60,7 +69,7 @@ import Control.Concurrent.STM
     , writeTVar
     )
 import Control.Exception (bracketOnError, uninterruptibleMask_)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Data.Aeson (eitherDecodeStrict)
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Bifunctor (first)
@@ -69,6 +78,7 @@ import Data.Function (on)
 import Data.List (groupBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -79,6 +89,7 @@ import Database.SQLite.Simple
     , execute
     , execute_
     , open
+    , query
     , query_
     , withImmediateTransaction
     )
@@ -101,6 +112,7 @@ import KelGroups.Group
     , Hosted (..)
     , admit
     , chainGroup
+    , chainPeople
     , groupIndex
     , movedAway
     , rebuildChains
@@ -110,6 +122,7 @@ import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
     , host
+    , kelEvents
     , kelHome
     , kelPrefix
     , replayKel
@@ -138,6 +151,7 @@ data MemberKels s = MemberKels
     { mksConn :: Connection
     , mksLock :: MVar ()
     -- ^ Serializes submissions and admissions: decide, insert, publish
+    , mksWaiting :: Waiting
     , mksRules :: AppRules s
     , mksClock :: IO Integer
     -- ^ The current time in seconds
@@ -157,7 +171,37 @@ its genesis, or the application refuses one of them.
 -}
 openMemberKels
     :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
-openMemberKels rules clock path =
+openMemberKels = openMemberKelsWith publicWaiting
+
+-- | What is kept of identities that are in no group.
+data Waiting = Waiting
+    { waitingForGroup :: Int
+    -- ^ Events of those who wait to be added to one group that is here
+    , waitingElsewhere :: Int
+    {- ^ Events of all others: who has yet to found a group, or names one
+    that is not here
+    -}
+    , waitingSeconds :: Integer
+    -- ^ After this long an identity is forgotten
+    }
+
+-- | 200 events for each group, 2000 for all others, 30 days.
+publicWaiting :: Waiting
+publicWaiting =
+    Waiting
+        { waitingForGroup = 200
+        , waitingElsewhere = 2000
+        , waitingSeconds = 30 * 24 * 60 * 60
+        }
+
+-- | The same, with other limits.
+openMemberKelsWith
+    :: Waiting
+    -> AppRules s
+    -> IO Integer
+    -> FilePath
+    -> IO (MemberKels s)
+openMemberKelsWith waiting rules clock path =
     bracketOnError (open path) close $ \conn -> do
         execute_
             conn
@@ -174,6 +218,12 @@ openMemberKels rules clock path =
             "CREATE TABLE IF NOT EXISTS group_since \
             \( group_id TEXT PRIMARY KEY \
             \, address TEXT NOT NULL \
+            \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS waiting_since \
+            \( prefix TEXT PRIMARY KEY \
+            \, time INTEGER NOT NULL \
             \)"
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
@@ -199,12 +249,25 @@ openMemberKels rules clock path =
                             }
                         , apps
                         )
+        known <-
+            Set.fromList . map fromOnly
+                <$> query_ conn "SELECT prefix FROM waiting_since"
+        let hosted = fst state
+            unknown =
+                Map.withoutKeys
+                    (Map.filter (waits hosted) (hostedKels hosted))
+                    known
+        unless (Map.null unknown) $ do
+            now <- clock
+            withImmediateTransaction conn $
+                forM_ (Map.keys unknown) (arrived conn now)
         lock <- newMVar ()
         var <- newTVarIO state
         pure
             MemberKels
                 { mksConn = conn
                 , mksLock = lock
+                , mksWaiting = waiting
                 , mksRules = rules
                 , mksClock = clock
                 , mksState = var
@@ -232,31 +295,100 @@ closeMemberKels MemberKels{mksConn} = close mksConn
 {- | Submit an inception (hosted iff its prefix is not) or a
 rotation (appended iff its prefix is hosted); any other event is
 refused, and so is a rotation of an identity whose group is no longer
-here. A refusal stores nothing. No chain changes.
+here. A refusal stores nothing. No chain changes. An identity that is
+in no group finds room only within 'Waiting', and those who have waited too
+long are forgotten.
 -}
 submitMemberEvent
     :: MemberKels s
     -> SignedEvent
     -> IO (Either KelRefusal MemberKel)
-submitMemberEvent kels@MemberKels{mksLock, mksState} se =
+submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiting} se =
     withMVar mksLock $ \() -> do
-        (hosted, apps) <- readTVarIO mksState
+        (before, apps) <- readTVarIO mksState
+        now <- mksClock
+        old <-
+            Set.fromList . map fromOnly
+                <$> query
+                    mksConn
+                    "SELECT prefix FROM waiting_since WHERE time < ?"
+                    (Only (now - waitingSeconds mksWaiting))
+        let gone =
+                Map.keysSet
+                    (Map.filter (waits before) (hostedKels before `Map.restrictKeys` old))
+            hosted = before{hostedKels = hostedKels before `Map.withoutKeys` gone}
         case decide hosted se of
             Left r -> pure (Left r)
-            Right kel -> do
-                commit
-                    kels
-                    se
-                    ( hosted
-                        { hostedKels =
-                            Map.insert
-                                (kelPrefix kel)
-                                kel
-                                (hostedKels hosted)
-                        }
-                    , apps
-                    )
-                pure (Right kel)
+            Right kel
+                | hasRoom mksWaiting hosted kel -> do
+                    let state =
+                            hosted
+                                { hostedKels = Map.insert (kelPrefix kel) kel (hostedKels hosted)
+                                }
+                    commitWith (times now kel gone old) kels se (state, apps)
+                    pure (Right kel)
+                | otherwise -> pure (Left TooManyWaiting)
+  where
+    times now kel gone old conn = do
+        forM_ gone $ forget conn
+        forM_ old $
+            execute conn "DELETE FROM waiting_since WHERE prefix = ?" . Only
+        when (isInception (event se)) $ arrived conn now (kelPrefix kel)
+
+-- | Since when an identity waits.
+arrived :: Connection -> Integer -> Text -> IO ()
+arrived conn now pfx =
+    execute
+        conn
+        "INSERT OR REPLACE INTO waiting_since (prefix, time) VALUES (?, ?)"
+        (pfx, now)
+
+-- | Delete the history of an identity.
+forget :: Connection -> Text -> IO ()
+forget conn pfx = do
+    execute
+        conn
+        "DELETE FROM member_kel_events WHERE prefix = ?"
+        (Only pfx)
+    execute conn "DELETE FROM waiting_since WHERE prefix = ?" (Only pfx)
+
+-- | Whether an identity never was in its group, if there is one here.
+waits :: Hosted -> MemberKel -> Bool
+waits Hosted{hostedChains} = \kel ->
+    maybe
+        True
+        (Set.notMember (kelPrefix kel))
+        (Map.lookup (kelHome kel) people)
+  where
+    people = Map.map chainPeople hostedChains
+
+isInception :: Event -> Bool
+isInception = \case
+    Inception{} -> True
+    _ -> False
+
+{- | Whether there is room for one event more of this identity. There
+always is for who is or was in a group.
+-}
+hasRoom :: Waiting -> Hosted -> MemberKel -> Bool
+hasRoom Waiting{waitingForGroup, waitingElsewhere} hosted kel =
+    case Map.lookup (kelHome kel) (hostedChains hosted) of
+        Just chain ->
+            let people = chainPeople chain
+                waiting k =
+                    kelHome k == kelHome kel && Set.notMember (kelPrefix k) people
+            in  Set.member (kelPrefix kel) people
+                    || events waiting < waitingForGroup
+        Nothing ->
+            events (\k -> Map.notMember (kelHome k) (hostedChains hosted))
+                < waitingElsewhere
+  where
+    events which =
+        sum
+            [ length (kelEvents k)
+            | k <- Map.elems (hostedKels hosted)
+            , which k
+            ]
 
 {- | Admit a group action at the current time: appended to its signer's
 KEL and to its group's chain, or refused with nothing stored. The
@@ -322,11 +454,7 @@ startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how co
                 (Started{startedHosted, startedChain, startedDrops, startedAdds}, app) -> do
                     uninterruptibleMask_ $ do
                         withImmediateTransaction mksConn $ do
-                            forM_ startedDrops $
-                                execute
-                                    mksConn
-                                    "DELETE FROM member_kel_events WHERE prefix = ?"
-                                    . Only
+                            forM_ startedDrops (forget mksConn)
                             forM_ startedAdds (insertEvent mksConn)
                             execute
                                 mksConn
@@ -403,11 +531,22 @@ Called under the lock with a state decided from the published one.
 -}
 commit
     :: MemberKels s -> SignedEvent -> (Hosted, Map Text s) -> IO ()
-commit MemberKels{mksConn, mksState} se state =
+commit = commitWith (const (pure ()))
+
+-- | The same, with something else to store in the same transaction.
+commitWith
+    :: (Connection -> IO ())
+    -> MemberKels s
+    -> SignedEvent
+    -> (Hosted, Map Text s)
+    -> IO ()
+commitWith more MemberKels{mksConn, mksState} se state =
     -- commit and publish are one step: no asynchronous
     -- exception may leave the row on disk but not in memory
     uninterruptibleMask_ $ do
-        insertEvent mksConn se
+        withImmediateTransaction mksConn $ do
+            more mksConn
+            insertEvent mksConn se
         atomically $ writeTVar mksState state
 
 insertEvent :: Connection -> SignedEvent -> IO ()

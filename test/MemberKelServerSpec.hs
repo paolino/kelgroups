@@ -683,7 +683,10 @@ removedSpec = do
             fresh <- withDb $ \db ->
                 withServerExeOn db $ \_ -> withConnection db dumpTables
             fresh
-                `shouldBe` [("group_since", []), ("member_kel_events", [])]
+                `shouldBe` [ ("group_since", [])
+                           , ("member_kel_events", [])
+                           , ("waiting_since", [])
+                           ]
             withDb $ \db -> do
                 withConnection db oldPathTables
                 before <- withConnection db dumpTables
@@ -692,5 +695,9 @@ removedSpec = do
                     postKelTo mgr port (firstEvent ch)
                 after <- withConnection db dumpTables
                 served `shouldBe` 200
-                filter ((`notElem` ["group_since", "member_kel_events"]) . fst) after
+                filter
+                    ( (`notElem` ["group_since", "member_kel_events", "waiting_since"])
+                        . fst
+                    )
+                    after
                     `shouldBe` before

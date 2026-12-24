@@ -90,6 +90,7 @@ module KelGroups.Group
     , Chain
     , chainActions
     , chainGroup
+    , chainPeople
     , head
     , roster
 
@@ -1034,13 +1035,15 @@ groupIndex kels chain =
         { indexHead = head chain
         , indexKels =
             [ (pfx, Kel.tip kel)
-            | pfx <- Set.toAscList prefixes
+            | pfx <- Set.toAscList (chainPeople chain)
             , Just kel <- [Map.lookup pfx kels]
             ]
         }
+
+-- | Everyone who is or was in the group of a chain.
+chainPeople :: Chain -> Set Text
+chainPeople = Set.fromList . concatMap involved . chainActions
   where
-    prefixes =
-        Set.fromList (concatMap involved (chainActions chain))
     involved a = case payload a of
         Add x -> [signer a, x]
         _ -> [signer a]
