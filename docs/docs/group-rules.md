@@ -1,0 +1,164 @@
+# Group rules
+
+## Who this is for
+
+You belong to a kelgroups group, or you build an application on one, and you
+want to know who can change the group and what happens when people stop
+answering. A group must not stall: if the only admin disappears, or half the
+admins do, the people who are still there can carry on, and someone who was
+merely away gets a chance to object.
+
+| You are | You want to | What you do | What you see when it is refused |
+|---|---|---|---|
+| A member | stay counted | sign anything, or a plain sign of presence, within the silence period | a time the server does not accept: sign again |
+| An admin | bring someone in | add their identity | their member KEL is not hosted, or they are a member already |
+| An admin | remove someone, grant or revoke the admin role, change the settings | propose it, then other admins approve | you may not approve your own proposal while another admin is present |
+| A member whose admins are all silent | get an admin again | propose electing a present member, then members approve | an admin is present, so there is no election |
+| An admin who was away | be counted before a decision is made without you | sign before its deadline; it is cancelled if that costs it its majority | after the deadline it has happened |
+| Any member | leave | sign a leave | you are the last admin and others remain |
+
+## Settings
+
+The founder chooses them at creation and they change only by vote. There are
+no defaults.
+
+| Setting | Meaning |
+|---|---|
+| `silence` | seconds a member stays present after their last sign of presence |
+| `wait` | seconds a decision waits when it lacks a majority of all admins |
+| `threshold` | approvals an application question needs: at least `num/den` of the voters, or more than `num/den` of them |
+
+`silence` and `wait` must both exceed 300 seconds, the age the server accepts
+for a signed time. A threshold must ask for at least one approval and at most
+all of them.
+
+## Time
+
+Every action carries the time it was signed, in seconds. The server accepts it
+only if it is not before the group's last action, not after the server's clock,
+and at most 300 seconds old.
+
+The group is computed only when an action is recorded. Before the action counts,
+every silence and every deadline that fell up to its time is applied, in order,
+silence first when both fall at once. Nothing is decided while nobody acts.
+
+## Present and silent
+
+A member is present after signing an action, after being added and after being
+made admin. More than `silence` seconds later they are silent, until they sign
+again. Silent members keep their place and their role. Their approvals are
+dropped, and they are not counted among those present. A shorter `silence` can
+make members silent as soon as it takes effect; a longer one brings nobody back.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Present : added by an admin
+    Present --> Silent : silence period passes
+    Silent --> Present : signs any action
+    Present --> Gone : leaves or is removed
+    Silent --> Gone : is removed
+    Gone --> [*]
+```
+
+A member is present or silent, and either can end with them out of the group.
+
+## Changes one person makes alone
+
+| Action | Who | Condition |
+|---|---|---|
+| add a member | an admin | the identity's KEL is hosted and it is not a member |
+| leave | the member | not the last admin while others remain |
+| sign of presence | the member | none |
+
+## Changes that are voted
+
+Removing a member, granting the admin role, revoking it and changing the
+settings are proposals. An admin proposes and other admins approve. The proposer
+approves in a separate action, and only when no other admin is there to do it.
+The identifier of a proposal is the digest of the action that opened it.
+
+A majority is half, rounded up: 1 of 1 or 2, 2 of 3 or 4, 3 of 5.
+
+- With the approvals of a majority of **all** admins, the change takes effect at
+  once.
+- With the approvals of a majority of the admins **present**, it waits. Its
+  deadline is the action's time plus 300 seconds plus `wait`.
+- The deadline is fixed when the wait starts. If a later action finds that the
+  majority of those present is gone, the wait is cancelled.
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> Open : proposed
+    Open --> Done : majority of all admins
+    Open --> Waiting : majority of present admins
+    Waiting --> Open : that majority is lost
+    Waiting --> Done : deadline passes
+    Waiting --> Done : majority of all admins
+    Open --> Dropped : proposer loses standing
+    Waiting --> Dropped : proposer loses standing
+    Done --> [*]
+    Dropped --> [*]
+```
+
+A proposal is open, waiting on a deadline, done or dropped.
+
+**An open proposal is judged against the admins the group has at that moment.**
+A removal that had one approval of five admins has a majority once only two
+admins are left, and then takes effect. Waiting or not, a removal of you that is
+still open can pass.
+
+An approval is dropped when its signer goes silent, leaves, is removed or loses
+the admin role, and does not come back with them. A proposal is dropped when its
+proposer is no longer an admin. A change that no longer makes sense when it would
+take effect, such as removing someone already gone, does nothing.
+
+## When no admin is present
+
+The members present may elect one of themselves. Any member proposes a present
+member, members approve, and a majority of the members present starts the wait.
+An election always waits. **Any signature of any admin cancels it.**
+
+```mermaid
+sequenceDiagram
+    participant B as Bob, a member
+    participant S as Server
+    Note over S: Alice, the only admin, has been silent too long
+    B->>S: propose electing Bob
+    B->>S: approve, as the only member present
+    S-->>B: waiting, with a deadline
+    B->>S: sign of presence before falling silent
+    B->>S: any action after the deadline
+    S-->>B: Bob is an admin
+    B->>S: propose removing Alice, then approve
+    B->>S: sign of presence after the new deadline
+    S-->>B: Alice is removed
+```
+
+A member who is alone repairs the group like this. They sign often enough to
+stay present until each deadline, because a silent proposer's approval is
+dropped. This works for a member with no removal of them open.
+
+## Limits
+
+- There is no upper limit on `silence`. A group can vote itself a period of
+  years, and then a lost admin is counted for years.
+- With two admins who are both present, removing one needs that admin's own
+  approval. With three, removing one needs the approval of both others, the
+  target included.
+- The server's clock decides which signed times are acceptable.
+- A removal already waiting stops only if its majority is lost. Signing
+  restores you to the count; it does not by itself cancel a removal that still
+  has its majority.
+
+## The application
+
+An application keeps its own state beside the group. It is told, in order, every
+change to the members: who was added, removed, granted or revoked, who went
+silent, who came back and when the settings changed. It cannot refuse any of
+those. It judges only the actions that carry its own data, and an action it
+refuses is not stored.
+
+In the built-in vote state, the ballots of silent admins are not counted until
+they return.

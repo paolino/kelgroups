@@ -6,10 +6,12 @@ questions before any mechanism is named: what the server can and cannot do to
 you, what exactly you sign when you act in a group, and what happens to your
 place in the group when a key is stolen or lost.
 
-> **Status.** This is the accepted design, settled on 2026-10-01. It is a
-> design only: nothing on this page is implemented yet. Where other pages of
-> this site describe a server identity, a bootstrap mode or admin voting, this
-> page supersedes them.
+> **Status.** The design of signing, admission and identity was settled on
+> 2026-10-01 and is what the server does, except that reads are not yet
+> restricted to current members. Who may change a group is described in
+> [Group rules](group-rules.md). Where other pages of this site describe a
+> server identity, a bootstrap mode or a server that writes outcomes, this page
+> supersedes them.
 
 ## What you get
 
@@ -19,7 +21,7 @@ place in the group when a key is stolen or lost.
 | A member | trust what the server shows | forgery, reordering and a missing interior action are detectable from member signatures alone | a gap in the chain: you refuse to sign until it is resolved |
 | A member whose current key is stolen | stop the thief | you rotate with your separately backed-up next key | the thief's actions admitted before your rotation stay in history |
 | A member who lost both keys | come back | an admin adds your new identity | the old identity is gone; the server cannot recover it |
-| An admin | manage who belongs | add and remove members, grant and revoke admin | the last admin cannot leave or drop its own admin unless another admin exists or it is the sole member |
+| An admin | manage who belongs | add members; remove members and grant or revoke admin by majority | a change that would leave members and no admin is refused |
 | Someone running a host | run the server | store member KELs and admit actions one at a time | the server has no identity of its own and signs nothing |
 
 ## Trust
@@ -62,7 +64,8 @@ The member signs:
 |---|---|
 | group id | the self-addressing digest (SAID) of the group's genesis action |
 | KERI `p` | the digest of the member's previous event in its own KEL |
-| payload | opaque to the core, except the core membership actions |
+| time | when the action was signed, in seconds |
+| payload | opaque to the core, except the core group actions |
 | `prev` | the digest of the last admitted group action, from any member; none at genesis |
 
 `p` and `prev` are two different links. `p` keeps a member's own KEL
@@ -113,8 +116,12 @@ The server admits a group action if and only if:
 - the signature is valid;
 - `p` is the member's KEL tip;
 - `prev` is the current group head;
-- the signer is a current member, or the action is the genesis;
-- the core membership rules hold.
+- the signed time is not before the group's last action, not ahead of the
+  server's clock and at most 300 seconds old;
+- the signer is a member once what was due by that time has happened, or the
+  action is the genesis;
+- the [group rules](group-rules.md) allow the action, and the application does
+  not refuse its own data.
 
 Admission appends the action to the member's KEL and advances the group head
 in one atomic step. Otherwise nothing is stored. A refused event is void, so
@@ -191,22 +198,17 @@ stateDiagram-v2
 
 ## Membership
 
-Membership is the only meaning the core gives to a payload; every other payload
-is opaque to it and is given meaning by applications.
+Membership is the meaning the core gives to its own payloads; application data
+is opaque to it. The rules are in [Group rules](group-rules.md). In short:
 
-| Action | Who may issue it |
-|---|---|
-| add member | an admin |
-| remove member | an admin |
-| grant admin | an admin |
-| revoke admin | an admin |
-| leave | any member, for itself |
-
-- The creator is the initial sole admin.
-- The last admin cannot leave or drop its own admin unless another admin exists
-  or it is the sole member.
-- A new member's KEL is hosted before the action that adds it.
-- A removed member's past actions stay valid; its later ones are refused.
+- the creator is the initial sole admin;
+- an admin adds a member alone, and a member leaves alone;
+- removing a member, granting or revoking admin and changing the settings are
+  decided by a majority of admins, or of the admins present after a wait;
+- with no admin present, the members present can elect one;
+- a group with members always has an admin;
+- a new member's KEL is hosted before the action that adds it;
+- a removed member's past actions stay valid; its later ones are refused.
 
 ```mermaid
 stateDiagram-v2
@@ -215,11 +217,11 @@ stateDiagram-v2
     note right of Hosted : the creator enters by its genesis action, as the sole admin
     state InGroup {
         [*] --> Member
-        Member --> Admin : an admin grants admin
-        Admin --> Member : an admin revokes admin, own revocation under the last-admin guard
+        Member --> Admin : granted or elected
+        Admin --> Member : revoked
     }
-    InGroup --> Removed : an admin removes it, past actions stay valid
-    InGroup --> Left : its own leave action, last-admin guard applies
+    InGroup --> Removed : removal decided, past actions stay valid
+    InGroup --> Left : its own leave action
     Removed --> [*]
     Left --> [*]
 ```
@@ -262,6 +264,8 @@ sequenceDiagram
 | How `prev` refers to an action | a digest only | a member, KEL position and digest triple | every member holds the full validated KEL set, so the lookup is local |
 | Forks and withheld events | written trust assumptions | a detection mechanism in the initial design | detection is left for later; comparing head digests must then need no change to the signed format |
 | Where membership lives | in the core | left to applications | the server admits, and replay counts, only actions from current members |
+| What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
+| When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
 | Moving to another host | out of band | a host-move action in the protocol | every member already holds the full KEL set; no host identity is in the signed bytes |
 
 ## Open
