@@ -259,11 +259,11 @@ challenge and signing in are open to anybody.
 An admin reads nothing of somebody before adding them: adding needs only that
 their identity is hosted here.
 
-**Leaving.** Once your leave is admitted you can no longer read the group, so a
-client confirms it from your own history, which you can always read, and then
-lets the group go. It does so whatever becomes of the answer on its way, lost
-or replaced by a gateway's error; only the server's own refusal says without
-looking that you have not left.
+**Leaving.** Once your leave is admitted you can no longer read the group, but
+you can always read your own history. So a client takes the server's admission
+for a yes, and after anything else, a refusal included, looks there: the leave
+is in it, you have left; it is not, you have not; it cannot be read, the client
+says it does not know. Then it lets the group go.
 
 ### What a fellow member can see of you
 

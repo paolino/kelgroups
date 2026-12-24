@@ -53,6 +53,11 @@ snIn p gv = case Map.lookup p (viewRecord gv).kels of
 chainHas :: String -> GroupView -> Boolean
 chainHas d gv = Array.any (\a -> a.digest == d) (viewRecord gv).chain
 
+headOfAdmission :: Submission -> String
+headOfAdmission = case _ of
+  Admitted a -> a.head
+  _ -> ""
+
 lastOf :: GroupView -> String
 lastOf gv = case Array.last (viewRecord gv).chain of
   Just a -> a.digest
@@ -143,8 +148,8 @@ checks =
                 next = signAction sa testTime view (App (fromString "next"))
               v1 <- sync tr w.group (Just view)
               pure
-                [ Tuple "unanswered after three identical attempts"
-                    (Tuple r (Tuple (Array.length calls.posts) (Array.length (Array.nub calls.posts))) === Tuple (Right Unanswered) (Tuple 3 1))
+                [ Tuple "admitted, as its own history says, after three identical attempts"
+                    (Tuple (map headOfAdmission r) (Tuple (Array.length calls.posts) (Array.length (Array.nub calls.posts))) === Tuple (Right lost) (Tuple 3 1))
                 , Tuple "the next signature's p is the validated tip"
                     (map priorOf next === Right (tipOf t.a view))
                 , Tuple "a sync that sees it makes it history"

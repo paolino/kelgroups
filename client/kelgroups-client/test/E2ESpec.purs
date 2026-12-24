@@ -26,7 +26,7 @@ import KelGroups.Client.Api (httpTransport, systemClock)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
 import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
-import KelGroups.Client.Sync (Departure(..), Submission(..), Transport, act, leave, sync)
+import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
@@ -282,9 +282,10 @@ checks base =
           vb <- sync http t.world.group Nothing >>= viewOf
           sa <- signer t.a t.world
           sb <- signer t.b t.world
+          own <- asReader base t.b t.world
           ra <- act systemClock http sa va (App (fromString "a wins"))
           calls <- newCalls
-          rb <- act systemClock (recording calls http) sb vb (App (fromString "b re-signs"))
+          rb <- act systemClock (recording calls own) sb vb (App (fromString "b re-signs"))
           sent <- posts calls
           fetched <- kelCalls calls
           one <- sync http t.world.group Nothing >>= viewOf
@@ -357,8 +358,8 @@ checks base =
                 (Tuple (map priorOf next0) (occurrences d1 v0) === Tuple (Right (tipOf t.a v0)) 0)
             , Tuple "a sync that sees it makes it history"
                 (Tuple (tipOf t.a v1) (occurrences d1 v1) === Tuple d1 1)
-            , Tuple "after lost answers: unanswered, the next p is the validated tip"
-                (Tuple r2 (map priorOf next1) === Tuple (Right Unanswered) (Right d1))
+            , Tuple "after lost answers: admitted as its history says, the next p is the validated tip"
+                (Tuple (map admittedHead r2) (map priorOf next1) === Tuple (Right d2) (Right d1))
             , Tuple "a sync that sees the lost one makes it history"
                 (Tuple (tipOf t.a v2) (occurrences d2 v2) === Tuple d2 1)
             ]
@@ -398,27 +399,31 @@ checks base =
           view <- sync tb t.world.group Nothing >>= viewOf
           sb <- signer t.b t.world
           lose <- liftEffect (Ref.new 3)
-          r <- leave systemClock (losing lose tb) sb view
+          r <- act systemClock (losing lose tb) sb view Leave
           after <- sync tb t.world.group (Just view)
           pure
-            [ Tuple "confirmed gone" (departed r === true)
+            [ Tuple "confirmed gone" (map isAdmitted r === Right true)
             , Tuple "and reads no more" (statusOf after === 403)
             ]
-      , effectful "a leave a gateway answers for, after the server took it" do
+      , effectful "a leave taken, and refused on the way back" do
           t <- serverTeam base
           ta <- asReader base t.a t.world
           tb <- asReader base t.b t.world
           view <- sync tb t.world.group Nothing >>= viewOf
           sb <- signer t.b t.world
-          let gateway = tb { postAction = \body -> tb.postAction body $> { status: 502, body: "" } }
-          r <- leave systemClock gateway sb view
+          let
+            gateway = tb
+              { postAction = \body -> tb.postAction body $>
+                  { status: 403, body: "{\"error\":\"notAMember\",\"detail\":\"refused\"}" }
+              }
+          r <- act systemClock gateway sb view Leave
           others <- sync ta t.world.group Nothing >>= viewOf
           let
             left = case r of
-              Right (Departed d) -> occurrences d.digest others
+              Right (Admitted a) -> occurrences a.head others
               _ -> 0
           pure
-            [ Tuple "confirmed gone" (departed r === true)
+            [ Tuple "confirmed gone" (map isAdmitted r === Right true)
             , Tuple "the other member has the same leave, once" (left === 1)
             , Tuple "and the group without them" (isMember t.b others === false)
             ]
@@ -453,11 +458,6 @@ bothViews a b = case a, b of
 isMember :: String -> GroupView -> Boolean
 isMember p gv = case (viewRecord gv).roster of
   Roster r -> Array.elem p r.members
-
-departed :: Either SyncRefusal Departure -> Boolean
-departed = case _ of
-  Right (Departed _) -> true
-  _ -> false
 
 admittedHead :: Submission -> String
 admittedHead = case _ of

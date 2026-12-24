@@ -299,7 +299,7 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Kel` | The wire form of a signed event and the KERI rule of `KelGroups.Kel` (`validateKel`, `extendKel`) |
 | `KelGroups.Client.Rules` | The group rules (`admit`, `step`, `advance`, `membershipOk`) |
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |
-| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `leave` |
+| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `taken` |
 | `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
 | `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
@@ -312,8 +312,7 @@ signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal Sig
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
 submit :: Transport -> SignedEvent -> Aff Submission
 act :: Effect Number -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
-leave :: Effect BigInt -> Transport -> Signer -> GroupView -> Aff (Either SyncRefusal Departure)
-leftGroup :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
+taken :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
 newReader :: String -> Signer -> Effect Reader
 readerGet :: Reader -> String -> Aff { status :: Int, body :: String }
 httpTransport :: Reader -> Transport
@@ -358,18 +357,26 @@ anchor extends the view head (`prev`), at the given time or the group's last one
 with the signer's key at its index among the current keys;
 a signer whose KEL is not in the view, or whose key is not current, signs nothing (`NotSigner`).
 `submit` posts it and, when no answer arrives, resends the identical bytes (three attempts in all);
-only the server's own answer settles it, the admission or a refusal (400, 403, 404, 409 or 422
-with both `error` and `detail`): anything else, a gateway's error among them, leaves it `Unanswered`;
 the server answers an identical resend as its admission, so the action lands once. `act` signs,
 submits and, on a 409 `prevNotHead` or `notTipSuccessor`, refreshes, re-validates and signs again
 against the new head and tip (five rounds at most); any refusal of the refresh stops it with nothing
 more sent. An answer changes nothing locally: an own action becomes history (usable as `p`, counted
 in the view) only once a later sync sees it in the server's KEL and on the chain.
 
-**Leaving.** `leave` signs and submits the leave. Unless the server itself refused it, it then reads
-the leaver's own history, which stays theirs after they are out: `Departed` when it holds the leave,
-its answers lost or replaced on the way included, `NotLeft` when it does not, `Unconfirmed` when it
-could not be read (`leftGroup` asks again). After `Departed` the caller lets the group go.
+**What became of an action.** Only the server's admission of the action (a 200 naming its digest) is
+believed as it stands. After anything else, a refusal included, `submit` reads the signer's own
+history, so the transport must read as the signer:
+
+| `Submission` | When |
+|---|---|
+| `Admitted {group, head, prefix, sn}` | the server admitted it, or the history holds it |
+| `Refused {status, error}` | the history does not hold it; this came back, from the server or on the way |
+| `Unanswered` | the history does not hold it; nothing came back |
+| `Unknown {digest, why}` | the history could not be read; `taken` asks again |
+
+**Leaving** is an action like any other. Once out, a member reads the group no more, but their own
+history stays theirs, so an `Admitted` leave is known whatever happened to the answer; the caller
+then lets the group go.
 
 | `SyncRefusal` | When |
 |---|---|
@@ -469,7 +476,7 @@ answer after the server received the request.
 | `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` and `INV-44-READ/e2e` (who reads a group) against the real server |
 | `JwkSpec` | Key export and import as JWK |
 | `ReaderSpec` | `INV-44-SIGNIN/unit`: what a reader signs, and when it signs in again |
-| `LeaveSpec` | `INV-44-LEAVE/unit`: a leave confirmed from the leaver's own history |
+| `SubmitSpec` | `INV-44-OUTCOME/unit`: what became of a posted action, whatever came back |
 
 ## CI
 
