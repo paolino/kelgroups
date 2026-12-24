@@ -75,8 +75,8 @@ A member is present or silent, and either can end with them out of the group.
 
 ## Changes that are voted
 
-Removing a member, granting the admin role, revoking it and changing the
-settings are proposals. An admin proposes and other admins approve. The proposer
+Removing a member, granting the admin role, revoking it, changing the settings
+and [moving the group](moving-a-group.md) to another server are proposals. An admin proposes and other admins approve. The proposer
 approves in a separate action, and only when no other admin is there to do it.
 The identifier of a proposal is the digest of the action that opened it.
 
@@ -141,6 +141,10 @@ stateDiagram-v2
 ```
 
 A proposal is open, waiting on a deadline, done or dropped.
+
+A move that is done closes the group on the server it leaves: nothing more is
+recorded there, a leave included, until the group is
+[started there again](moving-a-group.md).
 
 **An open proposal is judged against the admins the group has at that moment.**
 A removal of a plain member that had one approval of five admins has a majority

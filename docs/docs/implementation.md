@@ -22,6 +22,26 @@
 
 ## Library Modules
 
+```mermaid
+flowchart TB
+    subgraph main["On the server"]
+        W["Server: HTTP,<br/>who reads what"]
+        S["Kel.Store:<br/>admission, database"]
+    end
+    subgraph pure["kelgroups:pure"]
+        R["Replay, Copy"]
+        G["Kel: histories<br/>Group: rules"]
+    end
+    X["your application"]
+    W --> S
+    S --> R
+    R --> G
+    R -->|"asks"| X
+```
+
+`kelgroups:pure` needs no database and no web server. Your application judges its own data
+and is told every change to the members.
+
 | Module | Library | Role |
 |---|---|---|
 | `KelGroups.Kel` | pure | Member KELs and the KERI rule on append (`host`, `rotate`, `tip`) |
@@ -31,6 +51,8 @@
 | `KelGroups.App` | pure | What an application plugs in |
 | `KelGroups.Replay` | pure | A group and its application state from member KELs |
 | `KelGroups.ReadProof` | pure | What a reader signs to sign in |
+| `KelGroups.Address` | pure | The address of a server, in its only spelling |
+| `KelGroups.Copy` | pure | A whole group in one value, and what a server makes of one |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
 | `KelGroups.Kel.Store` | main | The database file: member KELs, re-checked on open; action admission |
 | `KelGroups.Access` | main | Challenges and sessions of readers, in memory |
@@ -39,8 +61,8 @@
 
 ### Server
 
-`kelApp access kels fallback` routes `POST /kel`, `POST /actions` and the [reading](#reading) routes
-(below). An unmatched GET or
+`kelApp access kels fallback` routes `POST /kel`, `POST /actions`, `POST /groups` (a group
+[moved here](moving-a-group.md)) and the [reading](#reading) routes (below). An unmatched GET or
 HEAD goes to an optional fallback application; any other unmatched request answers 404. The
 removed group path (`POST /events`, `GET /events`, `GET /condition`, `GET /stream`, `GET /info`,
 the `?key=` guard) answers 404.
@@ -466,7 +488,7 @@ Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
 (`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), and the scenarios the rules are
-checked against (`Example`), which `lake build` evaluates. The Haskell suite runs the group
+checked against (`Example`, `PlaceExample`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
 `lake build` also checks the proofs, and `Axioms` fails the build if one of the theorems it lists
@@ -521,6 +543,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
 | `ServerIdentitySpec` | The server holds no key |
+| `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |
 | `ReadAccessServerSpec` | Who reads what, signing in, the bounds, and the names `kelgroups-server` answers to |
 
@@ -563,6 +586,8 @@ answer after the server received the request.
 | `lean` | `cd lean && lake build` |
 | `build-client` | `cd client && npm install && spago build` |
 | `bundle-client` | build + bundle PureScript client |
+| `format-client` | `purs-tidy` over the client packages |
+| `lint-client` | `spago build` of the client packages |
 | `test-client` | `cd client && spago test -p kelgroups-client` (unit checks) |
 | `e2e-client` | build and start `kelgroups-server` on a fresh database and a free port (or `$E2E_CLIENT_PORT`), check the socket on that port belongs to it, run the end-to-end suite against it, stop it |
 | `e2e-client-against <url>` | run the end-to-end suite against a server at `<url>`; an empty `<url>` fails |

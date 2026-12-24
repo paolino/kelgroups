@@ -235,8 +235,8 @@ is opaque to it. The rules are in [Group rules](group-rules.md). In short:
 
 - the creator is the initial sole admin;
 - an admin adds a member alone, and a member leaves alone;
-- removing a member, granting or revoking admin and changing the settings are
-  decided by a majority of admins, or of the admins present after a wait; among
+- removing a member, granting or revoking admin, changing the settings and
+  moving the group to another server are decided by a majority of admins, or of the admins present after a wait; among
   three or more admins, the one concerned by a removal does not vote on it;
 - with no admin present, the members present can elect one;
 - a group with members always has an admin;
@@ -374,7 +374,9 @@ the line and used until it ends.
 ## Out of scope
 
 - **Multi-signature (k-of-n) actions.**
-- **The Reactivegas extension** comes after the base foundation works.
+- **Application rules**, such as those of
+  [Reactivegas](https://github.com/paolino/reactivegas): they are built on this
+  library, outside this repository.
 
 ## Decisions
 

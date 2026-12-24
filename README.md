@@ -24,6 +24,9 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 - **Voted changes** — removing a member, the admin role and the settings are
   decided by majority; a majority of those present decides after a wait. Among
   three or more admins, the one concerned by a removal does not vote on it
+- **Moving a group** — the admins vote the group to another server, where its
+  members start it again from a copy that the server checks signature by
+  signature ([how](https://paolino.github.io/kelgroups/moving-a-group/))
 - **Elections** — with no admin present, the members present can elect one
 - **No server identity** — the server holds no key; every action is signed
   by a member
@@ -50,9 +53,10 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
 ## Documentation
 
 - [Group rules](https://paolino.github.io/kelgroups/group-rules/)
+- [Moving a group](https://paolino.github.io/kelgroups/moving-a-group/)
 - [Security design](https://paolino.github.io/kelgroups/security-design/)
 - [Implementation](https://paolino.github.io/kelgroups/implementation/)
-- [Roadmap](https://paolino.github.io/kelgroups/roadmap/)
+- [Old roadmap](https://paolino.github.io/kelgroups/roadmap/), kept as history
 
 ## Quick start
 

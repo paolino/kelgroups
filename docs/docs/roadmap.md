@@ -1,8 +1,11 @@
 # Roadmap
 
-> Written before the current group rules. What it says about admin voting and
-> thresholds is history; [Group rules](group-rules.md) describes what the server
-> does.
+> **History: nothing on this page describes the software as it is.** It was written for an
+> earlier design, with a server identity, outcome and voting logs, and admins known by bare
+> keys. The server now holds no key, each member has their own log, and admins vote in the
+> group's one history. Read [Group rules](group-rules.md),
+> [Security design](security-design.md) and [Implementation](implementation.md) instead. The
+> Lean files it names are no longer in the repository.
 
 This document maps kelgroups concepts to [KERI](https://keri.one) concepts,
 tracks the gaps between the current implementation and full KERI compliance,
@@ -215,9 +218,9 @@ instead, any client with the L2 data can prove the server lied.
 ### Invariants
 
 Formalized in Lean 4: predicate definitions in
-[`lean/KelGroups/KEL.lean`](https://github.com/paolino/kelgroups/blob/main/lean/KelGroups/KEL.lean),
+`lean/KelGroups/KEL.lean`,
 proofs in
-[`lean/KelGroups/KELInvariants.lean`](https://github.com/paolino/kelgroups/blob/main/lean/KelGroups/KELInvariants.lean).
+`lean/KelGroups/KELInvariants.lean`.
 
 1. **L1 is append-only and hash-chained** (`hashChainValid`). Every
    non-inception event has `priorDigest.isSome` and its sequence
@@ -292,9 +295,9 @@ proofs in
 The invariants above are static predicates. To prove the system
 *maintains* them, each operation is modeled as a transition function
 with preservation theorems. Definitions in
-[`lean/KelGroups/KEL.lean`](https://github.com/paolino/kelgroups/blob/main/lean/KelGroups/KEL.lean),
+`lean/KelGroups/KEL.lean`,
 proofs in
-[`lean/KelGroups/KELInvariants.lean`](https://github.com/paolino/kelgroups/blob/main/lean/KelGroups/KELInvariants.lean).
+`lean/KelGroups/KELInvariants.lean`.
 
 **L2 transitions (per-proposal voting chain):**
 
