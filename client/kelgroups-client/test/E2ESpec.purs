@@ -24,7 +24,7 @@ import Effect.Ref as Ref
 import FFI.Fetch as Fetch
 import KelGroups.Client.Api (httpTransport, systemClock)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Signer, signAction, viewRecord)
+import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
 import KelGroups.Client.Sync (Departure(..), Submission(..), Transport, act, leave, sync)
 import Keri.Event (Event(..), eventDigest)
@@ -404,6 +404,24 @@ checks base =
             [ Tuple "confirmed gone" (departed r === true)
             , Tuple "and reads no more" (statusOf after === 403)
             ]
+      , effectful "a leave a gateway answers for, after the server took it" do
+          t <- serverTeam base
+          ta <- asReader base t.a t.world
+          tb <- asReader base t.b t.world
+          view <- sync tb t.world.group Nothing >>= viewOf
+          sb <- signer t.b t.world
+          let gateway = tb { postAction = \body -> tb.postAction body $> { status: 502, body: "" } }
+          r <- leave systemClock gateway sb view
+          others <- sync ta t.world.group Nothing >>= viewOf
+          let
+            left = case r of
+              Right (Departed d) -> occurrences d.digest others
+              _ -> 0
+          pure
+            [ Tuple "confirmed gone" (departed r === true)
+            , Tuple "the other member has the same leave, once" (left === 1)
+            , Tuple "and the group without them" (isMember t.b others === false)
+            ]
       , effectful "a replaced key" do
           t <- serverTeam base
           old <- asReader base t.b t.world
@@ -431,6 +449,10 @@ bothViews :: Either SyncRefusal GroupView -> Either SyncRefusal GroupView -> Res
 bothViews a b = case a, b of
   Right x, Right y -> x === y
   _, _ -> Failed ("no view: " <> show (map (const unit) a) <> " " <> show (map (const unit) b))
+
+isMember :: String -> GroupView -> Boolean
+isMember p gv = case (viewRecord gv).roster of
+  Roster r -> Array.elem p r.members
 
 departed :: Either SyncRefusal Departure -> Boolean
 departed = case _ of

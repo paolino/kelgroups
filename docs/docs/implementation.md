@@ -358,16 +358,18 @@ anchor extends the view head (`prev`), at the given time or the group's last one
 with the signer's key at its index among the current keys;
 a signer whose KEL is not in the view, or whose key is not current, signs nothing (`NotSigner`).
 `submit` posts it and, when no answer arrives, resends the identical bytes (three attempts in all);
+only the server's own answer settles it, the admission or a refusal (400, 403, 404, 409 or 422
+with both `error` and `detail`): anything else, a gateway's error among them, leaves it `Unanswered`;
 the server answers an identical resend as its admission, so the action lands once. `act` signs,
 submits and, on a 409 `prevNotHead` or `notTipSuccessor`, refreshes, re-validates and signs again
 against the new head and tip (five rounds at most); any refusal of the refresh stops it with nothing
 more sent. An answer changes nothing locally: an own action becomes history (usable as `p`, counted
 in the view) only once a later sync sees it in the server's KEL and on the chain.
 
-**Leaving.** `leave` signs and submits the leave, then reads the leaver's own history, which stays
-theirs after they are out: `Departed` when it holds the leave, its answers lost included,
-`NotLeft` when it does not, `Unconfirmed` when it could not be read (`leftGroup` asks again). The
-caller then lets the group go.
+**Leaving.** `leave` signs and submits the leave. Unless the server itself refused it, it then reads
+the leaver's own history, which stays theirs after they are out: `Departed` when it holds the leave,
+its answers lost or replaced on the way included, `NotLeft` when it does not, `Unconfirmed` when it
+could not be read (`leftGroup` asks again). After `Departed` the caller lets the group go.
 
 | `SyncRefusal` | When |
 |---|---|

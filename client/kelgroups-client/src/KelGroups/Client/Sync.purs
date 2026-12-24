@@ -91,6 +91,7 @@ type Transport =
 data Submission
   = Admitted { group :: GroupId, head :: String, prefix :: Prefix, sn :: Int }
   | Refused { status :: Int, error :: String }
+  -- | nothing from the server says whether it was taken
   | Unanswered
 
 derive instance eqSubmission :: Eq Submission
@@ -200,6 +201,11 @@ submit t se = go 3
         | otherwise -> pure Unanswered
       Right res -> pure (answer res)
 
+-- | What an answer to a posted action says. Only the server's own
+-- | answers settle it: the admission, or a refusal, which has a status
+-- | the server refuses with and both an `error` and a `detail`. Anything
+-- | else, a gateway's error or an answer cut short among them, leaves the
+-- | action `Unanswered`: it may have been taken.
 answer :: Response -> Submission
 answer { status, body } = case status, parsed of
   200, Just o
@@ -208,16 +214,17 @@ answer { status, body } = case status, parsed of
     , Just prefix <- str "prefix" o
     , Just sn <- Object.lookup "sn" o >>= toNumber >>= Int.fromNumber ->
         Admitted { group, head, prefix, sn }
-  _, Just o -> Refused { status, error: maybeStr (str "error" o) }
-  _, Nothing -> Refused { status, error: "" }
+  _, Just o
+    | Array.elem status [ 400, 403, 404, 409, 422 ]
+    , Just class_ <- str "error" o
+    , Just _ <- str "detail" o ->
+        Refused { status, error: class_ }
+  _, _ -> Unanswered
   where
   parsed = case jsonParser body of
     Right json -> toObject json
     Left _ -> Nothing
   str k o = Object.lookup k o >>= toString
-  maybeStr = case _ of
-    Just s -> s
-    Nothing -> ""
 
 -- | Sign against the view, submit, and on a 409 for a stale head or tip
 -- | refresh and sign again against the new view; five rounds at most,

@@ -261,7 +261,9 @@ their identity is hosted here.
 
 **Leaving.** Once your leave is admitted you can no longer read the group, so a
 client confirms it from your own history, which you can always read, and then
-lets the group go. It does the same when the answer to the leave was lost.
+lets the group go. It does so whatever becomes of the answer on its way, lost
+or replaced by a gateway's error; only the server's own refusal says without
+looking that you have not left.
 
 ### What a fellow member can see of you
 

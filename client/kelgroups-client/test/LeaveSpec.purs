@@ -8,6 +8,7 @@ import Prelude
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
+import Data.Traversable (for)
 import Effect (Effect)
 import Effect.Aff (Aff, throwError)
 import Effect.Class (liftEffect)
@@ -15,8 +16,8 @@ import Effect.Exception (error)
 import Effect.Ref as Ref
 import JS.BigInt (BigInt)
 import KelGroups.Client.Kel (SyncRefusal(..))
-import KelGroups.Client.Group (GroupView, Signer)
-import KelGroups.Client.Sync (Departure(..), Submission(..), Transport, leave, leftGroup, sync)
+import KelGroups.Client.Group (GroupView, Payload(..), Signer)
+import KelGroups.Client.Sync (Departure(..), Submission(..), Transport, act, leave, leftGroup, sync)
 import Test.Check (check, effectful)
 import Test.FakeServer (Fake, fakeTransport, loseAnswers, newFake)
 import Test.Fixtures (testTime)
@@ -79,7 +80,7 @@ checks =
           pure [ Tuple "not left" (r === Right (NotLeft Unanswered)) ]
       , effectful "refused" do
           s <- setUp
-          let no = s.tr { postAction = \_ -> pure { status: 403, body: "{\"error\":\"notAMember\"}" } }
+          let no = s.tr { postAction = \_ -> pure { status: 403, body: "{\"error\":\"notAMember\",\"detail\":\"not a member\"}" } }
           r <- leave clock no s.signer s.view
           pure [ Tuple "not left" (r === Right (NotLeft (Refused { status: 403, error: "notAMember" }))) ]
       , effectful "the confirmation cannot be read, then it can" do
@@ -103,5 +104,59 @@ checks =
                 , Tuple "only that action" (other === Right false)
                 ]
             _ -> pure [ Tuple "unconfirmed" (Failed (show r)) ]
+      , effectful "a gateway answers for the server, which never got it" do
+          s <- setUp
+          let gateway = s.tr { postAction = \_ -> pure { status: 502, body: "" } }
+          r <- leave clock gateway s.signer s.view
+          pure [ Tuple "not left, and not refused" (r === Right (NotLeft Unanswered)) ]
+      , effectful "an answer that settles nothing, after the server admitted it" do
+          results <- for unsettled \answer -> do
+            s <- setUp
+            let gateway = s.tr { postAction = \body -> s.tr.postAction body $> answer }
+            r <- leave clock gateway s.signer s.view
+            pure (Tuple ("gone after " <> show answer) (departed r === true))
+          pure results
+      , effectful "the first answer lost, the resend answered by a gateway" do
+          s <- setUp
+          sent <- liftEffect (Ref.new 0)
+          let
+            gateway = s.tr
+              { postAction = \body -> do
+                  n <- liftEffect (Ref.modify (_ + 1) sent)
+                  if n == 1 then do
+                    _ <- s.tr.postAction body
+                    throwError (error "answer lost")
+                  else pure { status: 503, body: "Service Unavailable" }
+              }
+          r <- leave clock gateway s.signer s.view
+          pure [ Tuple "gone" (departed r === true) ]
+      , effectful "an answer that settles nothing, and the history cannot be read" do
+          s <- setUp
+          let
+            gateway = s.tr
+              { postAction = \body -> s.tr.postAction body $> { status: 502, body: "" }
+              , getOwnKel = \_ -> pure { status: 502, body: "" }
+              }
+          r <- leave clock gateway s.signer s.view
+          case r of
+            Right (Unconfirmed u) -> do
+              confirmed <- leftGroup s.tr s.signer.prefix u.digest
+              pure [ Tuple "confirmed later" (confirmed === Right true) ]
+            _ -> pure [ Tuple "unconfirmed" (Failed (show r)) ]
+      , effectful "an admin's action answered by a gateway is not called refused" do
+          s <- setUp
+          let gateway = s.tr { postAction = \body -> s.tr.postAction body $> { status: 504, body: "" } }
+          r <- act clock gateway s.signer s.view Present
+          pure [ Tuple "unanswered" (r === Right Unanswered) ]
       ]
   ]
+  where
+  -- answers that do not say whether the action was taken
+  unsettled =
+    [ { status: 502, body: "" }
+    , { status: 504, body: "<html>Gateway Timeout</html>" }
+    , { status: 200, body: "" }
+    , { status: 500, body: "{\"error\":\"internal\",\"detail\":\"\"}" }
+    , { status: 403, body: "Forbidden" }
+    , { status: 404, body: "{\"error\":\"badRequest\",\"message\":\"not found\"}" }
+    ]
