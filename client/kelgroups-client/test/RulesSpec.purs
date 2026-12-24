@@ -74,7 +74,7 @@ sign :: Int -> String -> Move
 sign t s = move t s Present
 
 offer :: State -> Move -> Either String State
-offer = admit (big 1) (const true)
+offer = admit (big 1) (const (Just "g")) "g"
 
 -- | Run moves that must all be admitted.
 run :: Either String State -> Array Move -> Either String State

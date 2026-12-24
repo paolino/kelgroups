@@ -63,7 +63,7 @@ The member signs:
 
 | Field | Value |
 |---|---|
-| group id | the self-addressing digest (SAID) of the group's genesis action |
+| group id | the identifier of the founder's identity |
 | KERI `p` | the digest of the member's previous event in its own KEL |
 | time | when the action was signed, in seconds |
 | payload | opaque to the core, except the core group actions |
@@ -106,8 +106,8 @@ flowchart RL
 
 Thin arrows are KERI `p` links, each inside one KEL. Thick arrows are group
 `prev` links, which cross from one member's KEL to another's. The genesis action
-is the creator's first group action; its `prev` is none and the group id is its
-self-addressing digest. Bob's rotation sits in his KEL between two of his
+is the creator's first group action; its `prev` is none and the group id is the
+creator's identifier. Bob's rotation sits in his KEL between two of his
 actions, but no `prev` points at it: rotations have no place in the group chain.
 
 ## Admission and retry
@@ -185,7 +185,7 @@ flowchart TD
 - **Stolen current key.** The member rotates with the next key. Actions admitted
   before the rotation stay in history; there is no undo and no rollback.
 - **Both keys lost.** The identity is lost. The member creates a new identity
-  and an admin adds it to the group. The server has no recovery power.
+  made for the group and an admin adds it. The server has no recovery power.
 
 ```mermaid
 stateDiagram-v2
@@ -196,6 +196,37 @@ stateDiagram-v2
     Active --> Lost : current and next key both lost
     Lost --> [*] : no server recovery, an admin adds a new identity
 ```
+
+### One identity, one group
+
+A person has a separate identity in each group. The inception of an identity
+says what it is for, in one anchor and nothing else:
+
+| The anchor | The identity |
+|---|---|
+| `{"t": "found"}` | founds a group, whose identifier is its own |
+| `{"t": "join", "group": <id>}` | takes part in the group named |
+
+Either may also hold `"introduction": <digest>`. The server, whoever replays a
+history and the browser refuse any other inception (`noGroupNamed`).
+
+An identity made for one group is refused in every other (`madeForAnotherGroup`):
+the add is judged on the inception alone, so it fails before the identity has
+done anything, after it has left, and on any server that hosts it. A founder's
+identity is added to no other group, and an identity made to join founds nothing
+(`notAFounder`). So one identity founds one group; whoever founds again makes a
+new one.
+
+**Introductions.** Somebody who asks to join may show who they are with an
+introduction: a statement, signed with an identity the group's admin already
+knows, that names the new group and the keys the new identity starts with and
+holds a random value. It cannot name the new identifier, which is computed from
+the inception that holds its digest. The protocol sees only that digest. Making
+the statement, checking it and showing it later are the application's; the
+group's rules do not judge it. The digest says which introduction the identity
+was made with, so which one an admin accepted by adding it. Alone it does not
+show that the introduction was valid. An identity cannot get another one later:
+a new identity is made.
 
 ## Membership
 
@@ -209,12 +240,13 @@ is opaque to it. The rules are in [Group rules](group-rules.md). In short:
   three or more admins, the one concerned by a removal does not vote on it;
 - with no admin present, the members present can elect one;
 - a group with members always has an admin;
-- a new member's KEL is hosted before the action that adds it;
+- a new member's identity was made for this group, and its KEL is hosted before
+  the action that adds it;
 - a removed member's past actions stay valid; its later ones are refused.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Hosted : member KEL hosted
+    [*] --> Hosted : identity made for the group, its KEL hosted
     Hosted --> InGroup : an admin adds it
     note right of Hosted : the creator enters by its genesis action, as the sole admin
     state InGroup {
@@ -257,7 +289,7 @@ whether the group exists or not, too. Hosting an identity, asking for a
 challenge and signing in are open to anybody.
 
 An admin reads nothing of somebody before adding them: adding needs only that
-their identity is hosted here.
+their identity is made for this group and hosted here.
 
 **Leaving.** Once your leave is admitted you can no longer read the group, but
 you can always read your own history. So a client takes the server's admission
@@ -268,13 +300,25 @@ says it does not know. Then it lets the group go.
 ### What a fellow member can see of you
 
 Fellow members read your whole history. A history is one line of everything
-that identity did on the server, so **if one identity is in several groups, the
-members of each see what it did in the others**: the actions, when they were
-signed, the groups they name and their application data. A separate identity in
-each group is the intended remedy ([issue 61](https://github.com/paolino/kelgroups/issues/61));
-the server does not require it yet. The members of a group you left, or were
-removed from, keep seeing your history as long as they are members, later
-entries included.
+that identity did on the server, and an identity takes part in one group, so
+they see what you did in this group and nothing of what you do in another.
+
+What the members of two groups, or the server, can tell about one person:
+
+- **The protocol links nothing.** Your identities have different identifiers
+  and nothing in one history names another. An introduction names the group it
+  is for and the new keys, and holds a random value, so its digest differs from
+  group to group and cannot be guessed. Somebody who is in both of your groups,
+  or runs the server, finds no match between the digests.
+- **Other things can.** The names people give each other, a key used by two
+  identities (a program has to give each its own), and what a server or a
+  network records about connections and their times can all give it away.
+- **A match proves nothing.** Anybody can put a digest they have seen into an
+  inception of their own.
+
+The members of a group you left, or were removed from, keep seeing your history
+in it as long as they are members, later entries included: your key
+replacements among them.
 
 ## Signing in to read
 
@@ -345,6 +389,7 @@ the line and used until it ends.
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
 | When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
 | Moving to another host | out of band | a host-move action in the protocol | every member already holds the full KEL set; no host identity is in the signed bytes |
+| Identity across groups | a separate identity in each group | one identity for all of a person's groups | members read a whole history, so it holds one group only; a group moves with everything about its identities, and a replaced key has one history to reach |
 
 ## Open
 

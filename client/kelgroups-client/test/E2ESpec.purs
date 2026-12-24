@@ -24,20 +24,25 @@ import Effect.Ref as Ref
 import FFI.Fetch as Fetch
 import KelGroups.Client.Api (httpTransport, systemClock)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, signAction, viewRecord)
-import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip)
+import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, replayGroup, signAction, viewRecord)
+import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
 import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
 import Test.ExactSpec (appData, beyond, genesisText, serverOrder)
-import Test.Fixtures (digestOf, genKeys, incept, interactText)
+import Test.Fixtures (digestOf, genKeys, incept, inceptAs, interactText, joining)
+import Test.PurposeSpec as Purpose
+import Keri.Crypto.Digest (computeSaid)
+import Data.Either (isRight)
+import Data.Maybe (isJust)
+import Data.Traversable (traverse)
 import Data.String (Pattern(..), contains)
 import Test.GroupSpec (matches)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
 import Test.Transports (dropEvent, kelCalls, losing, newCalls, omitPrefix, posts, recording, reverseIndex)
-import Test.World (Intent(..), Team, World, genTeamAt, ident, rotateIn, signerOf)
+import Test.World (Intent(..), Team, World, foundAt, genTeamAt, ident, kels, rotateIn, signerOf)
 import Test.World as W
 
 -- --------------------------------------------------------
@@ -318,7 +323,7 @@ checks base =
             Nothing -> fail "no inception"
           let
             Tuple genesis _ = interactText [ genesisText now beyond ] a
-            g = digestOf genesis
+            g = a.prefix
           postTo base "/actions" genesis >>= admitted "genesis"
           v0 <- sync http g Nothing >>= viewOf
           calls <- newCalls
@@ -362,6 +367,74 @@ checks base =
                 (Tuple (map admittedHead r2) (map priorOf next1) === Tuple (Right d2) (Right d1))
             , Tuple "a sync that sees the lost one makes it history"
                 (Tuple (tipOf t.a v2) (occurrences d2 v2) === Tuple d2 1)
+            ]
+      ]
+  , check "INV-61-INCEPTION/e2e"
+      "the server and the client accept the same inceptions"
+      [ effectful "each of the written cases, the same bytes to both" do
+          let
+            one c = do
+              cur <- liftEffect (randomSampleOne genKeys)
+              nxt <- liftEffect (randomSampleOne genKeys)
+              let id = inceptAs c.anchors cur nxt
+              case Array.head id.events of
+                Nothing -> pure (Tuple c.name (Failed "no inception"))
+                Just se -> do
+                  r <- postTo base "/kel" se
+                  let
+                    server
+                      | r.status == 200 = true
+                      | otherwise = false
+                    client = isRight (validateKel id.events)
+                    wanted = isJust c.says
+                  pure $ Tuple c.name
+                    ( Tuple (Tuple server client) (server || says "noGroupNamed" r)
+                        === Tuple (Tuple wanted wanted) true
+                    )
+          traverse one Purpose.cases
+      ]
+  , check "INV-61-ONE-GROUP/e2e"
+      "the server and the client refuse the same actions on the same bytes"
+      [ effectful "an add of an identity made elsewhere, or to found" do
+          t <- serverTeam base
+          other <- liftEffect
+            (randomSampleOne (joining (computeSaid "another group") <$> genKeys <*> genKeys))
+          founding <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+          let
+            one name id = do
+              case Array.head id.events of
+                Just icp -> postTo base "/kel" icp >>= admitted "inception"
+                Nothing -> throwError (error "no inception")
+              let
+                w = W.act t.a (IAdd id.prefix)
+                  t.world { ids = Map.insert id.prefix id t.world.ids }
+              r <- case Array.last w.log of
+                Just l -> postTo base "/actions" l.event
+                Nothing -> throwError (error "no action")
+              pure
+                [ Tuple (name <> ", the server")
+                    (says "madeForAnotherGroup" r === true)
+                , Tuple (name <> ", the client")
+                    (replayed w === Left (RuleViolation { digest: w.head, class: "madeForAnotherGroup" }))
+                ]
+          first <- one "made for another group" other
+          second <- one "a founder's" founding
+          pure (first <> second)
+      , effectful "a founding by an identity made for a group" do
+          now <- liftEffect systemClock
+          a <- liftEffect
+            (randomSampleOne (joining (computeSaid "another group") <$> genKeys <*> genKeys))
+          case Array.head a.events of
+            Just icp -> postTo base "/kel" icp >>= admitted "inception"
+            Nothing -> throwError (error "no inception")
+          let w = foundAt now a []
+          r <- case Array.head w.log of
+            Just l -> postTo base "/actions" l.event
+            Nothing -> throwError (error "no genesis")
+          pure
+            [ Tuple "the server" (says "notAFounder" r === true)
+            , Tuple "the client"
+                (replayed w === Left (RuleViolation { digest: w.head, class: "notAFounder" }))
             ]
       ]
   , check "INV-44-READ/e2e"
@@ -479,3 +552,12 @@ either' d f = case _ of
   Right a -> f a
   Left _ -> d
 
+-- | Whether the server refused with this class.
+says :: String -> { status :: Int, body :: String } -> Boolean
+says cls r = contains (Pattern ("\"error\":\"" <> cls <> "\"")) r.body
+
+-- | What the client makes of a scenario's own KELs.
+replayed :: World -> Either SyncRefusal Unit
+replayed w = do
+  vs <- traverse (\(Tuple p es) -> Tuple p <$> validateKel es) (kels w)
+  map (const unit) (replayGroup w.group w.head (Map.fromFoldable vs))

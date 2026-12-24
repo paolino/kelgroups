@@ -48,6 +48,7 @@ import GroupFixtures
     , genMultiKeyMember
     , genNumericData
     , genesisOf
+    , groupOf
     , respellNumbers
     )
 import GroupSpec (Scene (..), genScene)
@@ -187,7 +188,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
         $ \a0 -> ioProperty $ withDb $ \path -> withKels path $ \_ kels -> do
             hostAll kels (chEvents a0)
             let (g, a1) = genesisOf a0
-                gid = digestOf g
+                gid = groupOf g
             _ <- admitOk kels g
             let round'
                     :: Int
@@ -224,7 +225,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                                     , ch
                                     , acc
                                     )
-            (ps, chEnd, admittedSeq) <- round' 1 (gid, a1, [])
+            (ps, chEnd, admittedSeq) <- round' 1 (digestOf g, a1, [])
             kel <- lookupMemberKel kels (chPrefix a0)
             chain <- chainOf kels gid
             pure $
@@ -245,8 +246,8 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 withKels path $ \c kels -> do
                     hostAll kels (chEvents a0)
                     let (g, a1) = genesisOf a0
-                        gid = digestOf g
-                        (x, a2) = appOf gid gid d1 a1
+                        gid = groupOf g
+                        (x, a2) = appOf gid (digestOf g) d1 a1
                         (y, _) = appOf gid (digestOf x) d2 a2
                         KeySet{ksThreshold} = chCurrent a1
                         otherSet = x{signatures = take ksThreshold (signatures x)}
@@ -300,8 +301,8 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 withKels path $ \c kels -> do
                     hostAll kels (chEvents a0)
                     let (g, a1) = genesisOf a0
-                        gid = digestOf g
-                        (x, _) = appOf gid gid d a1
+                        gid = groupOf g
+                        (x, _) = appOf gid (digestOf g) d a1
                         x' = respelled k x
                     _ <- admitOk kels g
                     rx <- admitAction kels x
@@ -332,7 +333,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                             <$> tipOf kels (chPrefix scMember)
                             <*> headOf kels scGroup
                             <*> tipOf kels (chPrefix scOther)
-                            <*> headOf kels (digestOf gb)
+                            <*> headOf kels (groupOf gb)
                     before =
                         (Just (chTip scMember), Just scHead, Just (chTip scOther), Nothing)
                     after =
@@ -392,7 +393,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
             withKels path $ \c kels -> do
                 hostAll kels (chEvents a0)
                 let (g, a1) = genesisOf a0
-                    gid = digestOf g
+                    gid = groupOf g
                     pfx = chPrefix a0
                 _ <- admitOk kels g
                 table <- memberTable c
@@ -404,7 +405,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                             <> "\" BEGIN SELECT count(*) FROM (WITH RECURSIVE \
                                \c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
                                \WHERE x < 1000000) SELECT x FROM c); END"
-                let (m, a2) = appOf gid gid (object ["measure" .= True]) a1
+                let (m, a2) = appOf gid (digestOf g) (object ["measure" .= True]) a1
                 t0 <- getMonotonicTime
                 _ <- admitOk kels m
                 t1 <- getMonotonicTime
@@ -474,10 +475,9 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 withKels path $ \c kels -> do
                     hostAll kels (chEvents a0 <> chEvents b0)
                     let (g1, a1) = genesisOf a0
-                        (g2, a2) = genesisOf a1
                         (g3, b1) = genesisOf b0
-                    mapM_ (admitOk kels) [g1, g2, g3]
-                    let (x, a3) = appOf (digestOf g1) (digestOf g1) d a2
+                    mapM_ (admitOk kels) [g1, g3]
+                    let (x, a3) = appOf (groupOf g1) (digestOf g1) d a1
                         (rot, b2) = rotateChain n1 b1
                         ids = candidates [a3, b2]
                         snapshot =
@@ -494,7 +494,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                     rr <- submitMemberEvent kels rot
                     (kels2, chains2) <- snapshot
                     let expectChains1 =
-                            [ if i == digestOf g1 then fmap (<> [x]) ch else ch
+                            [ if i == groupOf g1 then fmap (<> [x]) ch else ch
                             | (i, ch) <- zip ids chains0
                             ]
                         appended =
@@ -505,11 +505,11 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                         conjoin
                             [ counterexample "admission refused" $ isRight' rx
                             , counterexample "rotation refused" $ isRight' rr
-                            , kels0 === [Just (chEvents a2), Just (chEvents b1)]
+                            , kels0 === [Just (chEvents a1), Just (chEvents b1)]
                             , kels1 === [Just (chEvents a3), Just (chEvents b1)]
                             , chains1 === expectChains1
-                            , counterexample "the setup holds three groups" $
-                                length (filter isJust chains0) === 3
+                            , counterexample "the setup holds two groups" $
+                                length (filter isJust chains0) === 2
                             , appended === [(n, 1, True) | (n, _) <- dump0]
                             , kels2 === [Just (chEvents a3), Just (chEvents b2)]
                             , chains2 === chains1
@@ -522,7 +522,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
             $ forAll ((,) <$> genMember <*> genMember)
             $ \(a0, b0) -> ioProperty $ withDb $ \path -> do
                 let (g, a1) = genesisOf a0
-                    gid = digestOf g
+                    gid = groupOf g
                     observe kels =
                         (,,,)
                             <$> fmap (fmap kelEvents) (lookupMemberKel kels (chPrefix a0))
@@ -550,7 +550,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 (outcomes, (hEnd, aEnd, bEnd, xs), mem) <- withKels path $ \_ kels -> do
                     hostAll kels (chEvents a0 <> chEvents b0)
                     _ <- admitOk kels g
-                    (ps, end) <- go kels 1 (gid, a1, b0, [])
+                    (ps, end) <- go kels 1 (digestOf g, a1, b0, [])
                     mem <- observe kels
                     pure (ps, end, mem)
                 reopened <- withKels path $ \_ kels -> observe kels
@@ -575,10 +575,10 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 withKels path $ \c kels -> do
                     hostAll kels (chEvents a0)
                     let (g, a1) = genesisOf a0
-                        gid = digestOf g
-                        (stale, _) = appOf gid gid d a1
+                        gid = groupOf g
+                        (stale, _) = appOf gid (digestOf g) d a1
                         (rot, a2) = rotateChain n1 a1
-                        (fresh, a3) = appOf gid gid d a2
+                        (fresh, a3) = appOf gid (digestOf g) d a2
                     _ <- admitOk kels g
                     rr <- submitMemberEvent kels rot
                     dump0 <- dumpTables c
@@ -593,7 +593,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                             [ counterexample "rotation refused" $ isRight' rr
                             , rs === Left (KelRefused NotTipSuccessor)
                             , dump1 === dump0
-                            , h1 === Just gid
+                            , h1 === Just (digestOf g)
                             , counterexample "re-signed refused" $ isRight' rf
                             , fmap kelEvents kel === Just (chEvents a3)
                             , h2 === Just (digestOf fresh)
@@ -606,7 +606,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
                 let (gb, b1) = genesisOf scOther
                     (rot, a1) = rotateChain n1 scMember
                     (x, a2) = appOf scGroup scHead d a1
-                    (y, b2) = appOf (digestOf gb) (digestOf gb) d b1
+                    (y, b2) = appOf (groupOf gb) (digestOf gb) d b1
                     ids = candidates [a2, b2]
                     pfxs = [chPrefix scMember, chPrefix scOther]
                     observe kels =
@@ -635,7 +635,7 @@ spec = describe "KelGroups.Kel.Store (group action admission)" $ do
             \prev, a non-member signer, or no group anchor"
             $ forAll ((,,) <$> genScene <*> genAppData <*> genAppData)
             $ \(sc@Scene{..}, d1, d2) -> ioProperty $ withDb $ \path -> do
-                let elsewhere = case chEvents scMember of
+                let elsewhere = case chEvents scOther of
                         e : _ -> digestOf e
                         [] -> error "empty KEL fixture"
                     (twin1, a1) = appOf scGroup scHead d1 scMember

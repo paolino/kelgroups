@@ -31,7 +31,10 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GroupFixtures
     ( actWith
+    , genMember
+    , genMemberOf
     , genMultiKeyMember
+    , groupOf
     , memberPayload
     , testTime
     )
@@ -62,7 +65,6 @@ import MemberKelFixtures
     , KeySet (..)
     , genKeyPair
     , genKeySetSized
-    , genRotChain
     , rotateChain
     )
 import MemberKelServerSpec (fetched, freePort, postKel, refused)
@@ -125,14 +127,12 @@ data Party = Party
     }
     deriving stock (Show)
 
+-- | A founder and identities made to join their group.
 genParty :: Gen Party
-genParty =
-    Party
-        <$> genRotChain
-        <*> genRotChain
-        <*> genRotChain
-        <*> genRotChain
-        <*> genRotChain
+genParty = do
+    a <- genMember
+    let mine = genMemberOf (chPrefix a)
+    Party a <$> mine <*> mine <*> mine <*> mine
 
 -- | A group that no server has.
 nowhere :: Text
@@ -365,8 +365,8 @@ groupSpec = describe "a group" $ do
                     .&&. status new === 200
 
     it "a silent member is still a member and reads" $ do
-        c <- generate genRotChain
-        d <- generate genRotChain
+        c <- generate genMember
+        d <- generate (genMemberOf (chPrefix c))
         silentReads c d
 
 {- | @c@ founds a group whose members go silent after 301 seconds, adds
@@ -401,13 +401,13 @@ silentReads c d = withDb $ \path -> do
                                     , "config" .= config
                                     ]
                         (se, c1) = actWith [genesis] c
-                        g = digestOf se
+                        g = groupOf se
                         acted t h pl =
                             object $
                                 ["group" .= g, "prev" .= h] <> at t pl
                         (se1, c2) =
                             actWith
-                                [ acted testTime g $
+                                [ acted testTime (digestOf se) $
                                     memberPayload "add" (chPrefix d)
                                 ]
                                 c1
@@ -691,7 +691,7 @@ signInSpec = describe "signing in" $ do
 boundsSpec :: Spec
 boundsSpec = describe "what a stranger can make the server keep" $ do
     prop "challenges are bounded, the oldest dropped first" $
-        forAll genRotChain $ \c -> ioProperty $
+        forAll genMember $ \c -> ioProperty $
             withDoor defaultLimits{heldChallenges = 3} $ \srv _ -> do
                 send srv (chEvents c)
                 first <- challenge srv
@@ -707,7 +707,7 @@ boundsSpec = describe "what a stranger can make the server keep" $ do
                         .&&. status newest === 200
 
     prop "the sessions of one reader are bounded, the oldest dropped" $
-        forAll genRotChain $ \c -> ioProperty $
+        forAll genMember $ \c -> ioProperty $
             withDoor defaultLimits{heldPerReader = 2} $ \srv _ -> do
                 send srv (chEvents c)
                 ss <- mapM (const (signIn srv c)) [1 .. 3 :: Int]
@@ -745,7 +745,7 @@ actionSpec = describe "an action of somebody who is no member" $ do
 executableSpec :: Spec
 executableSpec = describe "kelgroups-server" $ modifyMaxSuccess (const 1) $ do
     prop "answers to its loopback names when given no name" $
-        forAll genRotChain $ \c -> ioProperty $ served [] $ \srv -> do
+        forAll genMember $ \c -> ioProperty $ served [] $ \srv -> do
             send srv (chEvents c)
             named <- proofFrom srv c "localhost"
             numbered <- proofFrom srv c "127.0.0.1"
@@ -759,7 +759,7 @@ executableSpec = describe "kelgroups-server" $ modifyMaxSuccess (const 1) $ do
                     .&&. refused 421 "wrongServerName" otherPort
 
     prop "answers to the names it is given, and to no other" $
-        forAll genRotChain $ \c ->
+        forAll genMember $ \c ->
             ioProperty $
                 served ["--name", "groups.example"] $ \srv -> do
                     send srv (chEvents c)

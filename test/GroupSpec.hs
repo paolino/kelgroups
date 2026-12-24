@@ -27,6 +27,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import GroupFixtures
     ( actWith
+    , actionAnchor
     , admitNow
     , anchoredOf
     , appAnchor
@@ -34,9 +35,12 @@ import GroupFixtures
     , appPayload
     , genAppData
     , genMember
+    , genMemberOf
     , genesisAnchor
     , genesisOf
     , genesisPayload
+    , groupOf
+    , memberPayload
     , testTime
     )
 import KelGroups.Group
@@ -103,11 +107,12 @@ genScene = do
     n <- chooseInt (0, 3)
     ds <- vectorOf n genAppData
     let (g, a1) = genesisOf a0
-        gid = eventDigest (event g)
+        gid = groupOf g
+        hd0 = eventDigest (event g)
         step (acts, h, ch) d =
             let (se, ch') = appOf gid h d ch
             in  (acts <> [se], eventDigest (event se), ch')
-        (apps, hd, a2) = foldl step ([], gid, a1) ds
+        (apps, hd, a2) = foldl step ([], hd0, a1) ds
     pure
         Scene
             { scStart = [a0, b]
@@ -154,7 +159,9 @@ notAGroupAction = \case
     Left (NotAGroupAction _) -> True
     _ -> False
 
--- | A digest of the member's KEL that is no group and no head.
+{- | The digest of a KEL's inception; of an identity that founded nothing,
+no group and no head.
+-}
 inceptionDigest :: Chain -> Text
 inceptionDigest ch = case chEvents ch of
     e : _ -> eventDigest (event e)
@@ -181,26 +188,27 @@ spec = describe "KelGroups.Group (admission rule)" $
     modifyMaxSuccess (const 25) $ do
         prop
             "INV-39-GENESIS: a genesis by a hosted signer is admitted; \
-            \group id = head = its d; roster = the signer as sole member \
+            \group id = its signer; head = its d; roster = the signer as sole member \
             \and admin"
             $ forAll ((,) <$> genMember <*> genMember)
             $ \(a0, b) ->
                 let (g, a1) = genesisOf a0
                     d = eventDigest (event g)
+                    gid = chPrefix a0
                     h0 = hostedOf [a0, b]
                 in  case admitNow h0 g of
                         Left r -> counterexample (show r) False
                         Right (h1, adm) ->
-                            let ch = Map.lookup d (hostedChains h1)
+                            let ch = Map.lookup gid (hostedChains h1)
                             in  conjoin
                                     [ adm
                                         === Admission
-                                            { admittedGroup = d
+                                            { admittedGroup = gid
                                             , admittedHead = d
                                             , admittedPrefix = chPrefix a0
                                             , admittedSn = eventSequenceNumber (event g)
                                             }
-                                    , Map.keys (hostedChains h1) === [d]
+                                    , Map.keys (hostedChains h1) === [gid]
                                     , fmap Group.head ch === Just d
                                     , fmap roster ch
                                         === Just
@@ -232,6 +240,31 @@ spec = describe "KelGroups.Group (admission rule)" $
                                 admitNow h1{hostedKels = hostedKels h0} g
 
         prop
+            "a genesis by an identity made for a group is refused, and an \
+            \admin adds only an identity made for the group"
+            $ forAll ((,) <$> genScene <*> genMember)
+            $ \(sc@Scene{..}, f) -> forAll (genMemberOf scGroup) $ \mine ->
+                forAll (genMemberOf (chPrefix f)) $ \other -> withScene sc $ \h0 ->
+                    let more = hostedOf [f, mine, other]
+                        h = h0{hostedKels = hostedKels h0 <> hostedKels more}
+                        add x =
+                            fst $
+                                actWith
+                                    [ actionAnchor
+                                        scGroup
+                                        scHead
+                                        (memberPayload "add" (chPrefix x))
+                                    ]
+                                    scMember
+                    in  conjoin
+                            [ admitted (admitNow h (add mine))
+                            , refusedWith MadeForAnotherGroup (admitNow h (add other))
+                            , refusedWith MadeForAnotherGroup (admitNow h (add f))
+                            , refusedWith NotAFounder (admitNow h (fst (genesisOf mine)))
+                            , admitted (admitNow h (fst (genesisOf f)))
+                            ]
+
+        prop
             "INV-39-MEMBER: an action by a hosted non-member with \
             \correct p and prev is refused"
             $ forAll ((,) <$> genScene <*> genAppData)
@@ -249,7 +282,7 @@ spec = describe "KelGroups.Group (admission rule)" $
             \is refused"
             $ forAll ((,) <$> genScene <*> genAppData)
             $ \(sc@Scene{..}, d) -> withScene sc $ \h ->
-                let stale = inceptionDigest scMember
+                let stale = inceptionDigest scOther
                     staleP =
                         signAll (F.ksPairs (chCurrent scMember)) $
                             anchoredOf
@@ -273,7 +306,7 @@ spec = describe "KelGroups.Group (admission rule)" $
             $ forAll ((,) <$> genScene <*> genAppData)
             $ \(sc@Scene{..}, d) -> withScene sc $ \h ->
                 let (legit, _) = appOf scGroup scHead d scMember
-                    elsewhere = inceptionDigest scMember
+                    elsewhere = inceptionDigest scOther
                     tampered = object ["tampered" .= True]
                     alterations =
                         [ ("group id", withAnchor (setKey "group" (String elsewhere)))

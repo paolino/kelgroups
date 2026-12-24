@@ -18,12 +18,14 @@
 -- | `{"t": "present"}` and `{"data": <any>, "t": "app"}`, where a mutation
 -- | is `{"member": <prefix>, "t": "remove"}` (likewise `grant`, `revoke`,
 -- | `elect`) or `{"config": <config>, "t": "configure"}`. A genesis names
--- | no group: its group id is the event's own `d`.
+-- | no group: its group id is its signer's identifier, whose inception
+-- | says that it founds one. Every other member's inception names it.
 -- |
 -- | `replayGroup` walks `prev` from a head back to the genesis by local
 -- | lookup (Lean `ChainLine`), follows the actions that extend that head
 -- | to the end of the line, and steps the group checking at each position
--- | the group conditions of Lean `Admissible`, an added identity counting
+-- | the group conditions of Lean `Admissible`, the founder and every
+-- | added identity made for this group, an added identity counting
 -- | as hosted when its KEL is among the validated ones. The server's clock
 -- | is not checked: times only have to not go back. `signAction` signs a
 -- | payload against a view: `p` is the signer's validated tip, `prev` the
@@ -91,6 +93,7 @@ import KelGroups.Client.Kel
   , eventText
   , interaction
   , kelEvents
+  , kelHome
   , kelKeys
   , kelSn
   , kelTip
@@ -149,7 +152,7 @@ decodeAction :: SignedEvent -> Either String Action
 decodeAction se = case se.event of
   Interaction d -> case d.anchors of
     [ held ] -> do
-      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.digest
+      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.prefix
       pure
         { signer: d.prefix
         , gid
@@ -167,14 +170,14 @@ parseAnchor
   :: Digest
   -> Exact
   -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: BigInt }
-parseAnchor d json = do
+parseAnchor founder json = do
   o <- object "group anchor" json
   payload <- field o "payload" >>= parsePayload
   time <- natural o "time"
   case payload of
     Genesis _ -> do
       exactKeys "genesis anchor" [ "payload", "time" ] o
-      pure { gid: d, payload, prev: Nothing, time }
+      pure { gid: founder, payload, prev: Nothing, time }
     _ -> do
       exactKeys "group anchor" [ "group", "prev", "payload", "time" ] o
       gid <- field o "group" >>= string "group"
@@ -311,7 +314,7 @@ obj = fromObject <<< Object.fromFoldable
 -- | among the group actions of the validated KELs: a digest found nowhere
 -- | is a `Gap`; one found in another group makes the action holding it,
 -- | or the head itself, `NotOnLine`; the walk ends only at the genesis
--- | whose `d` is `g`. Then follow the actions extending the line past `head` to
+-- | of `g`. Then follow the actions extending the line past `head` to
 -- | its end, require every action of the group to be on that one line
 -- | (else `NotOnLine`, naming the smallest such digest), and step the
 -- | group checking the group conditions at each position (else
@@ -366,7 +369,7 @@ replayGroup g h kels = do
     go { a, acc, n }
       | n < 0 = Done (Left (NotOnLine { digest: a.digest }))
       | otherwise = case a.prev of
-          -- only a genesis has no prev, and a genesis of g is the one whose d is g
+          -- only a genesis has no prev, and a genesis of g is its founder's
           Nothing -> Done (Right acc)
           Just pr -> case Map.lookup pr byDigest of
             Nothing -> Done (Left (Gap { missing: pr }))
@@ -387,7 +390,7 @@ replayGroup g h kels = do
           Just d -> Done (Left (NotOnLine { digest: d }))
           Nothing -> Done (Right line)
 
-  hosted x = Map.member x kels
+  home x = kelHome <$> Map.lookup x kels
 
   fold line
     | Array.null line = Left (Gap { missing: h })
@@ -395,7 +398,7 @@ replayGroup g h kels = do
         where
         go { s, i } = case Array.index line i of
           Nothing -> Done (Right s)
-          Just a -> case admit clockSkew hosted s (moveOf a) of
+          Just a -> case admit clockSkew home g s (moveOf a) of
             Left cls -> Done (Left (RuleViolation { digest: a.digest, class: cls }))
             Right s' -> Loop { s: s', i: i + 1 }
 

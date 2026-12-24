@@ -29,7 +29,18 @@ import KelGroups.Client.Kel (SyncRefusal(..), kelTip, validateKel)
 import Keri.Event (Event(..))
 import Keri.Kel (SignedEvent)
 import Test.Check (check, property)
-import Test.Fixtures (digestOf, testTime)
+import Test.Fixtures
+  ( configJ
+  , digestOf
+  , genKeys
+  , genesisAnchorAt
+  , genesisWith
+  , incept
+  , interact
+  , joining
+  , testTime
+  )
+import Keri.Crypto.Digest (computeSaid)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen, chooseInt, elements, shuffle, vectorOf)
 import Test.World
@@ -38,6 +49,7 @@ import Test.World
   , World
   , act
   , actAt
+  , foundAt
   , genPair
   , genRun
   , genTeam
@@ -122,6 +134,7 @@ withoutEvent d = withoutEvents [ d ]
 withoutEvents :: Array String -> World -> Array (Tuple String (Array SignedEvent))
 withoutEvents ds w =
   map (\(Tuple p es) -> Tuple p (Array.filter (\se -> not (Array.elem (digestOf se) ds)) es)) (kels w)
+
 secretOf :: String -> World -> Maybe { prefix :: String, secretKey :: Uint8Array }
 secretOf pfx w = do
   id <- ident pfx w
@@ -282,7 +295,58 @@ checks =
             , Tuple "admin after a rotation" (signedFollowed rotated t.a (App (fromString "r")) (IApp (fromString "r")))
             ]
       ]
+  , check "INV-61-ONE-GROUP/unit"
+      "only an identity made for a group is added to it, and only a founder's founds one"
+      [ property "an identity made for another group, or to found one" 8 do
+          t <- genTeam
+          trailing <- elements (NEA.cons' false [ true ])
+          other <- joining elsewhere <$> genKeys <*> genKeys
+          founding <- incept <$> genKeys <*> genKeys
+          let
+            w0 = t.world
+              { ids = Map.insert other.prefix other
+                  (Map.insert founding.prefix founding t.world.ids)
+              }
+            one name x =
+              let
+                w1 = act t.a (IAdd x) w0
+                w = if trailing then act t.b (IApp (fromString "after")) w1 else w1
+              in
+                Tuple name
+                  ( replay w (kels w) w.head
+                      # refusedWith (RuleViolation { digest: w1.head, class: "madeForAnotherGroup" })
+                  )
+          pure $ allOf
+            [ one "made for another group" other.prefix
+            , one "a founder's" founding.prefix
+            ]
+      , property "a founding by an identity made for a group" 8 do
+          a <- joining elsewhere <$> genKeys <*> genKeys
+          let w = foundAt testTime a []
+          pure $ refusedWith (RuleViolation { digest: w.head, class: "notAFounder" })
+            (replay w (kels w) w.head)
+      , property "notAFounder before the settings are judged" 8 do
+          a <- joining elsewhere <$> genKeys <*> genKeys
+          let
+            Tuple se a' = interact [ genesisWith (configJ 1.0 1.0) testTime ] a
+          pure case validateKel a'.events of
+            Left r -> Failed ("KEL refused: " <> show r)
+            Right kel ->
+              map (const unit) (replayGroup a.prefix (digestOf se) (Map.singleton a.prefix kel))
+                === Left (RuleViolation { digest: digestOf se, class: "notAFounder" })
+      , property "a second founding by the founder is off the line" 8 do
+          t <- genTeam
+          case ident t.a t.world of
+            Nothing -> pure (Failed "no founder")
+            Just a -> do
+              let
+                Tuple se a' = interact [ genesisAnchorAt testTime ] a
+                w = t.world { ids = Map.insert t.a a' t.world.ids }
+              pure $ refusedWith (NotOnLine { digest: digestOf se }) (replay w (kels w) w.head)
+      ]
   ]
+  where
+  elsewhere = computeSaid "another group"
 
 -- | Sign against the replayed view of `w`, append the event to the
 -- | signer's KEL and replay from the view's head: the action is followed,

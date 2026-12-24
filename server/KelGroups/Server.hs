@@ -312,6 +312,8 @@ groupRefusalStatus = \case
     InvalidConfig -> status422
     NotAnAdmin -> status403
     MemberNotHosted -> status404
+    MadeForAnotherGroup -> status422
+    NotAFounder -> status422
     AlreadyMember -> status409
     TargetNotMember -> status409
     AlreadyAdmin -> status409
@@ -341,6 +343,8 @@ groupRefusalName = \case
     InvalidConfig -> "invalidConfig"
     NotAnAdmin -> "notAnAdmin"
     MemberNotHosted -> "memberNotHosted"
+    MadeForAnotherGroup -> "madeForAnotherGroup"
+    NotAFounder -> "notAFounder"
     AlreadyMember -> "alreadyMember"
     TargetNotMember -> "targetNotMember"
     AlreadyAdmin -> "alreadyAdmin"
@@ -370,6 +374,7 @@ refusalStatus = \case
     SaidMismatch -> status422
     PrefixNotSaid -> status422
     InceptionNotFirst -> status422
+    NoGroupNamed -> status422
     MissingNextCommitment -> status422
     ThresholdOutOfRange -> status422
     WitnessesPresent -> status422
@@ -383,6 +388,7 @@ refusalName = \case
     SaidMismatch -> "saidMismatch"
     PrefixNotSaid -> "prefixNotSaid"
     InceptionNotFirst -> "inceptionNotFirst"
+    NoGroupNamed -> "noGroupNamed"
     MissingNextCommitment -> "missingNextCommitment"
     ThresholdOutOfRange -> "thresholdOutOfRange"
     WitnessesPresent -> "witnessesPresent"

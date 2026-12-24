@@ -145,8 +145,8 @@ spec = describe "KelGroups.Kel.Store (membership actions)" $
                             , (tA, IGrant tC)
                             , (tC, IApp d)
                             ]
-                    (g2, w2) = found tC w1
-                    w3 = act g2 tC (IAdd tB) (act g2 tC (IAdd tE) w2)
+                    (g2, w2) = found tF w1
+                    w3 = act g2 tF (IApp d) w2
                     groups = [tGroup, g2]
                     observe kels =
                         forM groups $ \g ->

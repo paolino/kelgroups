@@ -12,6 +12,9 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   the KERI rule checked on every append
   ([keri-hs](https://github.com/paolino/keri-hs)); `POST /kel`,
   `GET /kel/<prefix>` for an identity's own history
+- **One identity, one group** — an inception says that its identity founds a
+  group or which group it joins, and no other group takes it
+  ([why](https://paolino.github.io/kelgroups/security-design/#one-identity-one-group))
 - **Reading is for members** — a reader signs a challenge with a current key;
   only current members read a group and the histories in it
   ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))

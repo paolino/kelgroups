@@ -529,8 +529,8 @@ theorem judge_sound (skew : Nat) (g : Group) (t : Nat) (s : Sound g) :
         obtain ⟨p, hp, hm, _⟩ := keep q hq
         exact s'.configs p hp c (hm ▸ hc) }
 
-theorem direct_sound {skew : Nat} {hosted : Ident → Bool} {g : Group} {a : Action}
-    (id : Digest) (s : Sound (cleanup g)) (hm : membershipOk skew hosted g a = true)
+theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Action}
+    (id : Digest) (s : Sound (cleanup g)) (hm : membershipOk skew ours g a = true)
     (hs : (cleanup g).here a.signer = true) : Sound (direct id (cleanup g) a) := by
   have hmem : (cleanup g).members = g.members := rfl
   have hadm : (cleanup g).admins = g.admins := rfl
@@ -631,9 +631,9 @@ theorem direct_sound {skew : Nat} {hosted : Ident → Bool} {g : Group} {a : Act
   | app d => exact s
 
 /-- A step whose action meets the group rules keeps the group sound. -/
-theorem step_sound {idOf : Action → Digest} {skew : Nat} {hosted : Ident → Bool}
+theorem step_sound {idOf : Action → Digest} {skew : Nat} {ours : Ident → Bool}
     {g : Group} {a : Action} (s : Sound g)
-    (hm : membershipOk skew hosted ((advance g a.time).1.see a.signer a.time) a = true) :
+    (hm : membershipOk skew ours ((advance g a.time).1.see a.signer a.time) a = true) :
     Sound (g.step idOf skew a).group := by
   have sr : Sound (g.ready a) := (later_ready g a).sound s
   have sd : Sound (direct (idOf a) (g.ready a) a) :=

@@ -47,6 +47,7 @@ import KelGroups.Group
     , clockSkew
     , decodeAction
     , emptyGroup
+    , homeOf
     , moveOf
     , step
     )
@@ -152,7 +153,7 @@ replayGroup rules kels g h = do
         either
             (\(a, r) -> Left (ReplayRuleBroken (actionDigest a) r))
             Right
-            (chainFrom (`Map.member` kels) genesis line)
+            (chainFrom (homeOf kels) genesis line)
     either
         (\(d, r) -> Left (ReplayAppRefused d r))
         Right
@@ -175,7 +176,7 @@ replayGroup rules kels g h = do
             Right
             (decodeAction se)
     back byDigest n a after = case prev a of
-        -- only a genesis has no prev, and its group is its own digest
+        -- only a genesis has no prev, and its group is its signer
         Nothing -> Right (a, after)
         Just before
             | n <= (0 :: Int) ->

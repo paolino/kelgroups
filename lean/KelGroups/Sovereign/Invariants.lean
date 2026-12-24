@@ -67,13 +67,27 @@ theorem admissible_genesis {skew : Nat} {judge : Judge} {now : Nat} {s : State}
     (hg : a.payload.isGenesis = true) : s.chain a.gid = [] :=
   (h.2.2.2.1 hg).1
 
+/-- An identity that founds a group gives it its identifier. -/
+theorem admissible_founder {skew : Nat} {judge : Judge} {now : Nat} {s : State}
+    {a : Action} (h : Admissible C skew judge now s a) (hg : a.payload.isGenesis = true) :
+    a.gid = a.signer ∧ home (s.kel a.signer) = some a.gid :=
+  (h.2.2.2.1 hg).2
+
+/-- What an identity is for never changes. -/
+theorem home_prefix {l l' : List Event} {g : GroupId} (hl : l <+: l')
+    (h : home l = some g) : home l' = some g := by
+  obtain ⟨m, rfl⟩ := hl
+  cases l with
+  | nil => cases h
+  | cons e l => cases e <;> first | exact h | cases h
+
 /-- The group rules an admissible action met. -/
 theorem admissible_rules {skew : Nat} {judge : Judge} {now : Nat} {s : State}
     {a : Action} (h : Admissible C skew judge now s a) :
     (group C skew (s.chain a.gid)).last ≤ a.time ∧ a.time ≤ now ∧ now ≤ a.time + skew ∧
     (a.payload.isGenesis = true ∨
       a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.members) ∧
-    membershipOk skew (hosted s)
+    membershipOk skew (madeFor s a.gid)
       ((advance (group C skew (s.chain a.gid)) a.time).1.see a.signer a.time) a = true ∧
     appOk judge (s.chain a.gid) a = true := by
   have hg := h.2.2.2.2
@@ -151,8 +165,12 @@ structure Inv (skew : Nat) (s : State) : Prop where
   /-- Admins are members, a group with members has an admin, and approvals
       come from present signers. -/
   sound : ∀ g, Sound (group C skew (s.chain g))
-  /-- Every member has a hosted KEL. -/
-  hosted : ∀ g, ∀ x ∈ (group C skew (s.chain g)).members, s.kel x ≠ []
+  /-- Every member's KEL is hosted and made for the group. -/
+  homes : ∀ g, ∀ x ∈ (group C skew (s.chain g)).members, home (s.kel x) = some g
+  /-- So is the KEL of everyone who ever acted in it. -/
+  signers : ∀ g, ∀ a ∈ s.chain g, home (s.kel a.signer) = some g
+  /-- A group is founded by the identity whose identifier it has. -/
+  founder : ∀ g, ∀ a ∈ s.chain g, a.payload.isGenesis = true → a.signer = g
   /-- A proposal's id is the digest of an action of the chain. -/
   ids : ∀ g, ∀ p ∈ (group C skew (s.chain g)).proposals,
     ∃ b ∈ s.chain g, p.id = idOf C b
@@ -166,13 +184,20 @@ structure Inv (skew : Nat) (s : State) : Prop where
   /-- Time never goes backwards along a chain. -/
   times : ∀ g, (s.chain g).Pairwise fun a b => a.time ≤ b.time
 
+/-- Every member has a hosted KEL. -/
+theorem Inv.hosted {skew : Nat} {s : State} (hi : Inv C skew s) {g : GroupId} {x : Ident}
+    (hx : x ∈ (group C skew (s.chain g)).members) : s.kel x ≠ [] := by
+  intro hn; have h := hi.homes g x hx; rw [hn] at h; cases h
+
 theorem inv_empty (skew : Nat) : Inv C skew State.empty where
   kel_line _ := .nil
   chain_line _ := .nil
   chain_gid _ _ h := by cases h
   chain_in_kel _ _ h := by cases h
   sound _ := sound_none
-  hosted _ _ h := by cases h
+  homes _ _ h := by cases h
+  signers _ _ h := by cases h
+  founder _ _ h := by cases h
   ids _ _ h := by cases h
   ids_nodup _ := .nil
   approvals _ _ h := by cases h
@@ -205,27 +230,38 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
         simp [head, hl] at hhead; exact hhead.symm
   have newSound : Sound (group C skew (s.chain a.gid ++ [a])) := by
     rw [group_append]; exact step_sound (hi.sound _) hrules
-  have signer_hosted : s.kel a.signer ≠ [] := by
-    intro hn
-    rw [hn] at htip
-    cases htip
-  have hhosted : ∀ x ∈ (group C skew (s.chain a.gid ++ [a])).members, s.kel x ≠ [] := by
+  have signer_home : home (s.kel a.signer) = some a.gid := by
+    rcases hmember with hg | hm
+    · exact (admissible_founder C h hg).2
+    · exact hi.homes _ _ ((later_advance _ a.time).members _ hm)
+  have hhome : ∀ x ∈ (group C skew (s.chain a.gid ++ [a])).members,
+      home (s.kel x) = some a.gid := by
     intro x hx
     rw [group_append] at hx
     rcases step_members hx with hx | hx | ⟨_, rfl⟩
-    · exact hi.hosted _ x hx
+    · exact hi.homes _ x hx
     · simp [membershipOk, hx] at hrules
-      simpa [_root_.KelGroups.Sovereign.hosted] using hrules.2
-    · exact signer_hosted
+      simpa [madeFor] using hrules.2
+    · exact signer_home
   have other : ∀ g, g ≠ a.gid → (s.append a).chain g = s.chain g := fun g hg => by
     simp [State.append, upd_other _ _ hg]
   have self : (s.append a).chain a.gid = s.chain a.gid ++ [a] := by
     simp [State.append]
-  have grows : ∀ x, s.kel x ≠ [] → (s.append a).kel x ≠ [] := by
-    intro x hx
+  have grows : ∀ x g, home (s.kel x) = some g → home ((s.append a).kel x) = some g := by
+    intro x g hx
     by_cases hxa : x = a.signer
-    · subst hxa; simp [State.append]
+    · subst hxa
+      simp only [State.append, upd_same]
+      exact home_prefix (List.prefix_append _ _) hx
     · simpa [State.append, upd_other _ _ hxa] using hx
+  have added : ∀ g, ∀ b ∈ (s.append a).chain g, b ∈ s.chain g ∨ (g = a.gid ∧ b = a) := by
+    intro g b hb
+    by_cases hg : g = a.gid
+    · subst hg; rw [self] at hb
+      rcases List.mem_append.mp hb with hb | hb
+      · exact .inl hb
+      · simp at hb; exact .inr ⟨rfl, hb⟩
+    · rw [other g hg] at hb; exact .inl hb
   have fresh : a ∉ s.chain a.gid := by
     intro ha
     cases hl : (s.chain a.gid).getLast? with
@@ -245,8 +281,8 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
       (by simp at hy; rw [hy] at e; exact e.symm.trans eb)
     exact fresh (this ▸ hb)
   refine ⟨fun i => ?_, fun g => ?_, fun g b hb => ?_, fun g b hb => ?_, fun g => ?_,
-    fun g x hx => ?_, fun g p hp => ?_, fun g => ?_, fun g p hp x hx => ?_,
-    fun g b hb => ?_, fun g => ?_⟩
+    fun g x hx => ?_, fun g b hb => ?_, fun g b hb hbg => ?_, fun g p hp => ?_, fun g => ?_,
+    fun g p hp x hx => ?_, fun g b hb => ?_, fun g => ?_⟩
   · by_cases hi' : i = a.signer
     · subst hi'; simpa [State.append] using hkel
     · simpa [State.append, upd_other _ _ hi'] using hi.kel_line i
@@ -259,13 +295,7 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
       · exact hi.chain_gid _ b hb
       · simp at hb; subst hb; rfl
     · rw [other g hg] at hb; exact hi.chain_gid g b hb
-  · have hin : b ∈ s.chain g ∨ (g = a.gid ∧ b = a) := by
-      by_cases hg : g = a.gid
-      · subst hg; rw [self] at hb
-        rcases List.mem_append.mp hb with hb | hb
-        · exact .inl hb
-        · simp at hb; exact .inr ⟨rfl, hb⟩
-      · rw [other g hg] at hb; exact .inl hb
+  · have hin := added g b hb
     by_cases hs : b.signer = a.signer
     · simp only [State.append, hs, upd_same, List.mem_append]
       rcases hin with hin | ⟨_, rfl⟩
@@ -279,8 +309,14 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
     · subst hg; rw [self]; exact newSound
     · rw [other g hg]; exact hi.sound g
   · by_cases hg : g = a.gid
-    · subst hg; rw [self] at hx; exact grows x (hhosted x hx)
-    · rw [other g hg] at hx; exact grows x (hi.hosted g x hx)
+    · subst hg; rw [self] at hx; exact grows x _ (hhome x hx)
+    · rw [other g hg] at hx; exact grows x _ (hi.homes g x hx)
+  · rcases added g b hb with hb | ⟨rfl, rfl⟩
+    · exact grows _ _ (hi.signers g b hb)
+    · exact grows _ _ signer_home
+  · rcases added g b hb with hb | ⟨rfl, rfl⟩
+    · exact hi.founder g b hb hbg
+    · exact (admissible_founder C h hbg).1.symm
   · by_cases hg : g = a.gid
     · subst hg
       rw [self, group_append] at hp
@@ -338,16 +374,18 @@ theorem inv_step {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s) (o
       by_cases hx : x = i
       · subst hx; rw [upd_same]; exact hpre.subset he
       · rw [upd_other _ _ hx]; exact he
+    have stays : ∀ x g, home (s.kel x) = some g → home (upd s.kel i kel x) = some g := by
+      intro x g h
+      by_cases hx : x = i
+      · subst hx; rw [upd_same]; exact home_prefix hpre h
+      · rw [upd_other _ _ hx]; exact h
     refine ⟨fun j => ?_, hi.chain_line, hi.chain_gid,
-      fun g b hb => kept _ _ (hi.chain_in_kel g b hb), hi.sound, fun g x hx hn => ?_,
-      hi.ids, hi.ids_nodup, hi.approvals, hi.last, hi.times⟩
+      fun g b hb => kept _ _ (hi.chain_in_kel g b hb), hi.sound,
+      fun g x hx => stays _ _ (hi.homes g x hx), fun g b hb => stays _ _ (hi.signers g b hb),
+      hi.founder, hi.ids, hi.ids_nodup, hi.approvals, hi.last, hi.times⟩
     · by_cases hj : j = i
       · subst hj; simpa using hline
       · simpa [upd_other _ _ hj] using hi.kel_line j
-    · obtain ⟨e, he⟩ := List.exists_mem_of_ne_nil _ (hi.hosted g x hx)
-      have := kept x e he
-      rw [show upd s.kel i kel x = [] from hn] at this
-      cases this
   cases op with
   | host e =>
     simp only [step]

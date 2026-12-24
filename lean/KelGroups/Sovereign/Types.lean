@@ -17,7 +17,7 @@ open KERI.Crypto
 /-- A member identifier: the prefix (SAID) of a hosted KEL. -/
 abbrev Ident := SAID
 
-/-- A group identifier: the SAID of the group's genesis action. -/
+/-- A group identifier: the identifier of its founder. -/
 abbrev GroupId := SAID
 
 /-- How many of `n` voters an application question needs. -/
@@ -104,12 +104,23 @@ structure Action where
   sig : Signature
   deriving DecidableEq, Repr
 
-/-- Inception of a member KEL. Key material and next-key commitment are the
-    opaque `body`, judged only by the abstract KERI validity predicate. -/
+/-- Inception of a member KEL. An identity takes part in one group, and says
+    which when it is made: the one it names, or the one it founds. Key material
+    and next-key commitment are the opaque `body`, judged only by the abstract
+    KERI validity predicate. -/
 structure Inception where
   pfx : Ident
+  /-- The group it is for; none for a founder's. -/
+  group : Option GroupId
+  /-- Digest of the introduction shown to the admin, if there was one. The
+      rules never look at it. -/
+  intro : Option Digest
   body : Nat
   deriving DecidableEq, Repr
+
+/-- The only group an identity can take part in. A founder's has the
+    founder's own identifier. -/
+def Inception.home (e : Inception) : GroupId := e.group.getD e.pfx
 
 /-- Rotation of a member KEL; `body` is opaque as for inception. -/
 structure Rotation where
@@ -137,8 +148,6 @@ def Event.p : Event → Option Digest
 structure Assumptions where
   /-- Digest of a member KEL event. -/
   digest : Event → Digest
-  /-- SAID of an action, as used for a genesis action's group id. -/
-  said : Action → SAID
   /-- Signature validity of a group action. -/
   sigOk : Action → Bool
   /-- KERI validity of an inception. -/
@@ -151,5 +160,10 @@ structure Assumptions where
   no_self_p : ∀ e, e.p ≠ some (digest e)
   /-- No group action carries its own digest as its `prev`. -/
   no_self_prev : ∀ a : Action, a.prev ≠ some (digest (.ixn a))
+  /-- An identifier is the digest of its inception: it has only one, on every
+      server. -/
+  icp_unique : ∀ e e', icpOk e = true → icpOk e' = true → e.pfx = e'.pfx → e = e'
+  /-- So an inception cannot name the group that has its own identifier. -/
+  icp_no_self : ∀ e, icpOk e = true → e.group ≠ some e.pfx
 
 end KelGroups.Sovereign

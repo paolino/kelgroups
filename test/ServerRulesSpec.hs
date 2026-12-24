@@ -14,12 +14,14 @@ module ServerRulesSpec (spec) where
 import Control.Exception (SomeException, try)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Either (isLeft)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Database.SQLite.Simple (withConnection)
-import GroupFixtures (actWith)
+import GroupFixtures (actWith, genMemberOf, groupOf)
 import GroupStoreSpec (insertRow, memberTable)
 import KelGroups.App
     ( AppRefusal (..)
@@ -36,7 +38,7 @@ import KelGroups.Group
     , ThresholdRule (..)
     , actionAnchor
     )
-import KelGroups.Kel (MemberKel)
+import KelGroups.Kel (MemberKel, replayKel)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
@@ -115,10 +117,11 @@ withBench :: (Bench -> Cast -> IO a) -> IO a
 withBench k = withDb $ \path -> do
     clock <- newIORef 1000
     kels <- openMemberKels rules (readIORef clock) path
+    founder <- generate genRotChain
     cast <-
         Cast
-            <$> generate genRotChain
-            <*> generate genRotChain
+            <$> pure founder
+            <*> generate (genMemberOf (chPrefix founder))
             <*> generate genRotChain
     mapM_
         (\se -> submitMemberEvent kels se >>= either (fail . show) pure)
@@ -151,11 +154,11 @@ id, its head, and the KELs after it.
 founded :: Bench -> Cast -> IO (Text, Text, Cast)
 founded b cast = do
     let (g, a1) = signing 1000 Nothing (Genesis config) (alice cast)
-        gid = eventDigest (event g)
+        gid = groupOf g
         (add, a2) =
             signing
                 1000
-                (Just (gid, gid))
+                (Just (gid, eventDigest (event g)))
                 (Add (chPrefix (bob cast)))
                 a1
     _ <- admitOk b g
@@ -264,6 +267,47 @@ spec = describe "server rules" $ do
             Just live <- lookupApplication (bKels b) gid
             let (_, later) = advanceTo rules 2001 live
             later `shouldBe` snd live <> ["silent"]
+
+    describe
+        "neither opens a database nor replays fetched KELs holding what the \
+        \rules refuse:"
+        $ do
+            let founds = Genesis config
+                stored name word choose = it name $ withBench $ \b cast -> do
+                    (gid, hd, cast') <- founded b cast
+                    dave <- generate (genMemberOf (chPrefix (carol cast)))
+                    mapM_
+                        (\se -> submitMemberEvent (bKels b) se >>= either (fail . show) pure)
+                        (chEvents dave)
+                    let (who, at, pl) = choose cast' dave
+                        (se, after) =
+                            signing 1000 (if at then Just (gid, hd) else Nothing) pl who
+                    refusal b se >>= (`shouldSatisfy` isJust)
+                    kels <-
+                        kelsOf b [alice cast', bob cast', carol cast', dave]
+                    kel <- either (fail . show) pure $ case chEvents after of
+                        e : es -> replayKel e es
+                        [] -> error "no events"
+                    let theirs = if at || chPrefix who == gid then gid else chPrefix who
+                    (() <$)
+                        ( replayGroup
+                            rules
+                            (Map.insert (chPrefix who) kel kels)
+                            theirs
+                            (eventDigest (event se))
+                        )
+                        `shouldSatisfy` isLeft
+                    table <- withConnection (bPath b) memberTable
+                    withConnection (bPath b) $ \c -> insertRow c table se
+                    opened rules b >>= (`shouldFailWith` word)
+            stored "a founder who founds again" "founded twice" $
+                \cast _ -> (alice cast, False, founds)
+            stored "somebody made for the group who founds" "NotAFounder" $
+                \cast _ -> (bob cast, False, founds)
+            stored "another founder added" "MadeForAnotherGroup" $
+                \cast _ -> (alice cast, True, Add (chPrefix (carol cast)))
+            stored "somebody made for another group added" "MadeForAnotherGroup" $
+                \cast dave -> (alice cast, True, Add (chPrefix dave))
 
     it "rebuilds a group from the fetched KELs alone" $
         withBench $ \b cast -> do

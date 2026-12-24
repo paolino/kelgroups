@@ -20,15 +20,17 @@ variable (C : Assumptions) {skew : Nat} {judge : Judge} {now : Nat}
 
 /-- T0: an action is admitted iff the signature is valid, `p` is the signer's
     KEL tip, `prev` is the group head, a genesis opens an absent group whose
-    id is its SAID and the group rules hold at the server's clock; the admitted
-    state is the old one with the action appended. -/
+    id is its signer's identifier, made to found it, and the group rules hold at
+    the server's clock; the admitted state is the old one with the action
+    appended. -/
 theorem admit_iff (s s' : State) (a : Action) :
     admit C skew judge now s a = some s' ↔
       (C.sigOk a = true ∧
        tip C (s.kel a.signer) = some a.p ∧
        head C (s.chain a.gid) = a.prev ∧
-       (a.payload.isGenesis = true → s.chain a.gid = [] ∧ a.gid = C.said a) ∧
-       groupOk skew (hosted s) judge now (s.chain a.gid)
+       (a.payload.isGenesis = true → 
+         s.chain a.gid = [] ∧ a.gid = a.signer ∧ home (s.kel a.signer) = some a.gid) ∧
+       groupOk skew (madeFor s a.gid) judge now (s.chain a.gid)
          (group C skew (s.chain a.gid)) a = true) ∧
       s' = s.append a :=
   admit_some C
@@ -298,6 +300,131 @@ theorem member_gained_only_by_add (s : State) (op : Op) (g : GroupId) (x : Ident
         · exact .inl new
         · exact .inr new
       · simp only [State.append, upd_other _ _ hg] at hx'; exact absurd hx' hx
+
+/-- T5: nobody is a member of two groups. -/
+theorem one_group (s : State) (hs : Reachable C skew judge s) {g h : GroupId} {x : Ident}
+    (hg : x ∈ (roster C skew (s.chain g)).members)
+    (hh : x ∈ (roster C skew (s.chain h)).members) : g = h := by
+  have hi := inv_reachable C hs
+  exact Option.some.inj ((hi.homes g x hg).symm.trans (hi.homes h x hh))
+
+/-- T5: whoever ever acted in a group acted in no other, so the histories of a
+    group's people hold nothing of another group. -/
+theorem acts_in_one_group (s : State) (hs : Reachable C skew judge s) {g h : GroupId}
+    {a b : Action} (ha : a ∈ s.chain g) (hb : b ∈ s.chain h) (hab : a.signer = b.signer) :
+    g = h := by
+  have hi := inv_reachable C hs
+  exact Option.some.inj ((hi.signers g a ha).symm.trans (hab ▸ hi.signers h b hb))
+
+/-- T5: adding an identity made for another group, or to found another, is
+    refused. -/
+theorem made_for_another_refused (s : State) (a : Action) (x : Ident)
+    (hp : a.payload = .add x) (hx : home (s.kel x) ≠ some a.gid) :
+    admit C skew judge now s a = none := by
+  rw [admit_none]
+  intro h
+  have hr := (admissible_rules C h).2.2.2.2.1
+  simp only [membershipOk, hp, madeFor, Bool.and_eq_true, beq_iff_eq] at hr
+  exact hx hr.2
+
+/-- T5: a group is founded by the identity whose identifier it has. -/
+theorem founder_is_the_group (s : State) (hs : Reachable C skew judge s) {g : GroupId}
+    {a : Action} (ha : a ∈ s.chain g) (hg : a.payload.isGenesis = true) : a.signer = g :=
+  (inv_reachable C hs).founder g a ha hg
+
+/-- An identifier's history starts with its own valid inception. -/
+def Begun (s : State) : Prop :=
+  ∀ x e es, s.kel x = .icp e :: es → e.pfx = x ∧ C.icpOk e = true
+
+theorem begun_append {s : State} (h : Begun C s) {x : Ident} {ev : Event}
+    (hn : ∀ e, ev ≠ .icp e) {y : Ident} {e : Inception} {es : List Event}
+    (hk : upd s.kel x (s.kel x ++ [ev]) y = .icp e :: es) : e.pfx = y ∧ C.icpOk e = true := by
+  by_cases hy : y = x
+  · subst hy
+    rw [upd_same] at hk
+    cases ho : s.kel y with
+    | nil => rw [ho] at hk; exact absurd (List.cons.inj hk).1 (hn e)
+    | cons o os =>
+      rw [ho] at hk
+      exact h y e os (by rw [ho, (List.cons.inj hk).1])
+  · rw [upd_other _ _ hy] at hk; exact h y e es hk
+
+theorem begun_reachable {s : State} (hs : Reachable C skew judge s) : Begun C s := by
+  induction hs with
+  | refl => intro x e es h; cases h
+  | tail op _ ih =>
+    rename_i t _
+    cases op with
+    | host e =>
+      simp only [step, host]
+      split
+      · rename_i hok
+        intro x e' es hk
+        by_cases hx : x = e.pfx
+        · subst hx
+          simp only [Option.getD_some, upd_same] at hk
+          cases (List.cons.inj hk).1
+          exact ⟨rfl, (Bool.and_eq_true _ _ ▸ hok).2⟩
+        · simp only [Option.getD_some, upd_other _ _ hx] at hk
+          exact ih x e' es hk
+      · exact ih
+    | rotate r =>
+      simp only [step, rotate]
+      split
+      · intro x e es hk
+        exact begun_append C ih (by intro e h; cases h) hk
+      · exact ih
+    | admit now a =>
+      simp only [step, admit]
+      split
+      · intro x e es hk
+        exact begun_append C ih (by intro e h; cases h) hk
+      · exact ih
+
+theorem home_of {s : State} (h : Begun C s) {x : Ident} {g : GroupId}
+    (hx : home (s.kel x) = some g) : ∃ e, e.pfx = x ∧ C.icpOk e = true ∧ e.home = g := by
+  cases hk : s.kel x with
+  | nil => rw [hk] at hx; cases hx
+  | cons ev es =>
+    cases ev with
+    | icp e => rw [hk] at hx; exact ⟨e, (h x e es hk).1, (h x e es hk).2, Option.some.inj hx⟩
+    | _ => rw [hk] at hx; cases hx
+
+/-- T5: nor does it act in two groups on two servers, whoever runs them and
+    whatever application they serve: an identifier is for the same group
+    everywhere. -/
+theorem acts_in_one_group_everywhere {skew' : Nat} {judge' : Judge} (s t : State)
+    (hs : Reachable C skew judge s) (ht : Reachable C skew' judge' t) {g h : GroupId}
+    {a b : Action} (ha : a ∈ s.chain g) (hb : b ∈ t.chain h) (hab : a.signer = b.signer) :
+    g = h := by
+  obtain ⟨e, he, ok, rfl⟩ :=
+    home_of C (begun_reachable C hs) ((inv_reachable C hs).signers g a ha)
+  obtain ⟨e', he', ok', rfl⟩ :=
+    home_of C (begun_reachable C ht) ((inv_reachable C ht).signers h b hb)
+  rw [C.icp_unique e e' ok ok' (by rw [he, he', hab])]
+
+/-- T5: whoever founded a group was made to found, and named no group. -/
+theorem founder_named_no_group (s : State) (hs : Reachable C skew judge s) {g : GroupId}
+    {a : Action} (ha : a ∈ s.chain g) (hg : a.payload.isGenesis = true) :
+    ∃ e es, s.kel g = .icp e :: es ∧ e.group = none := by
+  have hi := inv_reachable C hs
+  have who := hi.founder g a ha hg
+  have hh := hi.signers g a ha
+  rw [who] at hh
+  cases hk : s.kel g with
+  | nil => rw [hk] at hh; cases hh
+  | cons ev es =>
+    cases ev with
+    | icp e =>
+      obtain ⟨hp, ok⟩ := begun_reachable C hs g e es hk
+      refine ⟨e, es, rfl, ?_⟩
+      cases hn : e.group with
+      | none => rfl
+      | some n =>
+        rw [hk] at hh
+        simp only [home, Inception.home, hn, Option.getD_some, Option.some.injEq] at hh
+        exact absurd (hn.trans (by rw [hh, hp])) (C.icp_no_self e ok)
+    | _ => rw [hk] at hh; cases hh
 
 /-! ## T6 — last-admin guard -/
 

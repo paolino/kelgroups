@@ -24,7 +24,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (foldl')
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -179,9 +179,7 @@ expectedGroups Scenario{..} =
     stepped acc Step{stOp, stAfter} = case stOp of
         ActOp{opGroup, opSigner, opIntent, opResult = Right ()} ->
             let admitted = digestOf (last (wLog stAfter))
-                g = case opIntent of
-                    IGenesis -> admitted
-                    _ -> opGroup
+                g = opGroup
                 targets = case opIntent of
                     IAdd x -> [x]
                     _ -> []
@@ -302,7 +300,10 @@ noSuchGroup = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
     mapM_ (submit srv) (scLog sc)
     -- a member's inception and a rotation are hosted digests, never a group id
     let notGroups =
-            [digestOf se | se@SignedEvent{event = Inception{}} <- scLog sc]
+            [ digestOf se
+            | se@SignedEvent{event = Inception{}} <- scLog sc
+            , isNothing (chainOf (digestOf se) (scFinal sc))
+            ]
                 <> ["Enot-a-digest"]
     s <- signIn srv (identityOf sc (tA (scTeam sc)))
     rs <- forM notGroups $ \g -> getAs srv s ("/groups/" <> T.unpack g)

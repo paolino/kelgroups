@@ -26,6 +26,15 @@ type and the KERI rule every appended event must satisfy
   @nt@ over the same revealed keys), an interaction by the
   current keys.
 * No witnesses.
+* An identity takes part in one group, and its inception says which:
+  its @a@ is exactly one of
+
+  > {"t": "found"}
+  > {"t": "join", "group": <id>}
+
+  A founded group has the founder's identifier. Either may also hold
+  @"introduction"@, the digest of what the person showed to be
+  recognised; no rule looks at it.
 
 Built on keri-hs event types, serialization, SAID and
 pre-rotation primitives; @Keri.Kel.Append@ is not used, as it
@@ -36,6 +45,8 @@ module KelGroups.Kel
     ( MemberKel
     , KelRefusal (..)
     , kelPrefix
+    , kelHome
+    , kelIntroduction
     , kelEvents
     , host
     , rotate
@@ -47,9 +58,13 @@ module KelGroups.Kel
     ) where
 
 import Control.Monad (foldM, unless, when)
+import Data.Aeson (Value, withObject, (.:), (.:?))
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List (nub)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
@@ -79,6 +94,10 @@ Built only by 'host' and extended only by 'rotate' and
 data MemberKel = MemberKel
     { kelPrefix :: Text
     -- ^ The identifier: the SAID of the inception
+    , kelHome :: Text
+    -- ^ Lean @home@: the only group the identity can take part in
+    , kelIntroduction :: Maybe Text
+    -- ^ The digest of the introduction, if there was one
     , kelLog :: Seq SignedEvent
     , kelTip :: Text
     , kelSn :: Int
@@ -99,6 +118,10 @@ data KelRefusal
       PrefixNotSaid
     | -- | An inception whose @s@ is not 0
       InceptionNotFirst
+    | {- | An inception that does not say, and only say, which group its
+      identity is for
+      -}
+      NoGroupNamed
     | -- | No next-key commitment: @n@ empty or @nt@ 0
       MissingNextCommitment
     | -- | @kt@ or @nt@ outside 1 .. number of keys
@@ -147,6 +170,8 @@ host se@SignedEvent{event, signatures} = case event of
         unless (verifySaid event) $ Left SaidMismatch
         unless (prefix == digest) $ Left PrefixNotSaid
         unless (sequenceNumber == 0) $ Left InceptionNotFirst
+        (named, introduction) <-
+            maybe (Left NoGroupNamed) Right $ purpose anchors
         establishment
             keys
             signingThreshold
@@ -164,6 +189,8 @@ host se@SignedEvent{event, signatures} = case event of
         pure
             MemberKel
                 { kelPrefix = prefix
+                , kelHome = fromMaybe prefix named
+                , kelIntroduction = introduction
                 , kelLog = Seq.singleton se
                 , kelTip = digest
                 , kelSn = 0
@@ -173,6 +200,31 @@ host se@SignedEvent{event, signatures} = case event of
                 , kelNextThreshold = nextThreshold
                 }
     other -> Left (UnexpectedEventKind (eventType other))
+
+{- | The group an inception names, none for a founder's, and the digest
+of the introduction.
+-}
+purpose :: [Value] -> Maybe (Maybe Text, Maybe Text)
+purpose = \case
+    [anchor] -> parseMaybe parsePurpose anchor
+    _ -> Nothing
+
+parsePurpose :: Value -> Parser (Maybe Text, Maybe Text)
+parsePurpose = withObject "purpose" $ \o -> do
+    t <- o .: "t"
+    named <- case t :: Text of
+        "found" -> pure Nothing
+        "join" -> Just <$> (o .: "group" >>= digestText)
+        _ -> fail "neither found nor join"
+    introduction <- o .:? "introduction" >>= traverse digestText
+    let labels =
+            1 + length named + length introduction
+    unless (KeyMap.size o == labels) $ fail "other keys"
+    pure (named, introduction)
+  where
+    digestText d
+        | isJust (canonical Blake2bDigest d) = pure d
+        | otherwise = fail "not a digest"
 
 -- | Lean @rotate@: append a valid rotation extending the tip.
 rotate :: MemberKel -> SignedEvent -> Either KelRefusal MemberKel
