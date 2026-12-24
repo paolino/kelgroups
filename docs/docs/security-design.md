@@ -213,7 +213,7 @@ history and the browser refuse any other inception (`noGroupNamed`).
 An identity made for one group is refused in every other (`madeForAnotherGroup`):
 the add is judged on the inception alone, so it fails before the identity has
 done anything, after it has left, and on any server that hosts it. A founder's
-identity is not added anywhere, and an identity made to join founds nothing
+identity is added to no other group, and an identity made to join founds nothing
 (`notAFounder`). So one identity founds one group; whoever founds again makes a
 new one.
 

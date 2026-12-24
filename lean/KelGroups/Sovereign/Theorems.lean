@@ -316,7 +316,7 @@ theorem acts_in_one_group (s : State) (hs : Reachable C skew judge s) {g h : Gro
   have hi := inv_reachable C hs
   exact Option.some.inj ((hi.signers g a ha).symm.trans (hab ▸ hi.signers h b hb))
 
-/-- T5: adding an identity made for another group, or to found one, is
+/-- T5: adding an identity made for another group, or to found another, is
     refused. -/
 theorem made_for_another_refused (s : State) (a : Action) (x : Ident)
     (hp : a.payload = .add x) (hx : home (s.kel x) ≠ some a.gid) :
