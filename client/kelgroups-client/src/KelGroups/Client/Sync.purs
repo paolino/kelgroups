@@ -6,7 +6,8 @@
 -- | kept, a moved one is extended by `?after=<local s>` only and must
 -- | chain onto the local tip (else `HistoryRewritten`), a new prefix is
 -- | fetched whole; validated history is never re-fetched or rewritten.
--- | KELs of a group are read as the group shows them.
+-- | KELs of a group are read as the group shows them. When the index says
+-- | that the group moved to another server, the history has to say so too.
 -- |
 -- | A KEL fetched for an index entry must validate as that prefix, and the
 -- | index must name each prefix once; otherwise the sync is refused, so no
@@ -54,6 +55,7 @@ import KelGroups.Client.Group
   , GroupView
   , Payload
   , Signer
+  , closedFor
   , decodeAction
   , replayGroup
   , signAction
@@ -108,7 +110,11 @@ instance showSubmission :: Show Submission where
     Unanswered -> "Unanswered"
     Unknown u -> "Unknown " <> show u.digest <> " " <> show u.why
 
-type Index = { head :: String, kels :: Array { prefix :: Prefix, tip :: String } }
+type Index =
+  { head :: String
+  , kels :: Array { prefix :: Prefix, tip :: String }
+  , movedTo :: Maybe String
+  }
 
 -- | Sync a group: from scratch, or refreshing a previous view.
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
@@ -120,7 +126,12 @@ sync t g previous = do
       fetched <- traverse kelOf index.kels
       pure do
         kels <- Array.catMaybes <$> sequenceEither fetched
-        replayGroup g index.head (Map.union (Map.fromFoldable kels) known)
+        view <- replayGroup g index.head (Map.union (Map.fromFoldable kels) known)
+        case index.movedTo of
+          Nothing -> pure view
+          Just to -> note
+            (Transport { status: 200, detail: "index: moved to " <> to <> ", which its history does not say" })
+            (closedFor to view)
   where
   known = case previous of
     Just v -> (viewRecord v).kels
@@ -176,7 +187,7 @@ parseIndex body = lmapIndex do
   let prefixes = map _.prefix kels
   unless (Array.length (Array.nub prefixes) == Array.length prefixes)
     $ Left "a prefix listed twice"
-  pure { head, kels }
+  pure { head, kels, movedTo: Object.lookup "movedTo" o >>= toString }
   where
   entry j = do
     e <- note "kels entry" (toObject j)

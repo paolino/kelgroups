@@ -340,6 +340,8 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `taken` |
 | `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
 | `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
+| `KelGroups.Client.Address` | The address of a server, in its only spelling |
+| `KelGroups.Client.Copy` | A whole group in a file: `downloadCopy`, `readCopy` (every signature checked and every action performed again), `startCopy` where the admins moved the group |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
 
 ```purescript
@@ -510,6 +512,7 @@ answer after the server received the request.
 |---|---|
 | `KelSpec` | `INV-41-KEL/unit`: every clause of the KERI rule on inception, rotation and interaction; non-group interactions |
 | `RulesSpec` | The group rules: a selection of the Lean scenarios against the client |
+| `MoveSpec` | Addresses, the vote that moves a group, a server that says a group has left, and the reading of a copy |
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |
