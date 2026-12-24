@@ -30,28 +30,33 @@
 | `KelGroups.GroupView` | pure | What a group shows: members, admins, who is present |
 | `KelGroups.App` | pure | What an application plugs in |
 | `KelGroups.Replay` | pure | A group and its application state from member KELs |
+| `KelGroups.ReadProof` | pure | What a reader signs to sign in |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
 | `KelGroups.Kel.Store` | main | The database file: member KELs, re-checked on open; action admission |
-| `KelGroups.Server` | main | WAI application: `POST /kel`, `GET /kel/<prefix>[?after=<sn>]`, `POST /actions`, `GET /groups/<gid>` |
+| `KelGroups.Access` | main | Challenges and sessions of readers, in memory |
+| `KelGroups.History` | main | How much of a history a member of a group reads |
+| `KelGroups.Server` | main | WAI application: hosting, admission, signing in and the reads of members |
 
 ### Server
 
-`kelApp` routes `POST /kel`, `GET /kel/<prefix>`, `POST /actions` and `GET /groups/<gid>`
+`kelApp access kels fallback` routes `POST /kel`, `POST /actions` and the [reading](#reading) routes
 (below). An unmatched GET or
 HEAD goes to an optional fallback application; any other unmatched request answers 404. The
 removed group path (`POST /events`, `GET /events`, `GET /condition`, `GET /stream`, `GET /info`,
 the `?key=` guard) answers 404.
 
-**Executable:** `kelgroups-server <port> <db>` — opens the member KEL store on the database
-file, with the system clock and an application that accepts any data, and runs warp serving
-`kelApp`, with the static client files
-(`client/kelgroups-trivial/dist`) as the fallback. Any other command line prints the usage and
-exits.
+**Executable:** `kelgroups-server <port> <db> [--name <host[:port]>]...` — opens the member KEL
+store on the database file, with the system clock and an application that accepts any data, and
+runs warp serving `kelApp`, with the static client files (`client/kelgroups-trivial/dist`) as the
+fallback. `--name` gives a host name readers reach the server under, as it stands in their
+address; without any it answers to `localhost`, `127.0.0.1` and `[::1]` at its port. A deployment
+under a public name must give it, the container image included (arguments after the image are
+appended), or nobody can sign in. Any other command line prints the usage and exits.
 
 ### Member KELs
 
 Each member's own KEL is hosted by the server. A member submits its inception and its
-rotations; anyone can fetch the KEL. The server checks the KERI rule on every append, requires
+rotations; who may fetch a KEL is said under [Reading](#reading). The server checks the KERI rule on every append, requires
 a next-key commitment, and admits a rotation on KERI validity alone: no group condition is
 consulted and no group state changes.
 
@@ -61,11 +66,13 @@ rotate :: MemberKel -> SignedEvent -> Either KelRefusal MemberKel
 appendInteraction :: MemberKel -> SignedEvent -> Either KelRefusal MemberKel
 tip :: MemberKel -> Text
 currentKeys :: MemberKel -> ([Text], Int)
+signedByCurrentKey :: MemberKel -> ByteString -> Text -> Bool
 
 openMemberKels :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
 closeMemberKels :: MemberKels s -> IO ()
 submitMemberEvent :: MemberKels s -> SignedEvent -> IO (Either KelRefusal MemberKel)
 lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)
+hostedNow :: MemberKels s -> IO Hosted
 ```
 
 The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
@@ -96,8 +103,6 @@ Interactions are group actions, admitted only through `POST /actions` (below).
 | Endpoint | Method | Description |
 |---|---|---|
 | `/kel` | POST | Submit an inception or a rotation; 200 `{"prefix", "sn", "digest"}` |
-| `/kel/<prefix>` | GET | The hosted KEL, oldest first, each event with its signatures; 404 if unhosted |
-| `/kel/<prefix>?after=<sn>` | GET | The hosted events with `s` > `sn`, oldest first (`[]` past the tip); 400 `badQuery` unless `sn` is a canonical non-negative decimal (checked before the lookup); 404 if unhosted |
 
 Wire form of a signed event, the POST body and each element of the GET array:
 
@@ -108,7 +113,7 @@ Wire form of a signed event, the POST body and each element of the GET array:
 ```
 
 The event carries exactly the labels keri-hs serializes for its kind, `s` in hexadecimal and the
-thresholds in decimal; the GET array returns each event in that canonical byte form.
+thresholds in decimal; a history returns each event in that canonical byte form.
 
 | Refusal | Status | `error` |
 |---|---|---|
@@ -123,8 +128,41 @@ thresholds in decimal; the GET array returns each event in that canonical byte f
 
 Refusal bodies are `{"error": <class>, "detail": <text>}`.
 
-Other query keys of `GET /kel/<prefix>` are ignored. A client that already holds a validated KEL
+Other query keys of a history are ignored. A client that already holds a validated KEL
 up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip.
+### Reading
+
+Reads are answered to members only; [Security design](security-design.md) says who reads what
+and why signing in is shaped as it is. `KelGroups.ReadProof.readProof host reader challenge` is
+the text a reader signs.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/challenges` | POST | 200 `{"challenge": <64 hex digits>}` |
+| `/sessions` | POST | `{"reader", "challenge", "signature"}`, the signature in CESR; 200 `{"session": <64 hex digits>}` |
+| `/kel/<prefix>[?after=<sn>]` | GET | An identity's own history, for that identity |
+| `/groups/<gid>` | GET | The [group index](#group-index), for a current member |
+| `/groups/<gid>/kel/<prefix>[?after=<sn>]` | GET | The history of an identity that is or was in the group, for a current member |
+
+A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
+each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
+
+| Refusal | Status | `error` |
+|---|---|---|
+| `after` not a canonical non-negative decimal (checked first) | 400 | `badQuery` |
+| a sign-in body that does not decode | 400 | `notDecodable` |
+| challenge unknown, used or over; reader not hosted; signature not by a current key | 401 | `notProven` |
+| no session, one unknown or over, or keys replaced since sign-in | 401 | `notSignedIn` |
+| signing in under a name that is not the server's | 421 | `wrongServerName` |
+| no current member of the group, or no such group | 403 | `notAMember` |
+| another identity's history outside a group, hosted or not | 403 | `notYourHistory` |
+| a history of an identity never in the group, hosted or not | 404 | `notInThisGroup` |
+
+`KelGroups.Access` keeps challenges and sessions in memory (`newAccess` takes the `Limits`, the
+predicate saying which host names are the server's, and the clock). `KelGroups.History.historyShown`
+alone says how much of a history a member of a group reads. Each read is decided and answered from
+one committed state (`hostedNow`), and every answer carries `Cache-Control: no-store`.
+
 ### Group actions
 
 A group action is an interaction event (`ixn`) in the signer's hosted KEL whose `a` holds
@@ -254,10 +292,9 @@ and re-checks everything.
 ```
 
 `kels` lists, sorted by prefix, every identity that signed an action of the group or was added to
-it, former members included. No group of that id: 404 `noSuchGroup`.
+it, former members included, with the tip of its history. It answers current members only
+([Reading](#reading)).
 
-The read endpoints (`GET /kel/<prefix>`, `?after=`, `GET /groups/<gid>`) are open to anyone;
-reads for current members only are not implemented yet.
 
 ## Client
 
@@ -272,8 +309,9 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Kel` | The wire form of a signed event and the KERI rule of `KelGroups.Kel` (`validateKel`, `extendKel`) |
 | `KelGroups.Client.Rules` | The group rules (`admit`, `step`, `advance`, `membershipOk`) |
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |
-| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip) |
-| `KelGroups.Client.Api` | `httpTransport`: `GET /groups/<gid>`, `GET /kel/<prefix>[?after=<sn>]`, `POST /actions` over `fetch`; `systemClock` |
+| `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `taken` |
+| `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
+| `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
 
 ```purescript
@@ -284,8 +322,18 @@ signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal Sig
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
 submit :: Transport -> SignedEvent -> Aff Submission
 act :: Effect Number -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
-httpTransport :: String -> Transport
+taken :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
+newReader :: String -> Signer -> Effect Reader
+readerGet :: Reader -> String -> Aff { status :: Int, body :: String }
+httpTransport :: Reader -> Transport
 ```
+
+**Signing in.** A `Reader` is a member's key and one server address. It asks for a challenge, signs
+the four lines of [Signing in to read](security-design.md#signing-in-to-read) with the host name of
+the address it was given (never one an answer states), and keeps the session in memory. It signs no
+challenge that is not plain hexadecimal. When the server no longer takes the session it signs in
+once more; a refusal is the answer of the read, so `sync` reports it as `Transport {status, detail}`.
+A replaced key needs a new reader.
 
 **Validation.** Every fetched KEL is checked event by event with the rule of
 [Member KELs](#member-kels): SAID, inception prefix and `s`, tip succession, next-key commitment,
@@ -306,7 +354,7 @@ meet the group conditions of admission at its position (times not going back, a 
 `RuleViolation {digest, class}` with the server's class. The result is a `GroupView`: group, head,
 chain, roster, the rest of the group's state and the validated KELs.
 
-**Sync and refresh.** `sync` reads the group index, fetches every KEL it names (an empty answer counts
+**Sync and refresh.** `sync` reads the group index, fetches every history it names from the group (an empty answer counts
 as absent) and replays. A KEL must validate as the prefix it was fetched for, and the index must name
 each prefix once; otherwise the sync is refused, so no answer can stand in for another KEL. With a previous view it refreshes: a KEL whose tip did not move is kept, a
 moved one is fetched as `?after=<local s>` only and must extend the local tip and pass the rule, else
@@ -325,6 +373,21 @@ against the new head and tip (five rounds at most); any refusal of the refresh s
 more sent. An answer changes nothing locally: an own action becomes history (usable as `p`, counted
 in the view) only once a later sync sees it in the server's KEL and on the chain.
 
+**What became of an action.** Only the server's admission of the action (a 200 naming its digest) is
+believed as it stands. After anything else, a refusal included, `submit` reads the signer's own
+history, so the transport must read as the signer:
+
+| `Submission` | When |
+|---|---|
+| `Admitted {group, head, prefix, sn}` | the server admitted it, or the history holds it |
+| `Refused {status, error}` | the history does not hold it; this came back, from the server or on the way |
+| `Unanswered` | the history does not hold it; nothing came back |
+| `Unknown {digest, why}` | the history could not be read; `taken` asks again |
+
+**Leaving** is an action like any other. Once out, a member reads the group no more, but their own
+history stays theirs, so an `Admitted` leave is known whatever happened to the answer; the caller
+then lets the group go.
+
 | `SyncRefusal` | When |
 |---|---|
 | `KelInvalid {prefix, s, reason}` | a fetched KEL breaks the KERI rule, or holds a non-group interaction |
@@ -335,9 +398,10 @@ in the view) only once a later sync sees it in the server's KEL and on the chain
 | `NotSigner {prefix}` | no usable signing key for the view |
 | `Transport {status, detail}` | a read failed or was refused |
 
-`client/kelgroups-trivial` is a read-only group viewer over `sync` and `httpTransport`: a group id,
-then the head, the roster and the chain, or the refusal with its missing digest. It holds no key;
-signing and key custody are not part of it.
+`client/kelgroups-trivial` is a read-only group viewer over `sync` and `httpTransport`: a member's
+identifier and current key, which only sign the server's challenge and stay in the page's memory,
+and a group id; then the head, the roster and the chain, or the refusal with its missing digest. It
+signs no action; key custody is not part of it.
 
 Not established by replay: a server that serves a consistent stale snapshot (an old head with the
 KELs cut after it) cannot be told from an honest one. The client verifies each event over the bytes
@@ -404,7 +468,8 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
 | `ServerIdentitySpec` | The server holds no key |
-| `GroupIndexServerSpec` | `GET /groups/<gid>` and `GET /kel/<prefix>?after=<sn>` over generated membership runs |
+| `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |
+| `ReadAccessServerSpec` | Who reads what, signing in, the bounds, and the names `kelgroups-server` answers to |
 
 The client checks (`client/kelgroups-client/test`) print one line per invariant ID and layer,
 `PASS <ID>/<layer> <description> cases=<n>` or a line starting `FAIL ` (the run then exits non-zero):
@@ -420,8 +485,10 @@ answer after the server received the request.
 | `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |
-| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` against the real server |
+| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` and `INV-44-READ/e2e` (who reads a group) against the real server |
 | `JwkSpec` | Key export and import as JWK |
+| `ReaderSpec` | `INV-44-SIGNIN/unit`: what a reader signs, and when it signs in again |
+| `SubmitSpec` | `INV-44-OUTCOME/unit`: what became of a posted action, whatever came back |
 
 ## CI
 

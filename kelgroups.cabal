@@ -45,6 +45,7 @@ library pure
     KelGroups.GroupView
     KelGroups.Kel
     KelGroups.Kel.Codec
+    KelGroups.ReadProof
     KelGroups.Replay
     KelGroups.Vote.Event
     KelGroups.Vote.Fold
@@ -64,6 +65,8 @@ library
   import:          language, opts-lib
   hs-source-dirs:  server
   exposed-modules:
+    KelGroups.Access
+    KelGroups.History
     KelGroups.Kel.Store
     KelGroups.Server
 
@@ -72,9 +75,11 @@ library
     , base            >=4.18 && <5
     , bytestring      >=0.11 && <0.13
     , containers      >=0.6  && <0.8
+    , crypton         >=0.34 && <2
     , http-types      >=0.12 && <0.13
     , kelgroups:pure
     , keri-hs
+    , memory          >=0.16 && <1
     , sqlite-simple   >=0.4  && <0.5
     , stm             >=2.5  && <2.7
     , text            >=2.0  && <2.2
@@ -89,6 +94,7 @@ executable kelgroups-server
     , base            >=4.18 && <5
     , kelgroups
     , kelgroups:pure
+    , text            >=2.0  && <2.2
     , time            >=1.12 && <1.15
     , wai-app-static  >=3.1  && <3.2
     , warp            >=3.3  && <3.5
@@ -118,6 +124,8 @@ test-suite invariants
     MemberKelStoreSpec
     MoveSpec
     NeverStallsSpec
+    ReadAccessServerSpec
+    ServerFixtures
     ServerIdentitySpec
     ServerRulesSpec
     VoteFixtures

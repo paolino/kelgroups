@@ -7,8 +7,8 @@ you, what exactly you sign when you act in a group, and what happens to your
 place in the group when a key is stolen or lost.
 
 > **Status.** The design of signing, admission and identity was settled on
-> 2026-10-01 and is what the server does, except that reads are not yet
-> restricted to current members. Who may change a group is described in
+> 2026-10-01 and is what the server does, reads for current members only
+> included. Who may change a group is described in
 > [Group rules](group-rules.md). Where other pages of this site describe a
 > server identity, a bootstrap mode or a server that writes outcomes, this page
 > supersedes them.
@@ -19,6 +19,7 @@ place in the group when a key is stolen or lost.
 |---|---|---|---|
 | A member | change the group | an action signed in your own KEL, against the group head you validated; it is final when you see it in the chain | nothing is stored; if the head moved, you re-read it and sign again |
 | A member | trust what the server shows | forgery, reordering and a missing interior action are detectable from member signatures alone | a gap in the chain: you refuse to sign until it is resolved |
+| A member | read your group | sign a challenge with your current key, then read the group and the histories of those in it | `notSignedIn` with no session; `notAMember` if you are no member, the same whether the group exists |
 | A member whose current key is stolen | stop the thief | you rotate with your separately backed-up next key | the thief's actions admitted before your rotation stay in history |
 | A member who lost both keys | come back | an admin adds your new identity | the old identity is gone; the server cannot recover it |
 | An admin | manage who belongs | add members; remove members and grant or revoke admin by majority | a change that would leave members and no admin is refused |
@@ -238,17 +239,93 @@ Two rulings were settled after the design above and have the same standing.
   reads and sessions private; integrity does not depend on it but rests on
   member signatures.
 
+## Who reads what
+
+A current member is somebody the group has as a member as of its last recorded
+action; a silent member is one. Adding somebody lets them read from that action
+on, and removing them, or their leaving, stops them from that action on.
+
+| Who asks | What they may read | Otherwise |
+|---|---|---|
+| anybody | the client's own pages | |
+| an identity, in any group or none | its own history, whole | `notYourHistory`, the same whether that identity is hosted or not |
+| a current member of a group | the group, its head, and the whole history of every identity that is or was in it, key replacements made after leaving included | `notAMember`, the same whether the group exists or not; an identity never in the group is `notInThisGroup`, the same whether it is hosted or not |
+| anybody else | nothing of a group | `notSignedIn` without a session, `notAMember` with one |
+
+An action submitted by somebody who is no member is answered `notAMember`
+whether the group exists or not, too. Hosting an identity, asking for a
+challenge and signing in are open to anybody.
+
+An admin reads nothing of somebody before adding them: adding needs only that
+their identity is hosted here.
+
+**Leaving.** Once your leave is admitted you can no longer read the group, but
+you can always read your own history. So a client takes the server's admission
+for a yes, and after anything else, a refusal included, looks there: the leave
+is in it, you have left; it is not, you have not; it cannot be read, the client
+says it does not know. Then it lets the group go.
+
+### What a fellow member can see of you
+
+Fellow members read your whole history. A history is one line of everything
+that identity did on the server, so **if one identity is in several groups, the
+members of each see what it did in the others**: the actions, when they were
+signed, the groups they name and their application data. A separate identity in
+each group is the intended remedy ([issue 61](https://github.com/paolino/kelgroups/issues/61));
+the server does not require it yet. The members of a group you left, or were
+removed from, keep seeing your history as long as they are members, later
+entries included.
+
+## Signing in to read
+
 ```mermaid
 sequenceDiagram
     participant M as Member
     participant S as Server
-    M->>S: ask to read the group
-    S-->>M: challenge
-    M->>S: challenge signed with a current member key
-    S->>S: check the signer is a current member
-    S-->>M: group KELs and head
-    Note over M,S: the session after the challenge is open, see Open
+    M->>S: ask for a challenge
+    S-->>M: a random challenge, good once and for one minute
+    M->>S: signature over purpose, host name, identifier and challenge
+    S->>S: check the name is its own and the key is current
+    S-->>M: a session, for at most one hour
+    M->>S: read, with the session in a header
+    S->>S: same keys as at sign-in, and still a member?
+    S-->>M: the group, or a history
 ```
+
+The reader signs four lines joined by line feeds, and builds them itself; it
+never signs bytes the server sends:
+
+```text
+kelgroups read
+<host name the request is sent to, with its port when it has one, in lower case>
+<the reader's identifier>
+<the challenge>
+```
+
+| Rule | Why |
+|---|---|
+| The first line states the purpose | a signature made to read is never an event of a KEL, nor anything else a member signs |
+| The host name is the one in the address the reader opened, with its port | a server cannot take a challenge from another server and have the answer open that one; two services on one name are two services |
+| The server accepts only the names it was told are its own (`wrongServerName` otherwise) | a proof made for another server opens nothing here |
+| One current key signs, whatever threshold the identity needs for its events | reading changes nothing |
+| A challenge is used up by the first attempt, and expires after one minute | a proof cannot be used twice |
+| A session is a random value kept in the server's memory, sent as `Authorization: Bearer`, never a cookie | no other site can make your browser send it, and restarting the server ends every session |
+| A session ends after one hour, however much it is used | |
+| Every read checks again that the keys are those of the sign-in and that the reader is still a member, against the same state it answers from | a removal or a key replacement ends the reading at once |
+| Read answers are marked `Cache-Control: no-store` | no cache answers in place of the check |
+
+Anything wrong with a proof gets one answer, `notProven`. A session that is
+unknown, over, or made with keys since replaced gets `notSignedIn`: sign in
+again.
+
+**Limits.** The server keeps at most 1024 waiting challenges and 4096 sessions,
+16 of one identity, and drops the oldest to make room. Somebody flooding it
+cannot make it keep more, but can make others sign in again, and while the flood
+lasts can push out a challenge before it is answered.
+
+**What this does not protect.** Whoever runs the server reads everything.
+Whatever a member has read, they keep. Without TLS, a session can be taken from
+the line and used until it ends.
 
 ## Out of scope
 
@@ -271,7 +348,5 @@ sequenceDiagram
 
 These are not decided and nothing on this page should be read as deciding them.
 
-- **The read session after the challenge**: how a member stays authorised after
-  signing the server's challenge, for example a cookie, and when that expires.
 - **Fork and withholding detection**: how members compare head digests. Only the
   constraint is decided, that doing so needs no format change.

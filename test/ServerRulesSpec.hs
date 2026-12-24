@@ -60,6 +60,7 @@ import MemberKelServerSpec (Srv (..), request)
 import MemberKelStoreSpec (dumpTables, withDb)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
+import ServerFixtures (testAccess)
 import Test.Hspec
     ( Spec
     , describe
@@ -205,10 +206,10 @@ spec = describe "server rules" $ do
             state <- fmap snd <$> lookupApplication (bKels b) gid
             answer <-
                 Warp.testWithApplication
-                    (pure (kelApp (bKels b) Nothing))
+                    (kelApp <$> testAccess <*> pure (bKels b) <*> pure Nothing)
                     $ \port ->
                         request
-                            (Srv port mgr)
+                            (Srv port mgr (lookupMemberKel (bKels b)))
                             "POST"
                             "/actions"
                             ( Just $

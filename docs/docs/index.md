@@ -14,7 +14,7 @@ server holds no key: every action is signed by a member. The rules follow the Le
 | Package | Language | Role |
 |---|---|---|
 | `kelgroups` | Haskell | Member KELs, group rules and replay; store and WAI application |
-| `kelgroups-server` | Haskell | Executable: `kelgroups-server <port> <db>` |
+| `kelgroups-server` | Haskell | Executable: `kelgroups-server <port> <db> [--name <host[:port]>]...` |
 | `kelgroups-client` | PureScript | Client: KEL validation, group replay, sync and signing against the server |
 | `kelgroups-trivial` | PureScript | Read-only group viewer (Halogen) |
 

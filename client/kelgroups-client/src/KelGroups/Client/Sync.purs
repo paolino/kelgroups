@@ -6,12 +6,16 @@
 -- | kept, a moved one is extended by `?after=<local s>` only and must
 -- | chain onto the local tip (else `HistoryRewritten`), a new prefix is
 -- | fetched whole; validated history is never re-fetched or rewritten.
+-- | KELs of a group are read as the group shows them.
+-- |
 -- | A KEL fetched for an index entry must validate as that prefix, and the
 -- | index must name each prefix once; otherwise the sync is refused, so no
 -- | answer can stand in for a held or another fetched KEL.
 -- |
 -- | `submit` posts a signed action and, when no answer arrives, resends
--- | the identical bytes, at most three times in all. `act` signs a
+-- | the identical bytes, at most three times in all; only the server's
+-- | admission is taken at its word, anything else is settled from the
+-- | signer's own history (`taken`). `act` signs a
 -- | payload against a view at the clock's time, submits it and, on a 409 for a stale head or
 -- | tip, refreshes, re-validates and signs again against the new view,
 -- | at most five rounds. Nothing local changes on an answer: an own
@@ -21,6 +25,7 @@ module KelGroups.Client.Sync
   ( Response
   , Transport
   , Submission(..)
+  , taken
   , sync
   , submit
   , act
@@ -28,15 +33,15 @@ module KelGroups.Client.Sync
 
 import Prelude
 
-import Data.Argonaut.Core (toArray, toNumber, toObject, toString)
+import Data.Argonaut.Core (Json, toArray, toNumber, toObject, toString)
 import Data.Argonaut.Parser (jsonParser)
 import JS.BigInt (BigInt)
 import KelGroups.Client.Exact (exactArray, parseExact)
 import Data.Array as Array
-import Data.Either (Either(..), note)
+import Data.Either (Either(..), either, note)
 import Data.Int as Int
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -49,39 +54,50 @@ import KelGroups.Client.Group
   , GroupView
   , Payload
   , Signer
+  , decodeAction
   , replayGroup
   , signAction
   , viewRecord
   )
 import KelGroups.Client.Kel
-  ( Prefix
+  ( Digest
+  , Prefix
   , SyncRefusal(..)
   , decodeSignedEvent
   , encodeSignedEvent
   , extendKel
+  , kelEvents
   , kelPrefix
   , kelSn
   , kelTip
   , validateKel
   )
+import Keri.Event (eventDigest, eventPrefix, eventSequenceNumber)
 import Keri.Kel (SignedEvent)
 
 -- | An HTTP answer: status and body.
 type Response = { status :: Int, body :: String }
 
--- | How the client reaches the server. A transport failure (no answer)
--- | is an error of the `Aff`.
+-- | How the client reaches the server, reading as one member: `getOwnKel`
+-- | answers only that identity, so sign with its key. A transport failure
+-- | (no answer) is an error of the `Aff`.
 type Transport =
   { getIndex :: GroupId -> Aff Response
-  , getKel :: Prefix -> Maybe Int -> Aff Response
+  , getKel :: GroupId -> Prefix -> Maybe Int -> Aff Response
+  , getOwnKel :: Prefix -> Aff Response
   , postAction :: String -> Aff Response
   }
 
 -- | What a submission came to.
 data Submission
+  -- | the action is taken
   = Admitted { group :: GroupId, head :: String, prefix :: Prefix, sn :: Int }
+  -- | it is not in the signer's history; this came back
   | Refused { status :: Int, error :: String }
+  -- | it is not in the signer's history; nothing came back
   | Unanswered
+  -- | the history could not be read: ask `taken` later
+  | Unknown { digest :: Digest, why :: SyncRefusal }
 
 derive instance eqSubmission :: Eq Submission
 
@@ -90,6 +106,7 @@ instance showSubmission :: Show Submission where
     Admitted a -> "Admitted " <> show a
     Refused r -> "Refused " <> show r
     Unanswered -> "Unanswered"
+    Unknown u -> "Unknown " <> show u.digest <> " " <> show u.why
 
 type Index = { head :: String, kels :: Array { prefix :: Prefix, tip :: String } }
 
@@ -113,14 +130,14 @@ sync t g previous = do
     Just local
       | kelTip local == tip -> pure (Right (Just (Tuple prefix local)))
       | otherwise -> do
-          r <- fetch (t.getKel prefix (Just (kelSn local)))
+          r <- fetch (t.getKel g prefix (Just (kelSn local)))
           pure do
             body <- r
             events <- either' (\_ -> Left (HistoryRewritten { prefix, s: kelSn local + 1 })) (decodeEvents body)
             kel <- extendKel local events
             pure (Just (Tuple prefix kel))
     Nothing -> do
-      r <- fetch (t.getKel prefix Nothing)
+      r <- fetch (t.getKel g prefix Nothing)
       pure do
         body <- r
         events <- either'
@@ -177,37 +194,58 @@ decodeEvents body = do
   traverse decodeSignedEvent xs
 
 -- | Post a signed action; resend the identical bytes when no answer
--- | arrives, three attempts in all.
+-- | arrives, three attempts in all. The server's admission of this action
+-- | is a yes. After anything else, whatever it looks like, the signer's
+-- | own history says: the action is there, it was taken; it is not, and
+-- | the answer or the silence stands; the history cannot be read either,
+-- | and the outcome is `Unknown`.
 submit :: Transport -> SignedEvent -> Aff Submission
 submit t se = go 3
   where
   body = encodeSignedEvent se
+  prefix = eventPrefix se.event
+  digest = eventDigest se.event
   go n = do
     r <- attempt (t.postAction body)
     case r of
       Left _
         | n > 1 -> go (n - 1)
-        | otherwise -> pure Unanswered
-      Right res -> pure (answer res)
+        | otherwise -> settle Unanswered
+      Right res -> case admission digest res of
+        Just admitted -> pure admitted
+        Nothing -> settle (refused res)
+  settle otherwise_ = taken t prefix digest <#> case _ of
+    Right true -> Admitted
+      { group: either (const "") _.gid (decodeAction se)
+      , head: digest
+      , prefix
+      , sn: eventSequenceNumber se.event
+      }
+    Right false -> otherwise_
+    Left why -> Unknown { digest, why }
 
-answer :: Response -> Submission
-answer { status, body } = case status, parsed of
-  200, Just o
-    | Just group <- str "group" o
-    , Just head <- str "head" o
-    , Just prefix <- str "prefix" o
-    , Just sn <- Object.lookup "sn" o >>= toNumber >>= Int.fromNumber ->
-        Admitted { group, head, prefix, sn }
-  _, Just o -> Refused { status, error: maybeStr (str "error" o) }
-  _, Nothing -> Refused { status, error: "" }
-  where
-  parsed = case jsonParser body of
-    Right json -> toObject json
-    Left _ -> Nothing
-  str k o = Object.lookup k o >>= toString
-  maybeStr = case _ of
-    Just s -> s
-    Nothing -> ""
+-- | The server's admission of the action of this digest, if the answer
+-- | is that.
+admission :: Digest -> Response -> Maybe Submission
+admission digest { status, body } = do
+  unless (status == 200) Nothing
+  o <- objectOf body
+  group <- Object.lookup "group" o >>= toString
+  head <- Object.lookup "head" o >>= toString
+  unless (head == digest) Nothing
+  prefix <- Object.lookup "prefix" o >>= toString
+  sn <- Object.lookup "sn" o >>= toNumber >>= Int.fromNumber
+  pure (Admitted { group, head, prefix, sn })
+
+-- | What any other answer says, for the person to read.
+refused :: Response -> Submission
+refused { status, body } = Refused
+  { status, error: fromMaybe "" (objectOf body >>= Object.lookup "error" >>= toString) }
+
+objectOf :: String -> Maybe (Object.Object Json)
+objectOf body = case jsonParser body of
+  Right json -> toObject json
+  Left _ -> Nothing
 
 -- | Sign against the view, submit, and on a 409 for a stale head or tip
 -- | refresh and sign again against the new view; five rounds at most,
@@ -236,6 +274,20 @@ act clock t s view0 p = go 5 view0
             | n > 1 && (error == "prevNotHead" || error == "notTipSuccessor") -> do
                 r <- sync t (viewRecord view).group (Just view)
                 case r of
-                  Left refusal -> pure (Left refusal)
+                  Left why -> pure (Left why)
                   Right view' -> go (n - 1) view'
           _ -> pure (Right outcome)
+
+-- | Whether the action of this digest is in the identity's own history.
+taken :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
+taken t prefix digest = do
+  r <- fetch (t.getOwnKel prefix)
+  pure do
+    body <- r
+    events <- either'
+      (\e -> Left (KelInvalid { prefix, s: 0, reason: "notDecodable: " <> e }))
+      (decodeEvents body)
+    kel <- validateKel events
+    unless (kelPrefix kel == prefix)
+      $ Left (KelInvalid { prefix, s: 0, reason: "prefixMismatch" })
+    pure (Array.any (\se -> eventDigest se.event == digest) (kelEvents kel))

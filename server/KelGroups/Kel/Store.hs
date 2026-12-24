@@ -357,7 +357,9 @@ data StoreRefusal
       AppRefusedCopy Text AppRefusal
     deriving stock (Show, Eq)
 
--- | Everything hosted, from one committed state.
+{- | The hosted KELs and chains as committed now, one consistent state
+to decide and answer a read from.
+-}
 hostedNow :: MemberKels s -> IO Hosted
 hostedNow MemberKels{mksState} = fst <$> readTVarIO mksState
 

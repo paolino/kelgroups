@@ -24,7 +24,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (foldl')
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -46,8 +46,13 @@ import GroupWorld
     )
 import KelGroups.Group (Roster (..), roster)
 import KelGroups.Kel.Codec (encodeSignedEvent)
+import KelGroups.Kel.Store (lookupMemberKel)
 import KelGroups.Server (kelApp)
-import Keri.Event (Event (..), eventDigest, eventPrefix)
+import Keri.Event
+    ( Event (..)
+    , eventDigest
+    , eventPrefix
+    )
 import Keri.Kel (SignedEvent (..))
 import MemberKelFixtures (Chain (..), genKeySet, rotateChain)
 import MemberKelServerSpec
@@ -60,6 +65,7 @@ import MemberKelServerSpec
 import MemberKelStoreSpec (withDb, withKels)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
+import ServerFixtures (getAs, getSigned, signIn, testAccess)
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -79,8 +85,11 @@ withSrv :: (Srv -> IO a) -> IO a
 withSrv run = withDb $ \path -> withKels path $ \kels -> do
     mgr <- HC.newManager HC.defaultManagerSettings
     Warp.testWithApplication
-        (pure (kelApp kels Nothing))
-        (\port -> run Srv{srvPort = port, srvMgr = mgr})
+        (kelApp <$> testAccess <*> pure kels <*> pure Nothing)
+        ( \port ->
+            run
+                Srv{srvPort = port, srvMgr = mgr, srvStored = lookupMemberKel kels}
+        )
 
 -- | Submit an event as a client would: KEL events to @/kel@, actions to @/actions@.
 submit :: Srv -> SignedEvent -> IO ()
@@ -128,9 +137,11 @@ genScenario = do
         hostedIds =
             [c | c <- Map.elems (wIds final), Set.member (chPrefix c) submitted]
     rotating <- sublistOf hostedIds
-    rots <- forM rotating $ \c -> do
+    rotated <- forM rotating $ \c -> do
         ks <- genKeySet
-        pure (fst (rotateChain ks c))
+        pure (rotateChain ks c)
+    let rots = map fst rotated
+        turned = Map.fromList [(chPrefix c, c) | (_, c) <- rotated]
     pure
         Scenario
             { scTeam = team
@@ -138,7 +149,7 @@ genScenario = do
             , scSteps = steps
             , scRotations = rots
             , scLog = wLog final <> rots
-            , scFinal = final
+            , scFinal = final{wIds = Map.union turned (wIds final)}
             }
 
 lastMaybe :: [a] -> Maybe a
@@ -230,6 +241,12 @@ digestOf = eventDigest . event
 getPath :: Srv -> String -> IO (Int, Value)
 getPath srv path = request srv "GET" path Nothing
 
+-- | The identity of a prefix, with the keys it has at the end.
+identityOf :: Scenario -> Text -> Chain
+identityOf sc pfx =
+    fromMaybe (error ("unknown identity " <> show pfx)) $
+        Map.lookup pfx (wIds (scFinal sc))
+
 -- --------------------------------------------------------
 -- Spec
 -- --------------------------------------------------------
@@ -238,9 +255,11 @@ spec :: Spec
 spec = describe "read endpoints" $ do
     describe "INV-41-INDEX/http GET /groups/<gid>" $ modifyMaxSuccess (const 15) $ do
         prop
-            "answers the head and every signer and add target with its current tip, former members included"
+            "answers each member the head and every signer and add target, former members included, with its current tip"
             indexAnswers
-        prop "answers 404 noSuchGroup for an id that is no group" noSuchGroup
+        prop
+            "answers an id that is no group as it answers a stranger"
+            noSuchGroup
     describe "INV-41-AFTER/http GET /kel/<prefix>?after=<sn>" $ modifyMaxSuccess (const 15) $ do
         prop
             "answers exactly the events with s > sn, oldest first; none past the tip"
@@ -250,14 +269,13 @@ spec = describe "read endpoints" $ do
             wholeAnswers
         prop "answers 400 badQuery for a non-canonical after" badAfter
         prop
-            "answers 404 unhosted for a prefix that is not hosted, 400 badQuery first"
+            "answers a prefix that is not hosted as any other that is not one's own, 400 badQuery first"
             unhostedAfter
 
 indexAnswers :: Property
 indexAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
     mapM_ (submit srv) (scLog sc)
-    let tips = expectedTips sc
-        groups = expectedGroups sc
+    let groups = expectedGroups sc
         formers =
             [ pfx
             | Step{stOp = ActOp{opIntent = i, opResult = Right ()}} <- scSteps sc
@@ -266,13 +284,16 @@ indexAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
                 _ -> []
             ]
     answers <- forM (Map.toList groups) $ \(g, seen) -> do
-        r <- getPath srv ("/groups/" <> T.unpack g)
-        pure $
-            counterexample ("group " <> T.unpack g) $
-                r === (200, indexBody tips seen (scFinal sc) g)
+        let readers = maybe [] (members . roster) (chainOf g (scFinal sc))
+        forM readers $ \m -> do
+            r <-
+                getSigned srv (identityOf sc m) ("/groups/" <> T.unpack g)
+            pure $
+                counterexample ("group " <> T.unpack g <> " read by " <> T.unpack m) $
+                    r === (200, indexBody (expectedTips sc) seen (scFinal sc) g)
     pure $
         counterexample ("removed members: " <> show formers) $
-            conjoin answers
+            conjoin (concat answers)
 
 noSuchGroup :: Property
 noSuchGroup = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
@@ -284,8 +305,9 @@ noSuchGroup = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
             , isNothing (chainOf (digestOf se) (scFinal sc))
             ]
                 <> ["Enot-a-digest"]
-    rs <- forM notGroups $ \g -> getPath srv ("/groups/" <> T.unpack g)
-    pure $ conjoin [refused 404 "noSuchGroup" r | r <- rs]
+    s <- signIn srv (identityOf sc (tA (scTeam sc)))
+    rs <- forM notGroups $ \g -> getAs srv s ("/groups/" <> T.unpack g)
+    pure $ conjoin [refused 403 "notAMember" r | r <- rs]
 
 -- | A scenario's identities with their submitted events, oldest first.
 kelsOf :: Scenario -> Map Text [SignedEvent]
@@ -297,10 +319,11 @@ kelsOf sc =
 afterAnswers :: Property
 afterAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
     mapM_ (submit srv) (scLog sc)
-    checks <- forM (Map.toList (kelsOf sc)) $ \(pfx, ses) ->
+    checks <- forM (Map.toList (kelsOf sc)) $ \(pfx, ses) -> do
+        s <- signIn srv (identityOf sc pfx)
         forM [0 .. length ses + 1] $ \sn -> do
             (st, body) <-
-                getPath srv ("/kel/" <> T.unpack pfx <> "?after=" <> show sn)
+                getAs srv s ("/kel/" <> T.unpack pfx <> "?after=" <> show sn)
             pure $
                 counterexample (T.unpack pfx <> " after " <> show sn) $
                     (st, fmap (map digestOf) (fetched body))
@@ -313,8 +336,11 @@ wholeAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
     checks <- forM (Map.toList (kelsOf sc)) $ \(pfx, ses) -> do
         let whole = Right (map digestOf ses)
             path = "/kel/" <> T.unpack pfx
-        rs <- forM [path, path <> "?other=1", path <> "?other=1&after=0"] $ \p ->
-            fmap (fmap (map digestOf) . fetched) <$> getPath srv p
+        s <- signIn srv (identityOf sc pfx)
+        let answered = fmap (fmap (fmap (map digestOf) . fetched))
+        rs <-
+            forM [path, path <> "?other=1", path <> "?other=1&after=0"] $
+                answered . getAs srv s
         pure $
             counterexample (T.unpack pfx) $
                 rs
@@ -350,6 +376,7 @@ unhostedAfter =
     forAll ((,) <$> genScenario <*> genMember) $ \(sc, fresh) ->
         ioProperty $ withSrv $ \srv -> do
             mapM_ (submit srv) (scLog sc)
+            s <- signIn srv (identityOf sc (tA (scTeam sc)))
             let hosted = Map.keysSet (kelsOf sc)
                 unhosted =
                     chPrefix fresh
@@ -360,8 +387,10 @@ unhostedAfter =
             checks <- forM unhosted $ \pfx -> do
                 let path = "/kel/" <> T.unpack pfx
                 found <- forM ["", "?after=0"] $ \q -> do
-                    r <- getPath srv (path <> q)
-                    pure $ counterexample (path <> q) $ refused 404 "unhosted" r
+                    r <- getAs srv s (path <> q)
+                    pure $
+                        counterexample (path <> q) $
+                            refused 403 "notYourHistory" r
                 badQ <- getPath srv (path <> "?after=01")
                 pure $
                     found

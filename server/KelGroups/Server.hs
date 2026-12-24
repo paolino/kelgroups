@@ -6,75 +6,113 @@ Description : HTTP server for kelgroups (WAI application)
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-WAI application over the member KEL store: @POST /kel@ and
-@GET /kel/<prefix>[?after=<sn>]@ host and serve member KELs (the
-whole KEL, or the events after a sequence number), @POST /actions@
-admits group actions and @GET /groups/<gid>@ answers the group
-index: its head and the KEL tips of everyone who signed an action of
-the group or was added to it, and the group as of its last action.
-The reads are not evidence; a client
-re-checks every event it fetches. Every refusal answers its status and
-@{"error": <class>, "detail": <text>}@ and stores nothing.
+WAI application over the member KEL store: @POST /kel@ hosts and
+extends member KELs, @POST /actions@ admits group actions, and the
+reads answer only those who may see them.
+
+A reader asks for a challenge with @POST /challenges@, signs it
+("KelGroups.ReadProof") and sends it to @POST /sessions@, which answers
+a session; reads send it back as @Authorization: Bearer <session>@.
+
+* @GET /kel/<prefix>[?after=<sn>]@: an identity's own KEL, whole or
+  the events after a sequence number, for that identity.
+* @GET /groups/<gid>@: the group index (its head and the KEL tips of
+  everyone who signed an action of the group or was added to it) and the
+  group as of its last action, for a current member.
+* @GET /groups/<gid>/kel/<prefix>[?after=<sn>]@: the history of one of
+  those identities as a current member of the group reads it
+  ("KelGroups.History").
+
+The reads are not evidence; a client re-checks every event it fetches.
+Every refusal answers its status and
+@{"error": <class>, "detail": <text>}@ and stores nothing. Somebody who
+may not read a group, or act in it, gets the same answer whether it
+exists or not.
 -}
 module KelGroups.Server
     ( kelApp
     ) where
 
+import Control.Monad (guard)
 import Data.Aeson
     ( Value (..)
     , eitherDecode
     , encode
     , object
+    , withObject
+    , (.:)
     , (.=)
     )
 import Data.Aeson.Encoding qualified as Encoding
 import Data.Aeson.KeyMap qualified as KeyMap
-import Data.Aeson.Types (Pair)
+import Data.Aeson.Types (Pair, parseEither)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import KelGroups.Access
+    ( Access
+    , Reader (..)
+    , issueChallenge
+    , openSession
+    , ownName
+    , redeemChallenge
+    , sessionReader
+    )
 import KelGroups.Address (addressText)
 import KelGroups.App (AppRefusal (..))
 import KelGroups.Group
     ( Admission (..)
+    , Chain
     , Config (..)
     , Group (..)
     , GroupIndex (..)
     , GroupRefusal (..)
+    , Hosted (..)
     , Mutation (..)
     , Payload (..)
     , Proposal (..)
     , Roster (..)
     , ThresholdRule (..)
+    , chainGroup
     , encodePayload
+    , groupIndex
     , silentMembers
     )
+import KelGroups.History (historyShown)
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
-    , kelEvents
+    , currentKeys
     , kelPrefix
+    , signedByCurrentKey
     )
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , admitAction
-    , lookupIndexed
-    , lookupMemberKel
+    , hostedNow
     , submitMemberEvent
     )
-import Keri.Event (eventSequenceNumber)
+import KelGroups.ReadProof (readProof)
+import Keri.Event (eventDigest, eventSequenceNumber)
 import Keri.Kel (SignedEvent (..))
 import Network.HTTP.Types
     ( HeaderName
     , Status
+    , hAuthorization
+    , hCacheControl
     , hContentType
     , methodGet
     , methodHead
+    , mkStatus
     , status200
     , status400
+    , status401
     , status403
     , status404
     , status409
@@ -85,26 +123,37 @@ import Network.Wai
     ( Application
     , Request
     , Response
+    , mapResponseHeaders
     , pathInfo
     , queryString
+    , requestHeaderHost
+    , requestHeaders
     , requestMethod
     , responseLBS
     , strictRequestBody
     )
 
-{- | The member KEL endpoints, @POST /kel@ and @GET /kel/<prefix>@,
-group action admission, @POST /actions@, and the group index,
-@GET /groups/<gid>@. An unmatched GET or
-HEAD is passed to the optional fallback application (the static
-client files); any other unmatched request answers 404.
+{- | The member KEL endpoints, group action admission and the reads of
+members. An unmatched GET or HEAD is passed to the optional fallback
+application (the static client files), which anybody may read; any
+other unmatched request answers 404.
 -}
-kelApp :: MemberKels s -> Maybe Application -> Application
-kelApp kels mFallback req respond =
+kelApp
+    :: Access -> MemberKels s -> Maybe Application -> Application
+kelApp access kels mFallback req respond =
     case (requestMethod req, pathInfo req) of
         ("POST", ["kel"]) -> handlePostKel kels req respond
-        ("GET", ["kel", pfx]) -> handleGetKel kels pfx req respond
-        ("GET", ["groups", g]) -> handleGetGroup kels g respond
+        ("GET", ["kel", pfx]) ->
+            handleGetKel access kels pfx req respond
+        ("GET", ["groups", g]) ->
+            handleGetGroup access kels g req respond
+        ("GET", ["groups", g, "kel", pfx]) ->
+            handleGetHistory access kels g pfx req respond
         ("POST", ["actions"]) -> handlePostAction kels req respond
+        ("POST", ["challenges"]) ->
+            handlePostChallenge access req respond
+        ("POST", ["sessions"]) ->
+            handlePostSession access kels req respond
         _ -> case mFallback of
             Just fallback
                 | requestMethod req `elem` [methodGet, methodHead] ->
@@ -149,44 +198,6 @@ handlePostKel kels req respond = do
                                 , "digest" .= Kel.tip kel
                                 ]
 
-{- | The hosted KEL, oldest first, in the wire form: the whole KEL,
-or with @?after=<sn>@ the events whose @s@ is above @sn@ (none past
-the tip). 400 @badQuery@ when @after@ is not a canonical decimal,
-checked before the lookup; 404 if unhosted. Other query keys are
-ignored.
--}
-handleGetKel
-    :: MemberKels s
-    -> Text
-    -> Request
-    -> (Response -> IO b)
-    -> IO b
-handleGetKel kels pfx req respond =
-    case traverse canonicalSn (lookup "after" (queryString req)) of
-        Nothing ->
-            respond $
-                refusalResponse
-                    status400
-                    "badQuery"
-                    "after: not a canonical decimal sequence number"
-        Just after -> do
-            mkel <- lookupMemberKel kels pfx
-            respond $ case mkel of
-                Nothing ->
-                    refusalResponse
-                        status404
-                        (refusalName Unhosted)
-                        (T.pack (show Unhosted))
-                Just kel ->
-                    responseLBS status200 jsonHeaders $
-                        Encoding.encodingToLazyByteString $
-                            Encoding.list encodeSignedEvent $
-                                maybe (kelEvents kel) (`kelAfter` kel) after
-
--- | The events of a KEL whose @s@ is above @sn@, oldest first.
-kelAfter :: Int -> MemberKel -> [SignedEvent]
-kelAfter sn = filter ((> sn) . eventSequenceNumber . event) . kelEvents
-
 {- | A non-negative 'Int' in canonical decimal, as the thresholds of
 "KelGroups.Kel.Codec"; a key without a value is none.
 -}
@@ -202,37 +213,8 @@ canonicalSn mv = do
         _ -> Nothing
 
 -- --------------------------------------------------------
--- GET /groups/<gid>
+-- The group as of its last action
 -- --------------------------------------------------------
-
-{- | The group index and what a client must know before signing: 200
-with the head; sorted by prefix, every signer of an action of the
-group and every identity added to it with its KEL tip; and the group
-as of its last action: members, admins, who is silent, the settings,
-the open proposals with their deadlines and the time of that action.
-404 @noSuchGroup@ for an id that is no group.
--}
-handleGetGroup
-    :: MemberKels s -> Text -> (Response -> IO b) -> IO b
-handleGetGroup kels g respond = do
-    found <- lookupIndexed kels g
-    respond $ case found of
-        Nothing ->
-            refusalResponse
-                (groupRefusalStatus NoSuchGroup)
-                (groupRefusalName NoSuchGroup)
-                (T.pack (show NoSuchGroup))
-        Just (GroupIndex{indexHead, indexKels}, group) ->
-            responseLBS status200 jsonHeaders $
-                encode $
-                    object $
-                        [ "head" .= indexHead
-                        , "kels"
-                            .= [ object ["prefix" .= pfx, "tip" .= t]
-                               | (pfx, t) <- indexKels
-                               ]
-                        ]
-                            <> groupFields group
 
 groupFields :: Group -> [Pair]
 groupFields
@@ -293,11 +275,12 @@ handlePostAction kels req respond = do
         Right se -> do
             r <- admitAction kels se
             respond $ case r of
-                Left refusal ->
-                    refusalResponse
-                        (groupRefusalStatus refusal)
-                        (groupRefusalName refusal)
-                        (groupRefusalDetail refusal)
+                Left refused ->
+                    let refusal = withoutExistence refused
+                    in  refusalResponse
+                            (groupRefusalStatus refusal)
+                            (groupRefusalName refusal)
+                            (groupRefusalDetail refusal)
                 Right adm ->
                     responseLBS status200 jsonHeaders $
                         encode $
@@ -307,6 +290,14 @@ handlePostAction kels req respond = do
                                 , "prefix" .= admittedPrefix adm
                                 , "sn" .= admittedSn adm
                                 ]
+
+{- | What a refused action answers: a group that does not exist is
+answered as one the signer is no member of.
+-}
+withoutExistence :: GroupRefusal -> GroupRefusal
+withoutExistence = \case
+    NoSuchGroup -> NotAMember
+    refusal -> refusal
 
 -- | HTTP status of a group action refusal (data model D4).
 groupRefusalStatus :: GroupRefusal -> Status
@@ -432,6 +423,261 @@ refusalResponse status cls detail =
     responseLBS status jsonHeaders $
         encode $
             object ["error" .= cls, "detail" .= detail]
+
+-- --------------------------------------------------------
+-- Signing in: POST /challenges, POST /sessions
+-- --------------------------------------------------------
+
+-- | 200 with a challenge to sign.
+handlePostChallenge :: Access -> Application
+handlePostChallenge access _ respond = do
+    c <- issueChallenge access
+    respond $
+        responseLBS status200 jsonHeaders $
+            encode $
+                object ["challenge" .= c]
+
+-- | What a reader sends to open a session.
+data Proof = Proof
+    { proofReader :: Text
+    , proofChallenge :: Text
+    , proofSignature :: Text
+    }
+
+decodeProof :: Value -> Either String Proof
+decodeProof = parseEither $ withObject "proof" $ \o ->
+    Proof
+        <$> o .: "reader"
+        <*> o .: "challenge"
+        <*> o .: "signature"
+
+{- | 200 with a session for the reader when the challenge is waiting and
+one of the reader's current keys signed 'readProof' of the name the
+request was sent to. 421 @wrongServerName@ for a name that is not this
+server's: a proof made for another server opens nothing here. 401
+@notProven@ otherwise, whatever was wrong.
+-}
+handlePostSession :: Access -> MemberKels s -> Application
+handlePostSession access kels req respond = do
+    body <- strictRequestBody req
+    case eitherDecode body >>= decodeProof of
+        Left err ->
+            respond $ refusalResponse status400 "notDecodable" (T.pack err)
+        Right proof -> case sentTo req of
+            Just host | ownName access host -> do
+                session <- signIn access kels host proof
+                respond $ case session of
+                    Just s ->
+                        responseLBS status200 jsonHeaders $
+                            encode $
+                                object ["session" .= s]
+                    Nothing ->
+                        refusalResponse
+                            status401
+                            "notProven"
+                            "the challenge is used or over, or it is \
+                            \not signed with a current key of the reader"
+            _ ->
+                respond $
+                    refusalResponse
+                        (mkStatus 421 "Misdirected Request")
+                        "wrongServerName"
+                        "this server does not answer to that name"
+
+-- | The host name the request was sent to, in lower case.
+sentTo :: Request -> Maybe Text
+sentTo req = do
+    host <- requestHeaderHost req
+    either (const Nothing) (Just . T.toLower) (TE.decodeUtf8' host)
+
+-- | Redeem the challenge and, when the proof holds, open a session.
+signIn
+    :: Access -> MemberKels s -> Text -> Proof -> IO (Maybe Text)
+signIn access kels host Proof{proofReader, proofChallenge, proofSignature} =
+    do
+        waiting <- redeemChallenge access proofChallenge
+        hosted <- hostedNow kels
+        case Map.lookup proofReader (hostedKels hosted) of
+            Just kel
+                | waiting
+                , signedByCurrentKey
+                    kel
+                    (readProof host proofReader proofChallenge)
+                    proofSignature ->
+                    Just
+                        <$> openSession
+                            access
+                            (Reader proofReader (currentKeys kel))
+            _ -> pure Nothing
+
+-- --------------------------------------------------------
+-- Reading: GET /kel/<prefix>, GET /groups/<gid> and its histories
+-- --------------------------------------------------------
+
+{- | Answer a read for whoever the session stands for, from one committed
+state, so that the check and the answer see the same members and keys.
+401 @notSignedIn@ without a session that lasts, or once the reader's
+keys are no longer those it signed in with. No answer is to be kept:
+the next read is checked again.
+-}
+reading
+    :: Access
+    -> MemberKels s
+    -> Request
+    -> (Response -> IO b)
+    -> (Hosted -> Text -> Response)
+    -> IO b
+reading access kels req respond answer = do
+    held <- maybe (pure Nothing) (sessionReader access) (bearer req)
+    hosted <- hostedNow kels
+    respond . noStore $ case held of
+        Just Reader{readerPrefix, readerKeys}
+            | stillKeys hosted readerPrefix == Just readerKeys ->
+                answer hosted readerPrefix
+        _ ->
+            refusalResponse
+                status401
+                "notSignedIn"
+                "sign a new challenge to read"
+  where
+    stillKeys hosted pfx =
+        currentKeys <$> Map.lookup pfx (hostedKels hosted)
+
+-- | The session of an @Authorization: Bearer@ header.
+bearer :: Request -> Maybe Text
+bearer req = do
+    value <- lookup hAuthorization (requestHeaders req)
+    token <- BS.stripPrefix "Bearer " value
+    either (const Nothing) Just (TE.decodeUtf8' token)
+
+noStore :: Response -> Response
+noStore = mapResponseHeaders ((hCacheControl, "no-store") :)
+
+{- | An identity's own KEL, whole or with @?after=<sn>@ the events whose
+@s@ is above @sn@ (none past the tip). 400 @badQuery@ when @after@ is
+not a canonical decimal, checked first; 403 @notYourHistory@ for any
+other identifier, hosted or not. Other query keys are ignored.
+-}
+handleGetKel
+    :: Access -> MemberKels s -> Text -> Application
+handleGetKel access kels pfx req respond =
+    withAfter req respond $ \after ->
+        reading access kels req respond $ \hosted reader ->
+            case Map.lookup pfx (hostedKels hosted) of
+                Just kel
+                    | pfx == reader ->
+                        events after (Kel.kelEvents kel)
+                _ ->
+                    refusalResponse
+                        status403
+                        "notYourHistory"
+                        "only its own identity reads a history here"
+
+{- | The group index and what a client must know before signing: 200
+with the head; sorted by prefix, every signer of an action of the
+group and every identity added to it with the tip of its history as the
+reader is shown it; and the group as of its last action: members,
+admins, who is silent, the settings, the open proposals with their
+deadlines and the time of that action.
+-}
+handleGetGroup
+    :: Access -> MemberKels s -> Text -> Application
+handleGetGroup access kels g req respond =
+    reading access kels req respond $ \hosted reader ->
+        case memberOf hosted reader g of
+            Nothing -> notAMember
+            Just chain ->
+                let GroupIndex{indexHead, indexKels} =
+                        groupIndex (hostedKels hosted) chain
+                in  responseLBS status200 jsonHeaders $
+                        encode $
+                            object $
+                                [ "head" .= indexHead
+                                , "kels"
+                                    .= [ object
+                                            [ "prefix" .= kelPrefix kel
+                                            , "tip" .= shownTip chain reader kel
+                                            ]
+                                       | (pfx, _) <- indexKels
+                                       , Just kel <-
+                                            [Map.lookup pfx (hostedKels hosted)]
+                                       ]
+                                ]
+                                    <> groupFields (chainGroup chain)
+
+{- | The history of an identity of the group as a current member reads
+it, with @?after=<sn>@ as for one's own. 403 @notAMember@ for anybody
+else, whether the group exists or not; 404 @notInThisGroup@ for an
+identifier that never signed in the group nor was added to it, hosted
+or not.
+-}
+handleGetHistory
+    :: Access -> MemberKels s -> Text -> Text -> Application
+handleGetHistory access kels g pfx req respond =
+    withAfter req respond $ \after ->
+        reading access kels req respond $ \hosted reader ->
+            case memberOf hosted reader g of
+                Nothing -> notAMember
+                Just chain ->
+                    case involvedKel (hostedKels hosted) chain of
+                        Just kel ->
+                            events after (historyShown chain reader kel)
+                        Nothing ->
+                            refusalResponse
+                                status404
+                                "notInThisGroup"
+                                "that identity was never in this group"
+  where
+    involvedKel kels' chain = do
+        _ <- lookup pfx (indexKels (groupIndex kels' chain))
+        Map.lookup pfx kels'
+
+-- | The chain of a group, to a current member of it.
+memberOf :: Hosted -> Text -> Text -> Maybe Chain
+memberOf hosted reader g = do
+    chain <- Map.lookup g (hostedChains hosted)
+    guard (reader `elem` members (groupRoster (chainGroup chain)))
+    pure chain
+
+-- | The digest of the last event the reader is shown of a history.
+shownTip :: Chain -> Text -> MemberKel -> Text
+shownTip chain reader kel =
+    case reverse (historyShown chain reader kel) of
+        se : _ -> eventDigest (event se)
+        [] -> Kel.tip kel
+
+notAMember :: Response
+notAMember =
+    refusalResponse
+        (groupRefusalStatus NotAMember)
+        (groupRefusalName NotAMember)
+        (groupRefusalDetail NotAMember)
+
+-- | Continue with @after@, or refuse a query that is not a number.
+withAfter
+    :: Request
+    -> (Response -> IO b)
+    -> (Maybe Int -> IO b)
+    -> IO b
+withAfter req respond continue =
+    case traverse canonicalSn (lookup "after" (queryString req)) of
+        Nothing ->
+            respond $
+                refusalResponse
+                    status400
+                    "badQuery"
+                    "after: not a canonical decimal sequence number"
+        Just after -> continue after
+
+-- | 200 with these events, or those of them whose @s@ is above @after@.
+events :: Maybe Int -> [SignedEvent] -> Response
+events after ses =
+    responseLBS status200 jsonHeaders $
+        Encoding.encodingToLazyByteString $
+            Encoding.list encodeSignedEvent $
+                maybe ses (\sn -> filter ((> sn) . sn') ses) after
+  where
+    sn' = eventSequenceNumber . event
 
 -- --------------------------------------------------------
 -- Helpers
