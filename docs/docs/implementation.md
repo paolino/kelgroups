@@ -330,9 +330,9 @@ then the head, the roster and the chain, or the refusal with its missing digest.
 signing and key custody are not part of it.
 
 Not established by replay: a server that serves a consistent stale snapshot (an old head with the
-KELs cut after it) cannot be told from an honest one. Anchor application data is re-serialized as
-received; data whose JSON form differs between aeson and the browser (for example `1.0`) fails SAID
-verification and refuses the sync.
+KELs cut after it) cannot be told from an honest one. The client verifies each event over the bytes
+it received. Application data handed to an application is an ordinary JavaScript value, in which
+integers past 2^53 are rounded.
 
 ## Lean 4 Model
 
@@ -340,8 +340,10 @@ Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
 (`Membership`), the server state and admission (`Admission`), and the scenarios the rules are
-checked against (`Example`), which `lake build` evaluates. The same scenarios run against the
-Haskell server and the PureScript client.
+checked against (`Example`), which `lake build` evaluates. The Haskell suite runs the group
+scenarios case by case. The client suite runs them too, except two: the six-person group whose
+admins shrink under an open removal, and the two proposed settings changes with deadlines of their
+own.
 
 The theorems in `Theorems`, `Invariants` and `Axioms` were proved for the previous rules. They
 are not built until they are restated and proved for these.
@@ -372,10 +374,11 @@ answer after the server received the request.
 | Test module | Scope |
 |---|---|
 | `KelSpec` | `INV-41-KEL/unit`: every clause of the KERI rule on inception, rotation and interaction; non-group interactions |
-| `RulesSpec` | The group rules: the Lean scenarios against the client |
+| `RulesSpec` | The group rules: the Lean scenarios against the client, except the two named above |
+| `ExactSpec` | `exact-bytes/unit`: integers past 2^53 and application keys like numbers, read, computed and signed as the server does |
 | `GroupSpec` | `INV-41-SAME/unit`, `INV-41-GAP/unit`, `INV-41-RULE/unit`, `INV-41-LINE/unit`: replay over generated one- and two-group KEL sets |
 | `SyncSpec` | `INV-41-OWN/unit`, `INV-41-REWRITE/unit`: sync, refresh and own history against an in-memory stand-in for the server |
-| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e` against the real server |
+| `E2ESpec` | `INV-41-SAME/e2e`, `INV-41-GAP/e2e`, `INV-41-RETRY/e2e`, `INV-41-RACE/e2e`, `INV-41-OWN/e2e`, `exact-bytes/e2e` against the real server |
 | `JwkSpec` | Key export and import as JWK |
 
 ## CI

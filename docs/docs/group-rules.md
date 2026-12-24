@@ -80,6 +80,12 @@ The identifier of a proposal is the digest of the action that opened it.
 
 A majority is half, rounded up: 1 of 1 or 2, 2 of 3 or 4, 3 of 5.
 
+The proposer's own approval does not count toward a majority of all admins,
+unless they are the only admin. Toward a majority of those present it counts
+only when no other admin is present. So an admin whose one fellow admin is
+silent can propose a removal and approve it, and it waits for its deadline: it
+does not take effect at once, although one is half of two.
+
 - With the approvals of a majority of **all** admins, the change takes effect at
   once.
 - With the approvals of a majority of the admins **present**, it waits. Its
@@ -118,7 +124,8 @@ take effect, such as removing someone already gone, does nothing.
 
 The members present may elect one of themselves. Any member proposes a present
 member, members approve, and a majority of the members present starts the wait.
-An election always waits. **Any signature of any admin cancels it.**
+An election always waits. **Any action that any admin records in this group
+before the deadline cancels it.** After the deadline it comes too late.
 
 ```mermaid
 sequenceDiagram
@@ -144,9 +151,9 @@ dropped. This works for a member with no removal of them open.
 
 - There is no upper limit on `silence`. A group can vote itself a period of
   years, and then a lost admin is counted for years.
-- With two admins who are both present, removing one needs that admin's own
-  approval. With three, removing one needs the approval of both others, the
-  target included.
+- With two admins who are both present, a removal of one that the other proposes
+  takes effect only with the target's own approval. With three, it needs the
+  approval of both admins who did not propose it, the target included.
 - The server's clock decides which signed times are acceptable.
 - A removal already waiting stops only if its majority is lost. Signing
   restores you to the count; it does not by itself cancel a removal that still
