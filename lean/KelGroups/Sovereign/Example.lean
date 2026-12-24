@@ -34,6 +34,7 @@ def encMutation : Mutation → Nat
   | .revoke x => encList [2, x]
   | .configure c => encList [3, encConfig c]
   | .elect x => encList [4, x]
+  | .move a => encList [5, a]
 
 def encPayload : Payload → Nat
   | .genesis c => encList [0, encConfig c]

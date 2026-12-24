@@ -188,6 +188,10 @@ theorem validAt_proposals (g : Group) (ps : List Proposal) (m : Mutation) :
     m.validAt { g with proposals := ps } = m.validAt g := by
   cases m <;> rfl
 
+theorem hush_place (g : Group) (t : Nat) (who : List Ident) :
+    (hush g t who).1.place = g.place := by
+  unfold hush; split <;> rfl
+
 /-- What a change has done once it is enacted. -/
 def Effect (g : Group) : Mutation → Prop
   | .remove x => x ∉ g.members
@@ -195,11 +199,13 @@ def Effect (g : Group) : Mutation → Prop
   | .revoke x => x ∉ g.admins
   | .configure c => g.config = c
   | .elect x => x ∈ g.admins
+  | .move a => g.place = some a
 
 theorem effect_congr {g g' : Group} (hm : g'.members = g.members)
-    (ha : g'.admins = g.admins) (hc : g'.config = g.config) {m : Mutation}
+    (ha : g'.admins = g.admins) (hc : g'.config = g.config) (hp : g'.place = g.place)
+    {m : Mutation}
     (h : Effect g m) : Effect g' m := by
-  cases m <;> simp only [Effect, hm, ha, hc] at h ⊢ <;> exact h
+  cases m <;> simp only [Effect, hm, ha, hc, hp] at h ⊢ <;> exact h
 
 /-- A valid proposal, enacted: the roster and settings are those its change
     makes. -/
@@ -215,12 +221,14 @@ theorem effect_enact {g : Group} {t : Nat} {p : Proposal}
     (hv : p.mutation.validAt g = true) : Effect (enact g t p).1 p.mutation := by
   rw [enact_valid hv]
   unfold lapse
-  refine effect_congr (hush_keeps _ _ _).1 (hush_keeps _ _ _).2.1 (hush_keeps _ _ _).2.2.1 ?_
+  refine effect_congr (hush_keeps _ _ _).1 (hush_keeps _ _ _).2.1 (hush_keeps _ _ _).2.2.1
+    (hush_place _ _ _) ?_
   cases p.mutation with
   | remove x => simp [Effect, cleanup, Mutation.apply]
   | grant x => exact List.mem_cons_self
   | revoke x => simp [Effect, cleanup, Mutation.apply]
   | configure c => rfl
+  | move a => rfl
   | elect x => exact List.mem_cons_self
 
 /-- Enacting a proposal that would not remove `m` leaves `m` a member. -/
@@ -239,6 +247,7 @@ theorem enact_member {g : Group} {t : Nat} {p : Proposal} {m : Ident}
     | grant x => exact hm
     | revoke x => exact hm
     | configure c => exact hm
+    | move a => exact hm
     | elect x => exact hm
   · exact hm
 
@@ -280,6 +289,7 @@ theorem enact_seen (g : Group) (t : Nat) (p : Proposal) (x : Ident) :
     | remove y => exact .inl rfl
     | revoke y => exact .inl rfl
     | configure c => exact .inl rfl
+    | move a => exact .inl rfl
   · exact .inl rfl
 
 theorem enactFull_seen {t H : Nat} (ht : t ≤ H) :
@@ -369,6 +379,7 @@ theorem apply_present_le {g : Group} (nd : g.members.Nodup) (t : Nat) (m : Mutat
   | grant x => exact length_filter_upd nd
   | revoke x => exact Nat.le_succ _
   | configure c => exact Nat.le_succ _
+  | move a => exact Nat.le_succ _
   | elect x => exact length_filter_upd nd
 
 theorem enact_pending {g : Group} {t : Nat} {p : Proposal} (s : Sound g)
@@ -1006,7 +1017,7 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     rw [hgroup, step_group, direct', htime, j, map_idle idle]
   rw [result] at sound' ⊢
   have eff : Effect r p.mutation := hr ▸ effect_enact w.valid
-  refine ⟨effect_congr rfl rfl rfl eff, rmember, rfl, fun nogrant => ?_⟩
+  refine ⟨effect_congr rfl rfl rfl rfl eff, rmember, rfl, fun nogrant => ?_⟩
   refine ⟨sound', rmember, fun x hx h => ?_, (see_here r m m d).mpr (.inl rfl),
     upd_same _ _ _, rfl, idle⟩
   rcases (see_here r m x d).mp h with h | h
@@ -1034,6 +1045,7 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => rw [hmu] at h1; exact h1
       | revoke y => rw [hmu] at h1; exact h1
       | configure c => rw [hmu] at h1; exact h1
+      | move a => rw [hmu] at h1; exact h1
     exact w.alone x hxg was
 
 /-- Signing often enough, `m` carries a wait to its end. -/
@@ -1132,6 +1144,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have e₁m : e₁.members = g.members ∧ e₁.admins = g.admins ∧ e₁.here = g.here ∧
       e₁.config = g.config ∧ e₁.seen = upd g.seen m t := by
     rw [← hd₁]; unfold direct; rw [hpay₁, hready]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  have e₁p : e₁.place = g.place := by
+    rw [← hd₁]; unfold direct; rw [hpay₁, hready]; rfl
   obtain ⟨A, hA, kA⟩ := cleanup_split (g := e₁) hdir₁
     (standing e₁ e₁m.1 e₁m.2.1 e₁m.2.2.1 p₀ rfl rfl) (fun x hx => by cases hx)
   have oldIds : ∀ q ∈ (cleanup g₁).proposals, Idle m q ∧ q.id ≠ p₀.id := by
@@ -1162,6 +1176,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have ha' : h.admins = g.admins := by rw [result₁]; exact e₁m.2.1
   have hh' : h.here = g.here := by rw [result₁]; exact e₁m.2.2.1
   have hc' : h.config = g.config := by rw [result₁]; exact e₁m.2.2.2.1
+  have hpl' : h.place = g.place := by rw [result₁]; exact e₁p
   have hs' : h.seen = upd g.seen m t := by rw [result₁]; exact e₁m.2.2.2.2
   have hl' : h.last = t := by rw [result₁]
   have hp' : h.proposals = A ++ [p₀] := by rw [result₁]
@@ -1234,6 +1249,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       e₂.config = g.config ∧ e₂.seen m = t := by
     rw [← hd₂]; unfold direct; rw [hpay₂, hready₂]
     exact ⟨hm', ha', hh', hc', upd_same _ _ _⟩
+  have e₂p : e₂.place = g.place := by
+    rw [← hd₂]; unfold direct; rw [hpay₂, hready₂]; exact hpl'
   have voters₁ : ∀ x ∈ p₁.approvals,
       x ∈ (if p₁.mutation.isElect then e₂.members else e₂.admins) := by
     intro x hx
@@ -1247,12 +1264,12 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     exact ⟨idle_kept (idleB r hr).1 k, by rw [k.id]; exact (idleB r hr).2⟩
   have valid₂ : mu.validAt (cleanup e₂) = true := by
     have same : ∀ x y : Group, x.members = y.members → x.admins = y.admins →
-        x.here = y.here → mu.validAt x = mu.validAt y := by
-      intro x y hm ha hh
+        x.here = y.here → x.place = y.place → mu.validAt x = mu.validAt y := by
+      intro x y hm ha hh hp
       cases mu <;>
         simp [Mutation.validAt, Mutation.apply, Group.presentAdmins, Group.roster,
-          Group.see, hm, ha, hh]
-    rw [same (cleanup e₂) g e₂m.1 e₂m.2.1 e₂m.2.2.1]; exact hvalid
+          Group.see, hm, ha, hh, hp]
+    rw [same (cleanup e₂) g e₂m.1 e₂m.2.1 e₂m.2.2.1 e₂p]; exact hvalid
   have result₂ : group C skew (s₂.chain gid) =
       { (Sovereign.judge skew e₂ t).1 with last := t } := by
     rw [hgroup₂, step_group, hd₂, htime₂]
@@ -1299,7 +1316,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     refine ⟨s₂, t, run, hi₂, by omega, Nat.le_refl _, ?_⟩
     rw [result]
     have eff : Effect r mu := hr ▸ effect_enact (p := p₁) valid₂
-    refine ⟨effect_congr rfl rfl rfl eff, rmember, rfl, fun nogrant => ?_⟩
+    refine ⟨effect_congr rfl rfl rfl rfl eff, rmember, rfl, fun nogrant => ?_⟩
     have notElect : mu.isElect = false := by
       cases he : mu.isElect with
       | false => rfl
@@ -1321,6 +1338,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => simp only [p₁, hmu] at h1; exact h1
       | revoke y => simp only [p₁, hmu] at h1; exact h1
       | configure cf => simp only [p₁, hmu] at h1; exact h1
+      | move a => simp only [p₁, hmu] at h1; exact h1
     have still_here : r.here m = true := by
       rw [← hr, enact_valid (p := p₁) valid₂]
       have base : ∀ h : Group, h.here m = true → h.seen m = t →
@@ -1342,6 +1360,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
       | revoke y => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
       | configure cf => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
+      | move a => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
     refine ⟨sound₂, rmember, fun x hx h' => ?_, still_here, seenr, rfl, rprops⟩
     have hxg : x ∈ g.members := by
       have := later.members x hx
@@ -1374,6 +1393,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
             · simp [Group.withSay, e]
           | grant x => rfl
           | configure c => rfl
+          | move a => rfl
           | elect x => rfl
         simp [p₁, this, say, counted, majority]
       · have none := noAdmins he

@@ -8,6 +8,7 @@ import KelGroups.Sovereign.Majority
 import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
+import KelGroups.Sovereign.Place
 
 namespace KelGroups.Sovereign
 
@@ -145,5 +146,26 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.founder_is_the_group' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms founder_is_the_group
+
+/-- info: 'KelGroups.Sovereign.perform_copy_only' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms perform_copy_only
+
+/-- info: 'KelGroups.Sovereign.lives_reachable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms lives_reachable
+
+/-- info: 'KelGroups.Sovereign.nothing_after_move' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms nothing_after_move
+
+/-- info: 'KelGroups.Sovereign.only_presence_when_due' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms only_presence_when_due
+
+/-- info: 'KelGroups.Sovereign.started' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms started
+
+/-- info: 'KelGroups.Sovereign.same_after_move' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms same_after_move
+
+/-- info: 'KelGroups.Sovereign.no_quiet_second' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms no_quiet_second
 
 end KelGroups.Sovereign

@@ -187,6 +187,7 @@ theorem apply_members (g : Group) (t : Nat) (m : Mutation) :
   | grant y => exact hx
   | revoke y => exact hx
   | configure c => exact hx
+  | move a => exact hx
   | elect y => exact hx
 
 theorem guardOk_spec {r : Roster} (h : guardOk r = true) :
@@ -252,6 +253,15 @@ theorem apply_sound {g : Group} {t : Nat} {m : Mutation} (s : Sound g)
         approvals_here := s.approvals_here
         timed := fun _ => hc c rfl
         configs := s.configs }
+  | move a =>
+    exact
+      { admins_members := s.admins_members
+        guard := s.guard
+        members_nodup := s.members_nodup
+        admins_nodup := s.admins_nodup
+        approvals_here := s.approvals_here
+        timed := s.timed
+        configs := s.configs }
   | elect x =>
     simp [Mutation.validAt] at hv
     exact promoted x hv.1.1.1.1 (by simpa using hv.1.1.1.2)
@@ -279,6 +289,7 @@ theorem later_enact {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals
       exact ⟨q, (List.mem_filter.mp hq).1, .refl q⟩
     · cases hm : p.mutation with
       | configure c => exact .inr ⟨p, hp, hm⟩
+      | move a => exact .inl rfl
       | remove x => exact .inl rfl
       | grant x => exact .inl rfl
       | revoke x => exact .inl rfl
