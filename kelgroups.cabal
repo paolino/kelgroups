@@ -68,6 +68,7 @@ library
     KelGroups.Access
     KelGroups.History
     KelGroups.Kel.Store
+    KelGroups.Locked
     KelGroups.Server
 
   build-depends:
@@ -118,6 +119,7 @@ test-suite invariants
     GroupSpec
     GroupStoreSpec
     GroupWorld
+    LockedSpec
     MemberKelFixtures
     MemberKelServerSpec
     MemberKelSpec
