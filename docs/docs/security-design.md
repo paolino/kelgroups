@@ -284,6 +284,7 @@ on, and removing them, or their leaving, stops them from that action on.
 | anybody | the client's own pages | |
 | an identity, in any group or none | its own history, whole | `notYourHistory`, the same whether that identity is hosted or not |
 | a current member of a group | the group, its head, and the whole history of every identity that is or was in it, key replacements made after leaving included | `notAMember`, the same whether the group exists or not; an identity never in the group is `notInThisGroup`, the same whether it is hosted or not |
+| a current admin of a group | also the history of an identity made to join it and not let in yet: who adds them needs their key | as above |
 | anybody else | nothing of a group | `notSignedIn` without a session, `notAMember` with one |
 
 An action submitted by somebody who is no member is answered `notAMember`

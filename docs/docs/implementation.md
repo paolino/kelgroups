@@ -214,7 +214,7 @@ each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` pa
 | signing in under a name that is not the server's | 421 | `wrongServerName` |
 | no current member of the group, or no such group | 403 | `notAMember` |
 | another identity's history outside a group, hosted or not | 403 | `notYourHistory` |
-| a history of an identity never in the group, hosted or not | 404 | `notInThisGroup` |
+| a history of an identity never in the group, hosted or not, unless an admin asks and it was made to join | 404 | `notInThisGroup` |
 
 `KelGroups.Access` keeps challenges and sessions in memory (`newAccess` takes the `Limits`, the
 predicate saying which host names are the server's, and the clock). `KelGroups.History.historyShown`
