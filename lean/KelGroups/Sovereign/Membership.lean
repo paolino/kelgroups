@@ -1,50 +1,414 @@
 /-
-  KelGroups.Sovereign.Membership — membership derived from a group chain by
-  replaying its core actions, and the core membership rules.
+  KelGroups.Sovereign.Membership — the group derived from a chain by replaying
+  its actions: members, admins, presence, open proposals, and the rules that
+  decide when a change takes effect.
+
+  A group is computed only when an action is recorded. The action's time first
+  runs the group forward through every instant at which someone went silent or
+  a deadline fell, in order; then the signer is present and the action has its
+  effect; then every open proposal is judged.
 -/
 import KelGroups.Sovereign.Types
 
 namespace KelGroups.Sovereign
 
+open KERI.Crypto
+
 /-- Members and admins of a group. -/
 structure Roster where
   members : List Ident
   admins : List Ident
-  deriving Repr
+  deriving DecidableEq, Repr
 
-/-- Effect of one admitted action on the roster. -/
-def applyCore (r : Roster) (a : Action) : Roster :=
-  match a.payload with
-  | .genesis => ⟨[a.signer], [a.signer]⟩
-  | .add x => ⟨x :: r.members, r.admins⟩
-  | .remove x => ⟨r.members.filter (· != x), r.admins.filter (· != x)⟩
-  | .grant x => ⟨r.members, x :: r.admins⟩
-  | .revoke x => ⟨r.members, r.admins.filter (· != x)⟩
-  | .leave => ⟨r.members.filter (· != a.signer), r.admins.filter (· != a.signer)⟩
-  | .app _ => r
+/-- A change waiting for approvals. `due` is the instant it takes effect if
+    nothing stops it: fixed when the wait starts, as that action's time plus
+    the wait then in force. -/
+structure Proposal where
+  id : Digest
+  proposer : Ident
+  mutation : Mutation
+  approvals : List Ident
+  due : Option Nat
+  deriving DecidableEq, Repr
 
-/-- Membership of a chain: replay of its actions in admission order. -/
-def roster (chain : List Action) : Roster :=
-  chain.foldl applyCore ⟨[], []⟩
+/-- The replayed state of a group. -/
+structure Group where
+  members : List Ident
+  admins : List Ident
+  /-- Time of each identity's last sign of presence. -/
+  seen : Ident → Nat
+  /-- Who is present. A member who went silent stays silent until they act. -/
+  here : Ident → Bool
+  config : Config
+  /-- Open proposals, oldest first. -/
+  proposals : List Proposal
+  /-- Time of the last recorded action. -/
+  last : Nat
 
-/-- Last-admin guard: the roster after the action has no members, or has an admin. -/
+/-- The state before a genesis. Its parameters are placeholders: no action but
+    a genesis is admitted on it, and a genesis brings its own. -/
+def Group.none : Group :=
+  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0⟩, [], 0⟩
+
+/-- Members and admins of a group. -/
+def Group.roster (g : Group) : Roster := ⟨g.members, g.admins⟩
+
+/-- Point update of a function. -/
+def upd {β : Type} (f : Nat → β) (i : Nat) (v : β) : Nat → β :=
+  fun j => if j = i then v else f j
+
+/-- `x` gives a sign of presence at time `t`. -/
+def Group.see (g : Group) (x : Ident) (t : Nat) : Group :=
+  { g with seen := upd g.seen x t, here := upd g.here x true }
+
+/-! ## What the application sees -/
+
+/-- What a group shows its application: members, admins by status, and the
+    members present. -/
+structure View where
+  members : List Ident
+  admins : List Ident
+  present : List Ident
+  deriving DecidableEq, Repr
+
+def Group.presentAdmins (g : Group) : List Ident := g.admins.filter g.here
+
+def Group.presentMembers (g : Group) : List Ident := g.members.filter g.here
+
+def Group.view (g : Group) : View := ⟨g.members, g.admins, g.presentMembers⟩
+
+/-- The admins present in a view: who votes. -/
+def View.presentAdmins (v : View) : List Ident := v.admins.filter v.present.contains
+
+/-- One change to one member, or to the settings of the group. -/
+inductive Change where
+  | added (x : Ident)
+  | removed (x : Ident)
+  | granted (x : Ident)
+  | revoked (x : Ident)
+  /-- Everyone who went silent at the same instant. -/
+  | wentSilent (who : List Ident)
+  | cameBack (x : Ident)
+  | configured
+  deriving DecidableEq, Repr
+
+/-- A change, when it happened, the group just before and just after it, and
+    the vote threshold in force after it. -/
+structure Happening where
+  time : Nat
+  change : Change
+  before : View
+  after : View
+  threshold : ThresholdRule
+  deriving DecidableEq, Repr
+
+/-- The happening that takes `g` to `g'`. -/
+def happening (t : Nat) (c : Change) (g g' : Group) : Happening :=
+  ⟨t, c, g.view, g'.view, g'.config.threshold⟩
+
+/-! ## Majorities -/
+
+def majority (n : Nat) : Nat := (n + 1) / 2
+
+/-- Approvals of `p` among the voters `B`. The proposer's own counts only when
+    `own` holds. -/
+def counted (B : List Ident) (p : Proposal) (own : Bool) : Nat :=
+  (B.filter fun x => p.approvals.contains x && (x != p.proposer || own)).length
+
+/-- Present admins approve it by a majority of ALL admins. A proposer who is
+    the only admin approves alone. An election never passes this way. -/
+def passesFull (g : Group) (p : Proposal) : Bool :=
+  !p.mutation.isElect && !g.admins.isEmpty &&
+    decide (majority g.admins.length ≤
+      counted g.presentAdmins p (g.admins.all (· == p.proposer)))
+
+/-- A majority of a non-empty set of present voters, the proposer alone if
+    nobody else is among them. -/
+def reaches (B : List Ident) (p : Proposal) : Bool :=
+  !B.isEmpty && decide (majority B.length ≤ counted B p (B.all (· == p.proposer)))
+
+/-- Passes among those present: the admins, or, for an election, the members
+    while no admin is present. -/
+def passesPresent (g : Group) (p : Proposal) : Bool :=
+  if p.mutation.isElect then g.presentAdmins.isEmpty && reaches g.presentMembers p
+  else reaches g.presentAdmins p
+
+/-! ## Changes -/
+
+/-- Last-admin guard: the roster has no members, or has an admin. -/
 def guardOk (r : Roster) : Bool :=
   r.members.isEmpty || !r.admins.isEmpty
 
-/-- Core membership rules for an action against the chain it would extend.
-    `hosted x` says x's KEL is hosted. The rule "signer is a current member,
-    or the action is the genesis" is admission's, not repeated here. -/
-def membershipOk (C : Assumptions) (hosted : Ident → Bool)
-    (chain : List Action) (a : Action) : Bool :=
-  let r := roster chain
-  guardOk (applyCore r a) &&
+/-- The effect of an enacted change at time `t`. A new admin starts present. -/
+def Mutation.apply (g : Group) (t : Nat) : Mutation → Group
+  | .remove x =>
+    { g with members := g.members.filter (· != x), admins := g.admins.filter (· != x) }
+  | .grant x => { g.see x t with admins := x :: g.admins }
+  | .revoke x => { g with admins := g.admins.filter (· != x) }
+  | .configure c => { g with config := c }
+  | .elect x => { g.see x t with admins := x :: g.admins }
+
+/-- What an enacted change is to the application. -/
+def Mutation.change : Mutation → Change
+  | .remove x => .removed x
+  | .grant x => .granted x
+  | .revoke x => .revoked x
+  | .configure _ => .configured
+  | .elect x => .granted x
+
+/-- Whether the change makes sense on `g`: checked when it is proposed and
+    again when it takes effect. -/
+def Mutation.validAt (g : Group) (m : Mutation) : Bool :=
+  (match m with
+    | .remove x => g.members.contains x
+    | .grant x => g.members.contains x && !g.admins.contains x
+    | .revoke x => g.admins.contains x
+    | .configure _ => true
+    | .elect x =>
+      g.members.contains x && !g.admins.contains x && g.here x &&
+        g.presentAdmins.isEmpty) &&
+  guardOk (m.apply g 0).roster
+
+/-- New parameters must be valid. Checked once, when proposed. -/
+def Mutation.configOk (skew : Nat) : Mutation → Bool
+  | .configure c => c.valid skew
+  | _ => true
+
+/-- A proposal stays open while its proposer keeps the standing to propose it:
+    an admin, or a member for an election; and no election survives an admin
+    being present. -/
+def keeps (g : Group) (p : Proposal) : Bool :=
+  if p.mutation.isElect then
+    g.members.contains p.proposer && g.presentAdmins.isEmpty
+  else g.admins.contains p.proposer
+
+/-- Drop the proposals that lost their standing. -/
+def cleanup (g : Group) : Group :=
+  { g with proposals := g.proposals.filter (keeps g) }
+
+/-! ## Going silent -/
+
+/-- `who` go silent together at time `t`, and their approvals are dropped. -/
+def hush (g : Group) (t : Nat) (who : List Ident) : Group × List Happening :=
+  if who.isEmpty then (g, [])
+  else
+    let g' := { g with
+      here := fun x => g.here x && !who.contains x
+      proposals := g.proposals.map fun p =>
+        { p with approvals := p.approvals.filter (!who.contains ·) } }
+    (g', [happening t (.wentSilent who) g g'])
+
+/-- Members whose period has already ended at `t` go silent now. Only a change
+    of settings makes this happen at once. -/
+def lapse (g : Group) (t : Nat) : Group × List Happening :=
+  hush g t (g.presentMembers.filter fun x => decide (g.seen x + g.config.silence < t))
+
+/-! ## Taking effect -/
+
+/-- Take `p` off the open proposals at time `t`, apply its change if it is
+    still valid, drop the proposals that lost their standing with it, and
+    silence whoever new settings leave behind. -/
+def enact (g : Group) (t : Nat) (p : Proposal) : Group × List Happening :=
+  let g₀ := { g with proposals := g.proposals.filter (·.id != p.id) }
+  if p.mutation.validAt g₀ then
+    let g₁ := p.mutation.apply g₀ t
+    let r := lapse (cleanup g₁) t
+    (r.1, happening t p.mutation.change g₀ g₁ :: r.2)
+  else (g₀, [])
+
+/-- Enact, one at a time, the proposals a majority of all admins approved.
+    `fuel` is at least the number of open proposals. -/
+def enactFull (t : Nat) : Nat → Group × List Happening → Group × List Happening
+  | 0, acc => acc
+  | fuel + 1, acc =>
+    match acc.1.proposals.find? (passesFull acc.1) with
+    | Option.none => acc
+    | some p =>
+      let r := enact acc.1 t p
+      enactFull t fuel (r.1, acc.2 ++ r.2)
+
+/-! ## Time passing -/
+
+/-- Something that happens by itself. -/
+inductive Tick where
+  | silence (who : List Ident)
+  | deadline (p : Proposal)
+
+/-- The first of the entries with the smallest instant. -/
+def earliest {α : Type} : List (Nat × α) → Option (Nat × α)
+  | [] => Option.none
+  | x :: xs =>
+    match earliest xs with
+    | Option.none => some x
+    | some y => if y.1 < x.1 then some y else some x
+
+/-- Present members whose silence period ends by `t`, with the instant. A
+    period that already ended ends at `now`. -/
+def silences (g : Group) (now t : Nat) : List (Nat × Ident) :=
+  g.presentMembers.filterMap fun x =>
+    let i := max now (g.seen x + g.config.silence + 1)
+    if i ≤ t then some (i, x) else Option.none
+
+/-- Waits that end by `t`, oldest proposal first. -/
+def deadlines (g : Group) (now t : Nat) : List (Nat × Proposal) :=
+  g.proposals.filterMap fun p =>
+    p.due.bind fun d => if max now d ≤ t then some (max now d, p) else Option.none
+
+/-- The next thing to happen by itself up to `t`; at equal instants silence
+    comes before a deadline. -/
+def nextTick (g : Group) (now t : Nat) : Option (Nat × Tick) :=
+  let ss := silences g now t
+  let quiet := (earliest ss).map fun s =>
+    (s.1, Tick.silence ((ss.filter (·.1 == s.1)).map (·.2)))
+  match quiet, earliest (deadlines g now t) with
+  | some s, some d => if d.1 < s.1 then some (d.1, .deadline d.2) else some s
+  | some s, Option.none => some s
+  | Option.none, some d => some (d.1, .deadline d.2)
+  | Option.none, Option.none => Option.none
+
+/-- A deadline enacts its proposal, and with it whatever that leaves approved
+    by a majority of all admins. -/
+def tick (g : Group) (i : Nat) : Tick → Group × List Happening
+  | .silence who => hush g i who
+  | .deadline p =>
+    let r := enact g i p
+    enactFull i r.1.proposals.length r
+
+def advanceFrom (t : Nat) : Nat → Nat → Group → Group × List Happening
+  | 0, _, g => (g, [])
+  | fuel + 1, now, g =>
+    match nextTick g now t with
+    | Option.none => (g, [])
+    | some (i, k) =>
+      let r := tick g i k
+      let s := advanceFrom t fuel i r.1
+      (s.1, r.2 ++ s.2)
+
+/-- Run the group forward to `t`. Each instant silences a present member or
+    closes an open proposal, so the fuel is never exhausted. -/
+def advance (g : Group) (t : Nat) : Group × List Happening :=
+  advanceFrom t ((g.proposals.length + 1) * (g.members.length + 1)) g.last g
+
+/-! ## Judging after an action -/
+
+/-- Start the wait of a proposal that passes among those present, keep its
+    deadline, or stop it. A signed time can be `skew` behind the server's
+    clock, so the wait is that much longer. -/
+def mark (skew : Nat) (g : Group) (t : Nat) (p : Proposal) : Proposal :=
+  { p with due :=
+      if passesPresent g p then some (p.due.getD (t + skew + g.config.wait))
+      else Option.none }
+
+/-- Judge every open proposal after an action recorded at `t`. -/
+def judge (skew : Nat) (g : Group) (t : Nat) : Group × List Happening :=
+  let r := enactFull t g.proposals.length (cleanup g, [])
+  ({ r.1 with proposals := r.1.proposals.map (mark skew r.1 t) }, r.2)
+
+/-! ## One action -/
+
+/-- The direct effect of an action. `id` is the id a proposal opened by it
+    gets. -/
+def direct (id : Digest) (g : Group) (a : Action) : Group :=
   match a.payload with
-  | .genesis => chain.isEmpty && a.gid == C.said a
-  | .add x => r.admins.contains a.signer && !r.members.contains x && hosted x
-  | .remove x => r.admins.contains a.signer && r.members.contains x
-  | .grant x => r.admins.contains a.signer && r.members.contains x && !r.admins.contains x
-  | .revoke x => r.admins.contains a.signer && r.admins.contains x
-  | .leave => true
+  | .genesis c =>
+    { g with members := [a.signer], admins := [a.signer], config := c }
+  | .add x => { g.see x a.time with members := x :: g.members }
+  | .leave =>
+    { g with members := g.members.filter (· != a.signer),
+             admins := g.admins.filter (· != a.signer) }
+  | .propose m =>
+    { g with proposals := g.proposals ++ [⟨id, a.signer, m, [], Option.none⟩] }
+  | .approve i =>
+    { g with proposals := g.proposals.map fun p =>
+        if p.id == i then { p with approvals := p.approvals ++ [a.signer] } else p }
+  | .present => g
+  | .app _ => g
+
+/-- What the direct effect is to the application. -/
+def directHappening (g g' : Group) (a : Action) : List Happening :=
+  match a.payload with
+  | .genesis _ => [happening a.time (.added a.signer) g g']
+  | .add x => [happening a.time (.added x) g g']
+  | .leave => [happening a.time (.removed a.signer) g g']
+  | _ => []
+
+/-- A recorded action: the group after it, what happened up to it, the view and
+    threshold its data is judged on, and what it changed. -/
+structure Stepped where
+  group : Group
+  /-- The instants that passed, then the signer coming back. -/
+  passed : List Happening
+  view : View
+  threshold : ThresholdRule
+  caused : List Happening
+
+def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
+  let s := advance g a.time
+  let g₁ := s.1.see a.signer a.time
+  let back :=
+    if s.1.members.contains a.signer && !s.1.here a.signer then
+      [happening a.time (.cameBack a.signer) s.1 g₁]
+    else []
+  let g₂ := direct (idOf a) g₁ a
+  let j := judge skew g₂ a.time
+  { group := { j.1 with last := a.time }
+    passed := s.2 ++ back
+    view := g₁.view
+    threshold := g₁.config.threshold
+    caused := directHappening g₁ g₂ a ++ j.2 }
+
+/-- The group of a chain: replay of its actions in admission order. -/
+def replay (idOf : Action → Digest) (skew : Nat) (chain : List Action) : Group :=
+  chain.foldl (fun g a => (g.step idOf skew a).group) Group.none
+
+/-! ## The group rules of admission -/
+
+/-- The rules for an action against the group run forward to its time, with
+    the signer present. `hosted x` says x's KEL is hosted. Membership of the
+    signer and the rules on time are `groupOk`'s. -/
+def membershipOk (skew : Nat) (hosted : Ident → Bool) (g : Group) (a : Action) : Bool :=
+  match a.payload with
+  | .genesis c => c.valid skew
+  | .add x => g.admins.contains a.signer && !g.members.contains x && hosted x
+  | .propose m =>
+    (m.isElect || g.admins.contains a.signer) && m.configOk skew && m.validAt g
+  | .approve i =>
+    match g.proposals.find? (·.id == i) with
+    | Option.none => false
+    | some p =>
+      !p.approvals.contains a.signer &&
+      if p.mutation.isElect then
+        g.presentAdmins.isEmpty &&
+          (a.signer != p.proposer || g.presentMembers == [a.signer])
+      else
+        g.admins.contains a.signer &&
+          (a.signer != p.proposer || g.presentAdmins == [a.signer])
+  | .leave => guardOk (direct 0 g a).roster
+  | .present => true
   | .app _ => true
+
+/-- The application's judge of its own data, given the group's chain and the
+    action. -/
+abbrev Judge := List Action → Action → Bool
+
+/-- Ask the application about its own data, and about nothing else. -/
+def appOk (judge : Judge) (chain : List Action) (a : Action) : Bool :=
+  match a.payload with
+  | .app _ => judge chain a
+  | _ => true
+
+/-- An action is fresh: not before the group's last, not after the server's
+    clock `now`, and not more than `skew` older than it. -/
+def fresh (skew now last t : Nat) : Bool :=
+  decide (last ≤ t) && decide (t ≤ now) && decide (now ≤ t + skew)
+
+/-- The group conditions of admission. -/
+def groupOk (skew : Nat) (hosted : Ident → Bool) (judge : Judge) (now : Nat)
+    (chain : List Action) (g : Group) (a : Action) : Bool :=
+  let s := (advance g a.time).1
+  fresh skew now g.last a.time &&
+  (a.payload.isGenesis || s.members.contains a.signer) &&
+  membershipOk skew hosted (s.see a.signer a.time) a &&
+  appOk judge chain a
 
 end KelGroups.Sovereign
