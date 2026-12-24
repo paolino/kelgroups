@@ -369,9 +369,12 @@ lasts can push out a challenge before it is answered.
 
 Anybody can make identities, and a server keeps them before anybody adds them to
 a group. It keeps at most 200 events of identities that wait to be added to one
-group, and 2000 of all others that are in none; when there is no room it forgets
-those older than 30 days, and otherwise answers `tooManyWaiting`. Who is or was in
-a group is never counted nor forgotten. While somebody keeps the room of a group
+group, and 2000 of all others that are in none; over that it answers
+`tooManyWaiting`. It forgets those who have waited for more than 30 days as soon as
+the next identity event comes. Who is or was in a group is never counted nor
+forgotten. Those who came before their group was founded count among its 200 from
+then on: they may be more, and no others are taken until there is room. A copy of a
+group brings only who is or was in it. While somebody keeps the room of a group
 full, nobody new can present themselves to that group; its members notice nothing.
 
 **What this does not protect.** Whoever runs the server reads everything.

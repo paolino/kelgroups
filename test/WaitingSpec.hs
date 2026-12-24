@@ -8,13 +8,20 @@ Strangers fill the room there is for them, and only that.
 -}
 module WaitingSpec (spec) where
 
-import Control.Monad (forM_, replicateM)
+import Control.Monad (forM_, replicateM, void)
+import Data.Either (isRight)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.Maybe (isJust)
+import Data.Maybe (fromJust, isJust)
 import Data.Text (Text)
-import Database.SQLite.Simple (Only (..), query, withConnection)
+import Database.SQLite.Simple
+    ( Only (..)
+    , execute_
+    , query
+    , withConnection
+    )
 import GroupFixtures (actWith, groupOf)
 import KelGroups.App (noApp)
+import KelGroups.Copy (Copy (..), How (..), StartRefusal (..), copyOf)
 import KelGroups.Group
     ( Admission (..)
     , Config (..)
@@ -126,7 +133,7 @@ spec = describe "identities that are in no group" $ do
                 submit (bKels b) (fst (rotateChain keys c))
                     `shouldReturn` Nothing
 
-    it "are forgotten after some time, when their room is needed" $
+    it "are forgotten after some time" $
         withGroup $ \b -> do
             js <- joiners (bGroup b) 5
             forM_ (take 2 js) $ \j -> host (bKels b) j `shouldReturn` Nothing
@@ -160,3 +167,68 @@ spec = describe "identities that are in no group" $ do
             modifyIORef' (bClock b) (+ 100)
             host again (js !! 1) `shouldReturn` Nothing
             closeMemberKels again
+
+    it "are forgotten also while there is room" $
+        withGroup $ \b -> do
+            js <- joiners (bGroup b) 2
+            host (bKels b) (js !! 0) `shouldReturn` Nothing
+            modifyIORef' (bClock b) (+ 11)
+            host (bKels b) (js !! 1) `shouldReturn` Nothing
+            mapM (here b) js `shouldReturn` [False, True]
+
+    it "of an earlier version wait from the day this one starts" $
+        withGroup $ \b -> do
+            js <- joiners (bGroup b) 3
+            host (bKels b) (js !! 0) `shouldReturn` Nothing
+            withConnection (bPath b) $ \c ->
+                execute_ c "DELETE FROM waiting_since"
+            modifyIORef' (bClock b) (+ 100)
+            again <-
+                openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
+            modifyIORef' (bClock b) (+ 10)
+            host again (js !! 1) `shouldReturn` Nothing
+            modifyIORef' (bClock b) (+ 1)
+            host again (js !! 2) `shouldReturn` Nothing
+            mapM (fmap isJust . lookupMemberKel again . chPrefix) js
+                `shouldReturn` [False, True, True]
+            -- The founder, whom no row names either, stays
+            isJust <$> lookupMemberKel again (bGroup b) `shouldReturn` True
+            closeMemberKels again
+
+    it "come with no copy, and can come back after one" $
+        withGroup $ \b -> do
+            j <- head' <$> joiners (bGroup b) 1
+            whole <- fromJust . (`copyOf` bGroup b) <$> hostedNow (bKels b)
+            withDb $ \path -> do
+                there <-
+                    openMemberKelsWith small noApp (readIORef (bClock b)) path
+                host there j `shouldReturn` Nothing
+                let start = fmap void . startFrom there Nothing Recover
+                start whole{copyKels = chEvents j : copyKels whole}
+                    `shouldReturn` Left (CopyRefused (NotOfThisGroup (chPrefix j)))
+                start whole `shouldReturn` Right ()
+                isJust <$> lookupMemberKel there (chPrefix j)
+                    `shouldReturn` False
+                host there j `shouldReturn` Nothing
+                closeMemberKels there
+
+    it "count in the room of their group from when it is founded" $
+        withDb $ \path -> do
+            clock <- newIORef 1000
+            kels <-
+                openMemberKelsWith (Waiting 2 9 10) noApp (readIORef clock) path
+            alice <- head' <$> founders 1
+            js <- joiners (chPrefix alice) 4
+            forM_ (alice : take 3 js) $ \c -> host kels c `shouldReturn` Nothing
+            let (g, _) =
+                    says Nothing (Genesis (Config 1000 600 (MoreThan 1 2))) alice
+            isRight <$> admitAction kels g `shouldReturn` True
+            -- One too many came before the group: they stay, no more is taken
+            host kels (js !! 3) `shouldReturn` Just TooManyWaiting
+            modifyIORef' clock (+ 11)
+            host kels (js !! 3) `shouldReturn` Nothing
+            mapM (fmap isJust . lookupMemberKel kels . chPrefix) js
+                `shouldReturn` [False, False, False, True]
+            closeMemberKels kels
+  where
+    head' = (!! 0)

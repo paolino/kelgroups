@@ -78,8 +78,6 @@ import Data.Function (on)
 import Data.List (groupBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
-import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -315,13 +313,18 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                     mksConn
                     "SELECT prefix FROM waiting_since WHERE time < ?"
                     (Only (now - waitingSeconds mksWaiting))
-        let gone = Map.keysSet (Map.filter (waits before) (hostedKels before `Map.restrictKeys` old))
+        let gone =
+                Map.keysSet
+                    (Map.filter (waits before) (hostedKels before `Map.restrictKeys` old))
             hosted = before{hostedKels = hostedKels before `Map.withoutKeys` gone}
         case decide hosted se of
             Left r -> pure (Left r)
             Right kel
                 | hasRoom mksWaiting hosted kel -> do
-                    let state = hosted{hostedKels = Map.insert (kelPrefix kel) kel (hostedKels hosted)}
+                    let state =
+                            hosted
+                                { hostedKels = Map.insert (kelPrefix kel) kel (hostedKels hosted)
+                                }
                     commitWith (times now kel gone old) kels se (state, apps)
                     pure (Right kel)
                 | otherwise -> pure (Left TooManyWaiting)
@@ -342,13 +345,20 @@ arrived conn now pfx =
 
 -- | Delete the history of an identity.
 forget :: Connection -> Text -> IO ()
-forget conn =
-    execute conn "DELETE FROM member_kel_events WHERE prefix = ?" . Only
+forget conn pfx = do
+    execute
+        conn
+        "DELETE FROM member_kel_events WHERE prefix = ?"
+        (Only pfx)
+    execute conn "DELETE FROM waiting_since WHERE prefix = ?" (Only pfx)
 
 -- | Whether an identity never was in its group, if there is one here.
 waits :: Hosted -> MemberKel -> Bool
 waits Hosted{hostedChains} = \kel ->
-    maybe True (Set.notMember (kelPrefix kel)) (Map.lookup (kelHome kel) people)
+    maybe
+        True
+        (Set.notMember (kelPrefix kel))
+        (Map.lookup (kelHome kel) people)
   where
     people = Map.map chainPeople hostedChains
 
