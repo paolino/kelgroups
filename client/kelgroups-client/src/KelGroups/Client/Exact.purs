@@ -16,6 +16,7 @@ module KelGroups.Client.Exact
   , exactInteger
   , valueExact
   , canonical
+  , plain
   ) where
 
 import Prelude
@@ -83,3 +84,7 @@ foreign import valueExact :: Exact -> Json
 
 -- | The server's canonical text of a value.
 foreign import canonical :: Json -> String
+
+-- | Whether a canonical text holds only whole numbers, and no backspace nor
+-- | form feed: KERI programs write those in another way.
+foreign import plain :: String -> Boolean

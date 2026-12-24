@@ -30,6 +30,7 @@ import Control.Concurrent.MVar
     )
 import Control.Exception (SomeException, bracket, catch, try)
 import Control.Monad (forM)
+import Data.Aeson (Value (..))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
@@ -454,7 +455,7 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                     changedRot =
                         mapRotation
                             ( \RotationData{..} ->
-                                RotationData{config = ["x"], ..}
+                                RotationData{anchors = [String "x"], ..}
                             )
                             (event rotSe)
                     -- breaks only the reveal: right p, s, SAID, own signatures

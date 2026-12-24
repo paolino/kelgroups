@@ -411,6 +411,11 @@ classSpec = modifyMaxSuccess (const 10) $ do
                                 InceptionData{witnessThreshold = 1, ..}
                         )
                     ,
+                        ( "notAsKeriWrites"
+                        , icpVariant $
+                            \InceptionData{..} -> InceptionData{config = ["EO"], ..}
+                        )
+                    ,
                         ( "invalidSignatures"
                         , icp `signedWith` []
                         )

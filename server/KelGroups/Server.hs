@@ -403,6 +403,7 @@ refusalStatus = \case
     MissingNextCommitment -> status422
     ThresholdOutOfRange -> status422
     WitnessesPresent -> status422
+    NotAsKeriWrites -> status422
     CommitmentNotRevealed -> status422
     InvalidSignatures -> status422
 
@@ -417,6 +418,7 @@ refusalName = \case
     MissingNextCommitment -> "missingNextCommitment"
     ThresholdOutOfRange -> "thresholdOutOfRange"
     WitnessesPresent -> "witnessesPresent"
+    NotAsKeriWrites -> "notAsKeriWrites"
     ForeignPrefix -> "foreignPrefix"
     NotTipSuccessor -> "notTipSuccessor"
     CommitmentNotRevealed -> "commitmentNotRevealed"

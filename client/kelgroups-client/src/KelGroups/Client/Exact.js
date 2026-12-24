@@ -172,3 +172,11 @@ export const canonical = (json) => {
     "}"
   );
 };
+
+// Only whole numbers, no longer than Python reads (4300 digits), and texts
+// without a backspace or a form feed.
+export const plain = (text) => {
+  const bare = text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const escapes = text.match(/\\(?:u[0-9a-f]{4}|.)/g) ?? [];
+  return !/\d[.e]|\d{4301}/.test(bare) && !escapes.some((e) => e === "\\u0008" || e === "\\u000c");
+};
