@@ -34,10 +34,8 @@ module KelGroups.Locked
 
 import Control.Monad (guard)
 import Crypto.Cipher.XSalsa qualified as XSalsa
-import Crypto.Error (maybeCryptoError)
 import Crypto.Hash (SHA512 (SHA512), hashWith)
 import Crypto.MAC.Poly1305 qualified as Poly1305
-import Crypto.PubKey.Curve25519 qualified as X25519
 import Data.Bits (clearBit, shiftL, shiftR, (.&.))
 import Data.ByteArray (constEq, convert)
 import Data.ByteString (ByteString)
@@ -45,6 +43,7 @@ import Data.ByteString qualified as B
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
+import KelGroups.X25519 (agree, publicOf)
 
 -- | 32 random bytes, once.
 newtype GroupKey = GroupKey {groupKeyBytes :: ByteString}
@@ -70,13 +69,11 @@ public key: 80 bytes.
 copyFor :: Place -> GroupKey -> Text -> ByteString -> ByteString
 copyFor p (GroupKey k) who signing = fromMaybe (B.replicate 80 0) $ do
     theirs <- montgomery signing
-    once <-
-        secret
-            ( derive
+    let once =
+            derive
                 "kelgroups key copy 1"
                 [k, placed p, TE.encodeUtf8 who, signing]
-            )
-    let once' = convert (X25519.toPublic once)
+    once' <- publicOf once
     shared <- agreed once theirs
     pure (once' <> box (copyKey shared once' theirs) noNonce k)
 
@@ -86,10 +83,11 @@ openCopy seed copy = do
     guard (B.length seed == 32 && B.length copy == 80)
     let (once, locked) = B.splitAt 32 copy
     -- The Ed25519 secret scalar of the seed
-    own <- secret (B.take 32 (sha512 seed))
+    let own = B.take 32 (sha512 seed)
+    mine <- publicOf own
     shared <- agreed own once
     unbox
-        (copyKey shared once (convert (X25519.toPublic own)))
+        (copyKey shared once mine)
         noNonce
         locked
         >>= groupKey
@@ -158,14 +156,10 @@ joined = foldMap (\b -> long (B.length b) <> b)
 sha512 :: ByteString -> ByteString
 sha512 = convert . hashWith SHA512
 
-secret :: ByteString -> Maybe X25519.SecretKey
-secret = maybeCryptoError . X25519.secretKey
-
 -- | What two keys agree on, unless one of them agrees with everybody.
-agreed :: X25519.SecretKey -> ByteString -> Maybe ByteString
+agreed :: ByteString -> ByteString -> Maybe ByteString
 agreed own theirs = do
-    public <- maybeCryptoError (X25519.publicKey theirs)
-    let shared = convert (X25519.dh public own)
+    shared <- agree own theirs
     shared <$ guard (B.any (/= 0) shared)
 
 {- | The key to agree with of who signs with this Ed25519 key:

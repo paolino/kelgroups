@@ -11,6 +11,7 @@ module LockedSpec (spec) where
 
 import Crypto.Error (throwCryptoError)
 import Crypto.Hash (SHA512 (SHA512), hashWith)
+import Crypto.PubKey.Curve25519 qualified as X25519
 import Crypto.PubKey.Ed25519 qualified as Ed25519
 import Data.Bits (xor)
 import Data.ByteArray (convert)
@@ -20,6 +21,7 @@ import Data.ByteString qualified as B
 import Data.Maybe (fromJust)
 import Data.Text.Encoding qualified as TE
 import KelGroups.Locked
+import KelGroups.X25519 (agree, publicOf)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.QuickCheck
     ( Gen
@@ -108,6 +110,18 @@ spec = describe "the key of a group" $ do
                 ]
         map (copyFor place key "EAnna") weak `shouldBe` [none, none, none]
         fmap groupKeyBytes (openCopy (from 64 32) none) `shouldBe` Nothing
+
+    it "is agreed on as crypton does" $
+        forAll ((,) <$> bytes 32 <*> bytes 32) $ \(mine, theirs) -> do
+            let public = convert . X25519.toPublic . throwCryptoError . X25519.secretKey
+                shared =
+                    convert
+                        ( X25519.dh
+                            (throwCryptoError (X25519.publicKey (public theirs :: ByteString)))
+                            (throwCryptoError (X25519.secretKey mine))
+                        )
+            publicOf mine `shouldBe` Just (public mine)
+            agree mine (public theirs) `shouldBe` Just shared
 
     it "gives the one before, in its place only" $
         forAll ((,) <$> bytes 32 <*> bytes 32) $
