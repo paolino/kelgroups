@@ -9,6 +9,29 @@ by majority, and when admins stop answering, those present can still decide afte
 server holds no key: every action is signed by a member. The rules follow the Lean 4 model in
 `lean/KelGroups/Sovereign`.
 
+## Who this is for
+
+| You are | You want | Start with |
+|---|---|---|
+| A member or an admin of a group | to know who can change it, and what happens when people stop answering | [Group rules](group-rules.md) |
+| Someone deciding whether to trust a server | to know what it can and cannot do | [Security Design](security-design.md) |
+| A group that wants to leave a server | to take its history along | [Moving a group](moving-a-group.md) |
+| Somebody building an application | the library, the endpoints and the client | [Implementation](implementation.md) |
+
+```mermaid
+flowchart LR
+    subgraph members["Each member's device"]
+        C["client<br/>holds the key,<br/>checks every history"]
+    end
+    subgraph host["Server, holds no key"]
+        S["admits one signed<br/>action at a time"]
+        D[("every member's<br/>history")]
+    end
+    C -->|"signed action"| S
+    S --> D
+    D -->|"one's own history;<br/>a group, to its members"| C
+```
+
 ## Packages
 
 | Package | Language | Role |
@@ -33,4 +56,4 @@ server holds no key: every action is signed by a member. The rules follow the Le
 - [Security Design](security-design.md) — what the server can and cannot do, what members sign, key loss and theft
 - [Implementation](implementation.md) — modules, member KELs, group actions, membership, store, endpoints
 - [Key Export](key-export.md) — member keys as JWK
-- [Roadmap](roadmap.md)
+- [Old roadmap](roadmap.md) — an earlier design, kept as history
