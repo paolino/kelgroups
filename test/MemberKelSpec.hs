@@ -14,7 +14,7 @@ every refused variant breaks exactly one rule.
 module MemberKelSpec (spec) where
 
 import Control.Monad (foldM)
-import Data.Aeson (Value (..), decodeStrict, object, (.=))
+import Data.Aeson (Value (..), decodeStrict, object, toJSON, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
@@ -68,6 +68,7 @@ import MemberKelFixtures
     , sigOf
     , signAll
     , signIdx
+    , sizedAs
     , startChain
     )
 import Test.Hspec (Spec, describe)
@@ -463,7 +464,7 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                 rotAltered =
                     resaid $
                         mapRotation
-                            (\RotationData{..} -> RotationData{config = ["x"], ..})
+                            (\RotationData{..} -> RotationData{anchors = [String "x"], ..})
                             rotEvt
             in  conjoin
                     [ accepted (host (withSigs good))
@@ -669,6 +670,63 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                             \RotationData{..} ->
                                 RotationData{witnessesRemoved = [w], ..}
                     ]
+
+    prop
+        "an event KERI programs would write otherwise is refused, and an \
+        \accented text is not"
+        $ forAll genRotationInputs
+        $ \(ch, n1, _) ->
+            let kel = kelOf ch
+                kps = ksPairs (chCurrent ch)
+                revealed = ksPairs (chNext ch)
+                ixn = interactionOf (chPrefix ch) (chSn ch + 1) (chTip ch)
+                rot =
+                    rotationOf
+                        (chPrefix ch)
+                        (chSn ch + 1)
+                        (chTip ch)
+                        (chNext ch)
+                        n1
+                saying v =
+                    resaid . \case
+                        Interaction InteractionData{..} ->
+                            Interaction InteractionData{anchors = [v], ..}
+                        Rotation RotationData{..} ->
+                            Rotation RotationData{anchors = [v], ..}
+                        e -> e
+                memo t = object ["memo" .= (t :: Text)]
+                both v =
+                    [ appendInteraction kel (signAll kps (saying v ixn))
+                    , rotate kel (signAll revealed (saying v rot))
+                    ]
+                icp = inceptionOf (chCurrent ch) (chNext ch)
+                withTraits =
+                    mapInception
+                        ( \InceptionData{..} ->
+                            InceptionData{config = ["EO"], ..}
+                        )
+                missized = sizedAs 1
+            in  conjoin $
+                    map accepted (both (memo "caffè \9749\n\t\"tè\""))
+                        <> map accepted (both (Number (10 ^ (1000 :: Int) - 1)))
+                        <> map accepted (both (Number (1 - 10 ^ (4300 :: Int))))
+                        <> map
+                            (refusedAs NotAsKeriWrites)
+                            ( concatMap
+                                both
+                                [ Number 0.01
+                                , Number (10 ^ (4300 :: Int))
+                                , toJSON [object ["a" .= Number 2.5]]
+                                , memo "a\bb"
+                                , memo "a\fb"
+                                , object ["a\fb" .= Null]
+                                ]
+                                <> [ host (signAll kps (resaid (withTraits icp)))
+                                   , host (signAll kps (missized icp))
+                                   , appendInteraction kel (signAll kps (missized ixn))
+                                   , rotate kel (signAll revealed (missized rot))
+                                   ]
+                            )
 
     prop "each append function refuses the other event kinds" $
         forAll genRotationInputs $ \(ch, n1, _) ->

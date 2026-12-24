@@ -111,7 +111,11 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
   indices, and meet the threshold of the controlling keys: an inception and a rotation its own
   `k`/`kt` (a rotation also the prior `nt` over the same revealed keys), an interaction the
   current keys;
-- it has no witnesses.
+- it has no witnesses;
+- KERI programs read it as it is written: its version string declares its size in bytes, an
+  inception has no configuration traits, and its anchors hold only whole numbers of up
+  to 4300 digits and no text with a backspace or form feed, which those programs write in
+  another way or do not read.
 
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
@@ -149,8 +153,8 @@ Wire form of a signed event, the POST body and each element of the GET array:
  "signatures": [{"index": 0, "signature": "0B..."}]}
 ```
 
-The event carries exactly the labels keri-hs serializes for its kind, `s` in hexadecimal and the
-thresholds in decimal; a history returns each event in that canonical byte form.
+The event carries exactly the labels keri-hs serializes for its kind, `s` and the
+thresholds in hexadecimal; a history returns each event in that canonical byte form.
 
 | Refusal | Status | `error` |
 |---|---|---|
@@ -159,6 +163,7 @@ thresholds in decimal; a history returns each event in that canonical byte form.
 | SAID mismatch, `i` != `d`, inception `s` not 0 | 422 | `saidMismatch`, `prefixNotSaid`, `inceptionNotFirst` |
 | an inception that does not say, and only say, what its identity is for | 422 | `noGroupNamed` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
+| a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |

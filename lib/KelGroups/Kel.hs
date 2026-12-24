@@ -58,16 +58,21 @@ module KelGroups.Kel
     ) where
 
 import Control.Monad (foldM, unless, when)
-import Data.Aeson (Value, withObject, (.:), (.:?))
+import Data.Aeson (Value (..), encode, withObject, (.:), (.:?))
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy.Char8 qualified as LC
+import Data.Char (isDigit)
 import Data.Foldable (toList)
 import Data.List (nub)
 import Data.Maybe (fromMaybe, isJust)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
+import Data.Text qualified as T
 import KelGroups.Address (Address)
 import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.DerivationCode (DerivationCode (..))
@@ -84,6 +89,7 @@ import Keri.Event
     , eventType
     )
 import Keri.Event.Serialize (serializeEvent)
+import Keri.Event.Version (mkVersion)
 import Keri.Kel (SignedEvent (..))
 import Keri.KeyState.PreRotation (verifyCommitment)
 
@@ -129,6 +135,11 @@ data KelRefusal
       ThresholdOutOfRange
     | -- | Witnesses or a witness threshold
       WitnessesPresent
+    | {- | Otherwise right, but not as KERI programs write or take it: a
+      declared size that is not its own, configuration traits, a number
+      that is not whole, or a backspace or form feed in a text
+      -}
+      NotAsKeriWrites
     | -- | @i@ is not the prefix of the KEL it extends
       ForeignPrefix
     | -- | @p@ is not the tip digest or @s@ not the tip's @s@ + 1
@@ -143,6 +154,10 @@ data KelRefusal
       Unhosted
     | -- | A rotation of an identity whose group was moved to this address
       GroupMovedAway Address
+    | {- | An inception or a rotation of an identity that is in no group,
+      when the server keeps as much of such identities as it wants to
+      -}
+      TooManyWaiting
     deriving stock (Show, Eq)
 
 -- | The signed events of the KEL, oldest first.
@@ -189,6 +204,7 @@ host se@SignedEvent{event, signatures} = case event of
                 signatures
             )
             $ Left InvalidSignatures
+        asKeriWrites event
         pure
             MemberKel
                 { kelPrefix = prefix
@@ -252,6 +268,7 @@ rotate kel se@SignedEvent{event, signatures} = case event of
                 && signaturesMeet keys (kelNextThreshold kel) msg signatures
             )
             $ Left InvalidSignatures
+        asKeriWrites event
         pure
             kel
                 { kelLog = kelLog kel |> se
@@ -280,6 +297,7 @@ appendInteraction kel se@SignedEvent{event, signatures} =
                     signatures
                 )
                 $ Left InvalidSignatures
+            asKeriWrites event
             pure
                 kel
                     { kelLog = kelLog kel |> se
@@ -319,6 +337,43 @@ establishment keys kt next nt noWitnesses = do
     unless (kt >= 1 && kt <= length keys && nt <= length next) $
         Left ThresholdOutOfRange
     unless noWitnesses $ Left WitnessesPresent
+
+{- | KERI programs write an event again from what they read in it, and refuse
+it when the bytes differ. So its size is the one it declares, and its anchors
+hold nothing that they write in another way.
+-}
+asKeriWrites :: Event -> Either KelRefusal ()
+asKeriWrites event =
+    unless (sized && plain) $ Left NotAsKeriWrites
+  where
+    sized = said == mkVersion (BS.length (serializeEvent event))
+    (said, plain) = case event of
+        Inception InceptionData{version, config, anchors} ->
+            (version, null config && all plainValue anchors)
+        Rotation RotationData{version, anchors} ->
+            (version, all plainValue anchors)
+        Interaction InteractionData{version, anchors} ->
+            (version, all plainValue anchors)
+        Receipt{} -> (T.empty, False)
+
+{- | Whole numbers, no longer than Python reads (4300 digits), and texts
+without a backspace or a form feed.
+-}
+plainValue :: Value -> Bool
+plainValue = \case
+    Object o ->
+        all
+            (\(k, v) -> plainText (Key.toText k) && plainValue v)
+            (KeyMap.toList o)
+    Array xs -> all plainValue xs
+    String t -> plainText t
+    n@Number{} ->
+        let digits = LC.dropWhile (== '-') (encode n)
+        in  LC.all isDigit digits && LC.length digits <= 4300
+    Bool _ -> True
+    Null -> True
+  where
+    plainText = T.all (`notElem` ("\b\f" :: String))
 
 -- | The revealed keys are exactly the committed ones, in order.
 reveals :: [Text] -> [Text] -> Bool
