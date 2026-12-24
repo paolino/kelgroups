@@ -9,8 +9,8 @@ module Test.E2ESpec (checks) where
 
 import Prelude
 
-import Data.Argonaut.Core (fromString, stringify)
-import Data.Argonaut.Parser (jsonParser)
+import Data.Argonaut.Core (fromString)
+import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (for_)
@@ -29,6 +29,9 @@ import KelGroups.Client.Sync (Submission(..), act, sync)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
+import Test.ExactSpec (appData, beyond, genesisText, serverOrder)
+import Test.Fixtures (digestOf, genKeys, incept, interactText)
+import Data.String (Pattern(..), contains)
 import Test.GroupSpec (matches)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
@@ -42,7 +45,7 @@ import Test.World as W
 
 postTo :: String -> String -> SignedEvent -> Aff { status :: Int, body :: String }
 postTo base path se =
-  Fetch.fetch (base <> path) { method: "POST", body: stringify (encodeSignedEvent se) }
+  Fetch.fetch (base <> path) { method: "POST", body: encodeSignedEvent se }
 
 admitted :: String -> { status :: Int, body :: String } -> Aff Unit
 admitted what r =
@@ -109,7 +112,7 @@ priorOf se = case se.event of
   _ -> ""
 
 postedDigest :: String -> String
-postedDigest body = case jsonParser body >>= decodeSignedEvent of
+postedDigest body = case parseExact body >>= decodeSignedEvent of
   Right se -> eventDigest se.event
   Left _ -> ""
 
@@ -276,6 +279,33 @@ checks base =
               , Tuple "both on the chain, the loser last"
                   (Array.takeEnd 2 (chainDigests one) === [ da, db ])
               , Tuple "final views equal" (one === two)
+              ]
+        ]
+    , check "exact-bytes/e2e"
+        "integers past 2^53 and application keys like numbers are read and signed as the server writes them"
+        [ effectful "a group with such settings, and such application data" do
+            now <- liftEffect systemClock
+            a <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+            sa <- case Array.head a.current.pairs of
+              Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
+              Nothing -> fail "no key"
+            case Array.head a.events of
+              Just icp -> postTo base "/kel" icp >>= admitted "inception"
+              Nothing -> fail "no inception"
+            let
+              Tuple genesis _ = interactText [ genesisText now beyond ] a
+              g = digestOf genesis
+            postTo base "/actions" genesis >>= admitted "genesis"
+            v0 <- sync http g Nothing >>= viewOf
+            calls <- newCalls
+            r <- act systemClock (recording calls http) sa v0 (App appData)
+            sent <- posts calls
+            v1 <- sync http g (Just v0) >>= viewOf
+            pure
+              [ Tuple "the server admits the client's bytes" (map isAdmitted r === Right true)
+              , Tuple "sent in the server's key order"
+                  (map (contains (Pattern serverOrder)) sent === [ true ])
+              , Tuple "and the client replays them" (Array.length (chainDigests v1) === 2)
               ]
         ]
     , check "INV-41-OWN/e2e"

@@ -20,6 +20,7 @@ module Test.Fixtures
   , inceptN
   , rotate
   , interact
+  , interactText
   , resaid
   , withEvent
   , lastEvent
@@ -62,9 +63,11 @@ import Keri.Cesr.Encode as Cesr
 import Keri.Crypto.Digest (computeSaid, saidPlaceholder)
 import Keri.Event (Event(..), eventDigest, eventSequenceNumber)
 import Keri.Event.Inception (mkInception)
-import Keri.Event.Interaction (mkInteraction)
 import Keri.Event.Rotation (mkRotation)
-import Keri.Event.Serialize (serializeEvent)
+import JS.BigInt (BigInt)
+import JS.BigInt as BigInt
+import KelGroups.Client.Exact (canonical)
+import KelGroups.Client.Kel (eventText, interaction)
 import Keri.Kel (SignedEvent)
 import Keri.KeyState.PreRotation (commitKey)
 import Test.QuickCheck.Gen (Gen, chooseInt, vectorOf)
@@ -104,7 +107,7 @@ commit kp = fromRight "" (commitKey (pubKey kp))
 sigOf :: Uint8Array -> Event -> String
 sigOf sk e =
   Cesr.encode
-    { code: Ed25519Sig, raw: NaCl.sign (encodeUtf8 (serializeEvent e)) sk }
+    { code: Ed25519Sig, raw: NaCl.sign (encodeUtf8 (eventText e)) sk }
 
 -- | Sign with every pair, index = position.
 signWith :: Array KeyPair -> Event -> SignedEvent
@@ -172,13 +175,17 @@ rotate nxt id =
 
 -- | Interact with these anchors, signed by the current keys.
 interact :: Array Json -> Ident -> Tuple SignedEvent Ident
-interact anchors id =
+interact anchors = interactText (map canonical anchors)
+
+-- | Interact with anchors given as the text to be signed.
+interactText :: Array String -> Ident -> Tuple SignedEvent Ident
+interactText texts id =
   let
-    e = mkInteraction
+    e = interaction
       { prefix: id.prefix
       , sequenceNumber: id.sn + 1
       , priorDigest: id.tip
-      , anchors
+      , anchors: map fromString texts
       }
     se = signWith id.current.pairs e
   in
@@ -211,18 +218,18 @@ resaid = case _ of
     let
       self = d.prefix == d.digest
       ph = d { digest = saidPlaceholder, prefix = saidPlaceholder }
-      said = computeSaid (serializeEvent (Inception ph))
+      said = computeSaid (eventText (Inception ph))
     in
       Inception d { digest = said, prefix = if self then said else d.prefix }
   Rotation d ->
     Rotation d
       { digest = computeSaid
-          (serializeEvent (Rotation d { digest = saidPlaceholder }))
+          (eventText (Rotation d { digest = saidPlaceholder }))
       }
   Interaction d ->
     Interaction d
       { digest = computeSaid
-          (serializeEvent (Interaction d { digest = saidPlaceholder }))
+          (eventText (Interaction d { digest = saidPlaceholder }))
       }
   other -> other
 
@@ -230,8 +237,8 @@ obj :: Array (Tuple String Json) -> Json
 obj = fromObject <<< Object.fromFoldable
 
 -- | The time the scenarios that need no server sign with.
-testTime :: Number
-testTime = 1000.0
+testTime :: BigInt
+testTime = BigInt.fromInt 1000
 
 -- | A genesis at 'testTime' with the scenario settings.
 genesisAnchor :: Json
@@ -239,20 +246,20 @@ genesisAnchor = genesisAnchorAt testTime
 
 -- | `{"payload": {"config": c, "t": "genesis"}, "time": t}`, the group
 -- | remembering a signer for longer than any scenario runs.
-genesisAnchorAt :: Number -> Json
+genesisAnchorAt :: BigInt -> Json
 genesisAnchorAt time = obj
   [ Tuple "payload"
       (obj [ Tuple "config" (configJ 1000000000.0 600.0), Tuple "t" (fromString "genesis") ])
-  , Tuple "time" (fromNumber time)
+  , Tuple "time" (fromNumber (BigInt.toNumber time))
   ]
 
 -- | `{"group": g, "payload": pl, "prev": h, "time": t}`
-actionAnchor :: Number -> String -> String -> Json -> Json
+actionAnchor :: BigInt -> String -> String -> Json -> Json
 actionAnchor time g h pl = obj
   [ Tuple "group" (fromString g)
   , Tuple "payload" pl
   , Tuple "prev" (fromString h)
-  , Tuple "time" (fromNumber time)
+  , Tuple "time" (fromNumber (BigInt.toNumber time))
   ]
 
 configJ :: Number -> Number -> Json

@@ -44,19 +44,7 @@ module KelGroups.Client.Group
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core
-  ( Json
-  , caseJson
-  , fromArray
-  , fromBoolean
-  , fromNumber
-  , fromObject
-  , fromString
-  , jsonNull
-  , toNumber
-  , toObject
-  , toString
-  )
+import Data.Argonaut.Core (Json, fromObject, fromString, toString)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
@@ -64,7 +52,6 @@ import Data.Foldable (minimum)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Number (floor)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
@@ -73,6 +60,15 @@ import FFI.TweetNaCl as NaCl
 import FFI.Uint8Array as U8
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact
+  ( Exact
+  , exactInteger
+  , exactObject
+  , exactString
+  , parseExact
+  , valueExact
+  )
 import KelGroups.Client.Rules
   ( Config
   , Mutation(..)
@@ -90,6 +86,10 @@ import KelGroups.Client.Kel
   , Prefix
   , SyncRefusal(..)
   , ValidatedKel
+  , anchor
+  , anchorText
+  , eventText
+  , interaction
   , kelEvents
   , kelKeys
   , kelSn
@@ -98,8 +98,6 @@ import KelGroups.Client.Kel
 import Keri.Cesr.DerivationCode (DerivationCode(..))
 import Keri.Cesr.Encode as Cesr
 import Keri.Event (Event(..))
-import Keri.Event.Interaction (mkInteraction)
-import Keri.Event.Serialize (serializeEvent)
 import Keri.Kel (SignedEvent)
 
 -- | A group identifier: the SAID of the group's genesis action.
@@ -112,7 +110,7 @@ type Action =
   , p :: Digest
   , payload :: Payload
   , prev :: Maybe Digest
-  , time :: Number
+  , time :: BigInt
   , digest :: Digest
   , sn :: Int
   }
@@ -150,8 +148,8 @@ type Signer = { prefix :: Prefix, secretKey :: Uint8Array }
 decodeAction :: SignedEvent -> Either String Action
 decodeAction se = case se.event of
   Interaction d -> case d.anchors of
-    [ anchor ] -> do
-      { gid, payload, prev, time } <- parseAnchor d.digest anchor
+    [ held ] -> do
+      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.digest
       pure
         { signer: d.prefix
         , gid
@@ -167,8 +165,8 @@ decodeAction se = case se.event of
 
 parseAnchor
   :: Digest
-  -> Json
-  -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: Number }
+  -> Exact
+  -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: BigInt }
 parseAnchor d json = do
   o <- object "group anchor" json
   payload <- field o "payload" >>= parsePayload
@@ -183,7 +181,7 @@ parseAnchor d json = do
       prev <- field o "prev" >>= string "prev"
       pure { gid, payload, prev: Just prev, time }
 
-parsePayload :: Json -> Either String Payload
+parsePayload :: Exact -> Either String Payload
 parsePayload json = do
   o <- object "payload" json
   t <- field o "t" >>= string "t"
@@ -204,10 +202,10 @@ parsePayload json = do
     "present" -> Present <$ exactKeys "present payload" [ "t" ] o
     "app" -> do
       exactKeys "app payload" [ "t", "data" ] o
-      App <$> field o "data"
+      App <<< valueExact <$> field o "data"
     other -> Left ("unknown payload " <> show other)
 
-parseMutation :: Json -> Either String Mutation
+parseMutation :: Exact -> Either String Mutation
 parseMutation json = do
   o <- object "mutation" json
   t <- field o "t" >>= string "t"
@@ -225,7 +223,7 @@ parseMutation json = do
       Configure <$> (field o "config" >>= parseConfig)
     other -> Left ("unknown mutation " <> show other)
 
-parseConfig :: Json -> Either String Config
+parseConfig :: Exact -> Either String Config
 parseConfig json = do
   o <- object "config" json
   exactKeys "config" [ "silence", "wait", "threshold" ] o
@@ -246,27 +244,29 @@ parseConfig json = do
       other -> Left ("unknown threshold " <> show other)
 
 -- | A field holding a whole number that is not negative.
-natural :: Object Json -> String -> Either String Number
-natural o k = do
-  n <- field o k >>= note (k <> ": not a number") <<< toNumber
-  unless (n >= 0.0 && floor n == n) $ Left (k <> ": not a natural number")
-  pure n
+natural :: Object Exact -> String -> Either String BigInt
+natural o k = field o k >>= note (k <> ": not a natural number") <<< exactInteger
 
 -- | The anchor of an action of group `g` extending head `h`, signed at
--- | `time`, its keys in the order the server re-serializes them (sorted),
--- | application data included. A genesis names no group and no head.
-encodeAnchor :: GroupId -> Digest -> Number -> Payload -> Json
-encodeAnchor g h time = case _ of
-  pl@(Genesis _) -> obj
-    [ Tuple "payload" (payloadJson pl)
-    , Tuple "time" (fromNumber time)
+-- | `time`, written as the server writes it: keys in code point order,
+-- | application data included, and whole numbers in full. A genesis names
+-- | no group and no head.
+encodeAnchor :: GroupId -> Digest -> BigInt -> Payload -> Json
+encodeAnchor g h time payload = anchor case payload of
+  Genesis _ -> obj
+    [ Tuple "payload" (payloadJson payload)
+    , Tuple "time" (whole time)
     ]
-  pl -> obj
+  _ -> obj
     [ Tuple "group" (fromString g)
-    , Tuple "payload" (payloadJson pl)
+    , Tuple "payload" (payloadJson payload)
     , Tuple "prev" (fromString h)
-    , Tuple "time" (fromNumber time)
+    , Tuple "time" (whole time)
     ]
+
+-- | A whole number of any size among JavaScript values: only `canonical`
+-- | reads it.
+foreign import whole :: BigInt -> Json
 
 payloadJson :: Payload -> Json
 payloadJson = case _ of
@@ -276,7 +276,7 @@ payloadJson = case _ of
   Approve i -> obj [ Tuple "proposal" (fromString i), tag "approve" ]
   Leave -> obj [ tag "leave" ]
   Present -> obj [ tag "present" ]
-  App d -> obj [ Tuple "data" (sortKeys d), tag "app" ]
+  App d -> obj [ Tuple "data" d, tag "app" ]
 
 mutationJson :: Mutation -> Json
 mutationJson = case _ of
@@ -290,41 +290,22 @@ mutationJson = case _ of
 
 configJson :: Config -> Json
 configJson c = obj
-  [ Tuple "silence" (fromNumber c.silence)
+  [ Tuple "silence" (whole c.silence)
   , Tuple "threshold" (ruleJson c.threshold)
-  , Tuple "wait" (fromNumber c.wait)
+  , Tuple "wait" (whole c.wait)
   ]
   where
   ruleJson = case _ of
     AtLeast n d -> ruled "atLeast" n d
     MoreThan n d -> ruled "moreThan" n d
   ruled t n d = obj
-    [ Tuple "den" (fromNumber d), Tuple "num" (fromNumber n), tag t ]
+    [ Tuple "den" (whole d), Tuple "num" (whole n), tag t ]
 
 tag :: String -> Tuple String Json
 tag t = Tuple "t" (fromString t)
 
 obj :: Array (Tuple String Json) -> Json
 obj = fromObject <<< Object.fromFoldable
-
--- | Every object's keys in sorted order, as aeson writes them.
-sortKeys :: Json -> Json
-sortKeys json = caseJson
-  (const jsonNull)
-  fromBoolean
-  fromNumber
-  fromString
-  (fromArray <<< map sortKeys)
-  ( \o -> obj
-      ( map (\k -> Tuple k (maybe' (Object.lookup k o)))
-          (Array.sort (Object.keys o))
-      )
-  )
-  json
-  where
-  maybe' = case _ of
-    Just v -> sortKeys v
-    Nothing -> jsonNull
 
 -- | Walk from `head` back to the genesis of group `g` by local lookup
 -- | among the group actions of the validated KELs: a digest found nowhere
@@ -438,14 +419,14 @@ snOf se = case se.event of
 -- | time is `now` (seconds), or the group's last recorded time when `now`
 -- | is before it. A signer whose KEL is not in the view, or whose key is not a
 -- | current key, signs nothing (`NotSigner`).
-signAction :: Signer -> Number -> GroupView -> Payload -> Either SyncRefusal SignedEvent
+signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 signAction s now (GroupView v) payload = do
   let notSigner = NotSigner { prefix: s.prefix }
   kel <- note notSigner (Map.lookup s.prefix v.kels)
   let key = Cesr.encode { code: Ed25519PubKey, raw: U8.slice 32 64 s.secretKey }
   index <- note notSigner (Array.elemIndex key (kelKeys kel))
   let
-    event = mkInteraction
+    event = interaction
       { prefix: s.prefix
       , sequenceNumber: kelSn kel + 1
       , priorDigest: kelTip kel
@@ -453,20 +434,20 @@ signAction s now (GroupView v) payload = do
       }
     signature = Cesr.encode
       { code: Ed25519Sig
-      , raw: NaCl.sign (encodeUtf8 (serializeEvent event)) s.secretKey
+      , raw: NaCl.sign (encodeUtf8 (eventText event)) s.secretKey
       }
   pure { event, signatures: [ { index, signature } ] }
 
-object :: String -> Json -> Either String (Object Json)
-object what = note (what <> ": not an object") <<< toObject
+object :: String -> Exact -> Either String (Object Exact)
+object what = note (what <> ": not an object") <<< exactObject
 
-string :: String -> Json -> Either String String
-string what = note (what <> ": not a string") <<< toString
+string :: String -> Exact -> Either String String
+string what = note (what <> ": not a string") <<< exactString
 
-field :: Object Json -> String -> Either String Json
+field :: Object Exact -> String -> Either String Exact
 field o k = note ("missing " <> k) (Object.lookup k o)
 
-exactKeys :: String -> Array String -> Object Json -> Either String Unit
+exactKeys :: String -> Array String -> Object Exact -> Either String Unit
 exactKeys what labels o =
   unless (Array.sort (Object.keys o) == Array.sort labels)
     $ Left (what <> ": fields must be exactly " <> show labels)

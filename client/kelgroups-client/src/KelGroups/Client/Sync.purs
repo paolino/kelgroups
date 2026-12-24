@@ -28,8 +28,10 @@ module KelGroups.Client.Sync
 
 import Prelude
 
-import Data.Argonaut.Core (stringify, toArray, toNumber, toObject, toString)
+import Data.Argonaut.Core (toArray, toNumber, toObject, toString)
 import Data.Argonaut.Parser (jsonParser)
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact (exactArray, parseExact)
 import Data.Array as Array
 import Data.Either (Either(..), note)
 import Data.Int as Int
@@ -170,8 +172,8 @@ parseIndex body = lmapIndex do
 
 decodeEvents :: String -> Either String (Array SignedEvent)
 decodeEvents body = do
-  json <- jsonParser body
-  xs <- note "not an array" (toArray json)
+  json <- parseExact body
+  xs <- note "not an array" (exactArray json)
   traverse decodeSignedEvent xs
 
 -- | Post a signed action; resend the identical bytes when no answer
@@ -179,7 +181,7 @@ decodeEvents body = do
 submit :: Transport -> SignedEvent -> Aff Submission
 submit t se = go 3
   where
-  body = stringify (encodeSignedEvent se)
+  body = encodeSignedEvent se
   go n = do
     r <- attempt (t.postAction body)
     case r of
@@ -215,7 +217,7 @@ answer { status, body } = case status, parsed of
 -- | `clock` gives the seconds to sign with; the server refuses a time
 -- | ahead of its own clock or too far behind it.
 act
-  :: Effect Number
+  :: Effect BigInt
   -> Transport
   -> Signer
   -> GroupView

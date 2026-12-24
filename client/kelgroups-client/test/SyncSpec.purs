@@ -10,8 +10,10 @@ module Test.SyncSpec (checks) where
 import Prelude
 
 import Data.Argonaut.Core (fromArray, fromObject, fromString, stringify)
-import Data.Argonaut.Parser (jsonParser)
+import JS.BigInt (BigInt)
+import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
+import Data.String (joinWith)
 import Data.Either (Either(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -35,7 +37,7 @@ import Test.Transports (indexCalls, newCalls, omitPrefix, posts, recording, reve
 import Foreign.Object as Object
 import Test.World as W
 
-clock :: Effect Number
+clock :: Effect BigInt
 clock = pure testTime
 
 tipOf :: String -> GroupView -> String
@@ -62,7 +64,7 @@ priorOf se = case se.event of
   _ -> ""
 
 postedDigest :: String -> String
-postedDigest body = case jsonParser body >>= decodeSignedEvent of
+postedDigest body = case parseExact body >>= decodeSignedEvent of
   Right se -> eventDigest se.event
   Left _ -> ""
 
@@ -360,7 +362,7 @@ checks =
 
 -- | A KEL answer: the wire form of these events.
 kelBody :: Array SignedEvent -> String
-kelBody es = stringify (fromArray (map encodeSignedEvent es))
+kelBody es = "[" <> joinWith "," (map encodeSignedEvent es) <> "]"
 
 -- | An index answer naming these prefixes (tips from the KELs).
 indexBody :: String -> Array String -> Array (Tuple String (Array SignedEvent)) -> String

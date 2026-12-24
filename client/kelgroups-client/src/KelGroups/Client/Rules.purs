@@ -8,7 +8,7 @@
 -- | the signer is present and the action has its effect; then every open
 -- | proposal is judged (`step`). `admit` checks an action before the step.
 -- |
--- | Times are seconds. `skew` is how far behind the server's clock a
+-- | Times are whole seconds of any size, as on the server. `skew` is how far behind the server's clock a
 -- | signed time may be, which a deadline has to outlast; a chain is
 -- | replayed with `clockSkew`. The server's clock itself is not checked
 -- | here: a replayed history only has to not go back in time.
@@ -45,12 +45,14 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, isNothing)
 import Data.Set (Set)
 import Data.Set as Set
+import JS.BigInt (BigInt)
+import JS.BigInt as BigInt
 import KelGroups.Client.Kel (Digest, Prefix)
 
 -- | How many of `n` voters an application question needs.
 data ThresholdRule
-  = AtLeast Number Number
-  | MoreThan Number Number
+  = AtLeast BigInt BigInt
+  | MoreThan BigInt BigInt
 
 derive instance eqThresholdRule :: Eq ThresholdRule
 
@@ -60,7 +62,7 @@ instance showThresholdRule :: Show ThresholdRule where
     MoreThan n d -> "MoreThan " <> show n <> "/" <> show d
 
 -- | The parameters of a group, chosen at creation and changed by vote.
-type Config = { silence :: Number, wait :: Number, threshold :: ThresholdRule }
+type Config = { silence :: BigInt, wait :: BigInt, threshold :: ThresholdRule }
 
 -- | A change that has to be voted.
 data Mutation
@@ -118,26 +120,26 @@ type Proposal =
   , proposer :: Prefix
   , mutation :: Mutation
   , approvals :: Array Prefix
-  , due :: Maybe Number
+  , due :: Maybe BigInt
   }
 
 -- | The replayed state of a group.
 type State =
   { roster :: Roster
-  , seen :: Map Prefix Number
+  , seen :: Map Prefix BigInt
   , here :: Set Prefix
   , config :: Config
   , proposals :: Array Proposal
-  , lastTime :: Number
+  , lastTime :: BigInt
   }
 
 -- | What an action is to the group.
-type Move = { id :: Digest, signer :: Prefix, time :: Number, payload :: Payload }
+type Move = { id :: Digest, signer :: Prefix, time :: BigInt, payload :: Payload }
 
 -- | The seconds an action's signed time may be behind the server's clock;
 -- | a deadline is `time + clockSkew + wait`.
-clockSkew :: Number
-clockSkew = 300.0
+clockSkew :: BigInt
+clockSkew = BigInt.fromInt 300
 
 -- | The state before a genesis, which brings its own parameters.
 emptyState :: State
@@ -145,19 +147,19 @@ emptyState =
   { roster: Roster { members: [], admins: [] }
   , seen: Map.empty
   , here: Set.empty
-  , config: { silence: 0.0, wait: 0.0, threshold: AtLeast 0.0 0.0 }
+  , config: { silence: zero, wait: zero, threshold: AtLeast zero zero }
   , proposals: []
-  , lastTime: 0.0
+  , lastTime: zero
   }
 
 -- | A rule asks for between 1 and `n` approvals for every positive `n`.
 thresholdValid :: ThresholdRule -> Boolean
 thresholdValid = case _ of
-  AtLeast n d -> 0.0 < n && n <= d
+  AtLeast n d -> zero < n && n <= d
   MoreThan n d -> n < d
 
 -- | Both periods exceed the clock skew `skew` and the threshold is valid.
-configValid :: Number -> Config -> Boolean
+configValid :: BigInt -> Config -> Boolean
 configValid skew c =
   c.silence > skew && c.wait > skew && thresholdValid c.threshold
 
@@ -175,7 +177,7 @@ presentAdmins s = Array.filter (\x -> Set.member x s.here) (admins s)
 presentMembers :: State -> Array Prefix
 presentMembers s = Array.filter (\x -> Set.member x s.here) (members s)
 
-see :: Prefix -> Number -> State -> State
+see :: Prefix -> BigInt -> State -> State
 see x t s = s { seen = Map.insert x t s.seen, here = Set.insert x s.here }
 
 majority :: Int -> Int
@@ -230,7 +232,7 @@ without x (Roster r) = Roster
   , admins: Array.filter (_ /= x) r.admins
   }
 
-applyMutation :: Number -> Mutation -> State -> State
+applyMutation :: BigInt -> Mutation -> State -> State
 applyMutation t m s = case m of
   Remove x -> s { roster = without x s.roster }
   Grant x -> promote x
@@ -263,7 +265,7 @@ validAt s m = do
       notAdmin x
       unless (Set.member x s.here) $ Left "candidateSilent"
       unless (Array.null (presentAdmins s)) $ Left "adminPresent"
-  unless (guardOk (applyMutation 0.0 m s).roster) $ Left "lastAdmin"
+  unless (guardOk (applyMutation zero m s).roster) $ Left "lastAdmin"
   where
   member x = unless (Array.elem x (members s)) $ Left "targetNotMember"
   notAdmin x = when (Array.elem x (admins s)) $ Left "alreadyAdmin"
@@ -295,17 +297,17 @@ hush who s
           s.proposals
       }
 
-seenAt :: State -> Prefix -> Number
-seenAt s x = fromMaybe 0.0 (Map.lookup x s.seen)
+seenAt :: State -> Prefix -> BigInt
+seenAt s x = fromMaybe zero (Map.lookup x s.seen)
 
-lapse :: Number -> State -> State
+lapse :: BigInt -> State -> State
 lapse t s =
   hush (Array.filter (\x -> seenAt s x + s.config.silence < t) (presentMembers s)) s
 
 -- | Take the proposal off the open ones at `t`, apply its change if it is
 -- | still valid, drop what lost its standing with it, and silence whoever
 -- | new settings leave behind.
-enact :: Number -> Proposal -> State -> State
+enact :: BigInt -> Proposal -> State -> State
 enact t p s = case validAt s0 p.mutation of
   Left _ -> s0
   Right _ -> lapse t (cleanup (applyMutation t p.mutation s0))
@@ -313,7 +315,7 @@ enact t p s = case validAt s0 p.mutation of
   s0 = s { proposals = Array.filter (\q -> q.id /= p.id) s.proposals }
 
 -- | Enact, one at a time, what a majority of all admins approved.
-enactFull :: Number -> State -> State
+enactFull :: BigInt -> State -> State
 enactFull t s = case Array.find (passesFull s) s.proposals of
   Nothing -> s
   Just p -> enactFull t (enact t p s)
@@ -325,7 +327,7 @@ data Tick
 
 -- | The next thing to happen up to `t`; at equal instants silence comes
 -- | before a deadline, and an older proposal before a newer one.
-nextTick :: Number -> Number -> State -> Maybe { at :: Number, tick :: Tick }
+nextTick :: BigInt -> BigInt -> State -> Maybe { at :: BigInt, tick :: Tick }
 nextTick now t s = case quiet, deadline of
   Just q, Just d
     | d.at < q.at -> Just d
@@ -334,7 +336,7 @@ nextTick now t s = case quiet, deadline of
   Nothing, d -> d
   where
   silences = Array.filter (\e -> e.at <= t)
-    ( map (\x -> { x, at: max now (seenAt s x + s.config.silence + 1.0) })
+    ( map (\x -> { x, at: max now (seenAt s x + s.config.silence + one) })
         (presentMembers s)
     )
   quiet = minimum (map _.at silences) <#> \i ->
@@ -352,7 +354,7 @@ nextTick now t s = case quiet, deadline of
       { at: i, tick: Deadline e.p }
 
 -- | Run the group forward to `t`.
-advance :: Number -> State -> State
+advance :: BigInt -> State -> State
 advance t s0 = go s0.lastTime s0
   where
   go now s = case nextTick now t s of
@@ -387,13 +389,13 @@ direct m s = case m.payload of
   Present -> s
   App _ -> s
 
-mark :: Number -> Number -> State -> Proposal -> Proposal
+mark :: BigInt -> BigInt -> State -> Proposal -> Proposal
 mark skew t s p
   | passesPresent s p =
       p { due = Just (fromMaybe (t + skew + s.config.wait) p.due) }
   | otherwise = p { due = Nothing }
 
-judge :: Number -> Number -> State -> State
+judge :: BigInt -> BigInt -> State -> State
 judge skew t s =
   let
     s' = enactFull t (cleanup s)
@@ -403,7 +405,7 @@ judge skew t s =
 -- | Lean `Group.step`: run forward to the action's time, mark the signer
 -- | present, apply the action and judge the open proposals. It checks
 -- | nothing; `admit` does.
-step :: Number -> State -> Move -> State
+step :: BigInt -> State -> Move -> State
 step skew s m =
   let
     -- any admin's signature cancels an election, whatever it goes on to do
@@ -417,7 +419,7 @@ step skew s m =
 -- | signer present. `hosted` tells whether a KEL is among the validated
 -- | ones. A refusal is the server's class.
 membershipOk
-  :: Number -> (Prefix -> Boolean) -> State -> Move -> Either String Unit
+  :: BigInt -> (Prefix -> Boolean) -> State -> Move -> Either String Unit
 membershipOk skew hosted s m = case m.payload of
   Genesis c -> unless (configValid skew c) $ Left "invalidConfig"
   Add x -> do
@@ -453,7 +455,7 @@ membershipOk skew hosted s m = case m.payload of
 -- | genesis), and `membershipOk` holds with the signer present. Gives the
 -- | group after the step, or the server's refusal class.
 admit
-  :: Number -> (Prefix -> Boolean) -> State -> Move -> Either String State
+  :: BigInt -> (Prefix -> Boolean) -> State -> Move -> Either String State
 admit skew hosted s m = do
   unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
   let

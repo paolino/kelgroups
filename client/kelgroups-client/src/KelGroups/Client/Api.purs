@@ -11,11 +11,12 @@ import Prelude
 
 import Data.Maybe (Maybe(..))
 import Effect (Effect)
+import JS.BigInt (BigInt)
 import FFI.Fetch as Fetch
 import KelGroups.Client.Sync (Transport)
 
 -- | Seconds since the epoch.
-foreign import systemClock :: Effect Number
+foreign import systemClock :: Effect BigInt
 
 -- | The transport over `fetch` to a server at `base`.
 httpTransport :: String -> Transport

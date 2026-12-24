@@ -40,6 +40,7 @@ import Data.Array as Array
 import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
+import JS.BigInt (BigInt)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
@@ -83,7 +84,7 @@ type Logged = { signer :: String, digest :: String, event :: SignedEvent }
 type World =
   { ids :: Map String Ident
   , group :: String
-  , time :: Number
+  , time :: BigInt
   , head :: String
   , log :: Array Logged
   , members :: Set String
@@ -98,7 +99,7 @@ found :: Ident -> Array Ident -> World
 found = foundAt testTime
 
 -- | The same, signing at this time.
-foundAt :: Number -> Ident -> Array Ident -> World
+foundAt :: BigInt -> Ident -> Array Ident -> World
 foundAt time founder others =
   let
     Tuple se founder' = interact [ genesisAnchorAt time ] founder
@@ -214,7 +215,7 @@ genTeam :: Gen Team
 genTeam = genTeamAt testTime
 
 -- | The same team, signing at this time.
-genTeamAt :: Number -> Gen Team
+genTeamAt :: BigInt -> Gen Team
 genTeamAt time = do
   a <- incept <$> genKeys <*> genKeys
   b <- incept <$> genKeys <*> genKeys

@@ -258,6 +258,7 @@ KELs see the same group, whatever order the KELs arrive in.
 
 | Module | Role |
 |---|---|
+| `KelGroups.Client.Exact` | JSON kept with its source text, and written in the server's canonical form; integers of any size |
 | `KelGroups.Client.Kel` | The wire form of a signed event and the KERI rule of `KelGroups.Kel` (`validateKel`, `extendKel`) |
 | `KelGroups.Client.Rules` | The group rules (`admit`, `step`, `advance`, `membershipOk`) |
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |

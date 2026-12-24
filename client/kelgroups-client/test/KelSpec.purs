@@ -11,9 +11,10 @@ module Test.KelSpec (checks) where
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromObject, fromString, jsonEmptyObject, stringify, fromNumber)
-import Data.Argonaut.Parser (jsonParser)
+import Data.Argonaut.Core (Json, fromObject, fromString, jsonEmptyObject, fromNumber)
+import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
+import JS.BigInt as BigInt
 import Data.Either (Either(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -27,7 +28,9 @@ import KelGroups.Client.Kel
   ( SyncRefusal(..)
   , ValidatedKel
   , decodeSignedEvent
+  , anchor
   , encodeSignedEvent
+  , interaction
   , kelPrefix
   , kelSn
   , kelTip
@@ -41,7 +44,6 @@ import Keri.Event
   , eventPrefix
   )
 import Keri.Event.Inception (mkInception)
-import Keri.Event.Interaction (mkInteraction)
 import Keri.Event.Rotation (mkRotation)
 import Keri.Kel (SignedEvent)
 import Test.Check (Part, check, property)
@@ -146,11 +148,11 @@ genTarget kind n t = case kind of
       }
 
 nextIxn :: Ident -> Event
-nextIxn id = mkInteraction
+nextIxn id = interaction
   { prefix: id.prefix
   , sequenceNumber: id.sn + 1
   , priorDigest: id.tip
-  , anchors: [ appP (fromString "y") ]
+  , anchors: [ anchor (appP (fromString "y")) ]
   }
 
 nextRot :: Ident -> Array String -> Int -> Keys -> Event
@@ -221,7 +223,7 @@ summary = map \k -> { prefix: kelPrefix k, tip: kelTip k, sn: kelSn k }
 
 roundTrip :: Array SignedEvent -> Either String (Array SignedEvent)
 roundTrip = traverse \se ->
-  jsonParser (stringify (encodeSignedEvent se)) >>= decodeSignedEvent
+  parseExact (encodeSignedEvent se) >>= decodeSignedEvent
 
 -- | A founder's KEL holding its genesis and then an interaction with
 -- | these anchors: replaying the group refuses the KEL at that event.
@@ -431,7 +433,7 @@ checks =
                       [ Tuple "group" (fromString "g")
                       , Tuple "payload" (appP (fromString "z"))
                       , Tuple "prev" (fromString "h")
-                      , Tuple "time" (fromNumber testTime)
+                      , Tuple "time" (fromNumber (BigInt.toNumber testTime))
                       , Tuple "extra" jsonEmptyObject
                       ]
                   ]
@@ -441,7 +443,7 @@ checks =
                       [ Tuple "group" (fromString "g")
                       , Tuple "payload" (obj [ Tuple "t" (fromString "bogus") ])
                       , Tuple "prev" (fromString "h")
-                      , Tuple "time" (fromNumber testTime)
+                      , Tuple "time" (fromNumber (BigInt.toNumber testTime))
                       ]
                   ]
             ]
