@@ -165,5 +165,10 @@ structure Assumptions where
   no_self_p : ∀ e, e.p ≠ some (digest e)
   /-- No group action carries its own digest as its `prev`. -/
   no_self_prev : ∀ a : Action, a.prev ≠ some (digest (.ixn a))
+  /-- An identifier is the digest of its inception: it has only one, on every
+      server. -/
+  icp_unique : ∀ e e', icpOk e = true → icpOk e' = true → e.pfx = e'.pfx → e = e'
+  /-- So an inception cannot name the group that has its own identifier. -/
+  icp_no_self : ∀ e, icpOk e = true → e.group ≠ some e.pfx
 
 end KelGroups.Sovereign

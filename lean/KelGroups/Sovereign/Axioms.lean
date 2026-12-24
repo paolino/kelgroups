@@ -141,6 +141,12 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.acts_in_one_group' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms acts_in_one_group
 
+/-- info: 'KelGroups.Sovereign.acts_in_one_group_everywhere' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms acts_in_one_group_everywhere
+
+/-- info: 'KelGroups.Sovereign.founder_named_no_group' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms founder_named_no_group
+
 /-- info: 'KelGroups.Sovereign.made_for_another_refused' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms made_for_another_refused
 

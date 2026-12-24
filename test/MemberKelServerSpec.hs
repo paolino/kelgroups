@@ -53,6 +53,7 @@ import MemberKelFixtures
     , genKeyPair
     , genKeySet
     , genRotChain
+    , inceptionFor
     , inceptionOf
     , interactChain
     , mapInception
@@ -160,6 +161,13 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
     classSpec
     exeSpec
     modifyMaxSuccess (const 10) $ do
+        prop
+            "an inception that does not say for which group it is, is refused with 422 noGroupNamed"
+            $ forAll ((,) <$> genKeySet <*> genKeySet)
+            $ \(cur, next) -> ioProperty $ withServer $ \srv ->
+                refused 422 "noGroupNamed"
+                    <$> postKel srv (signAll (ksPairs cur) (inceptionFor [] cur next))
+
         prop
             "INV-38-ICP-NEXT/http: an inception without a next-key \
             \commitment is refused with 422 and nothing is stored"
