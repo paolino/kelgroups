@@ -33,8 +33,8 @@ structure Sound (g : Group) : Prop where
   members_nodup : g.members.Nodup
   admins_nodup : g.admins.Nodup
   approvals_here : ∀ p ∈ g.proposals, ∀ x ∈ p.approvals, g.here x = true
-  timed : g.members ≠ [] → 0 < g.config.silence
-  configs : ∀ p ∈ g.proposals, ∀ c, p.mutation = .configure c → 0 < c.silence
+  timed : g.members ≠ [] → 0 < g.config.silence ∧ 0 < g.config.wait
+  configs : ∀ p ∈ g.proposals, ∀ c, p.mutation = .configure c → 0 < c.silence ∧ 0 < c.wait
 
 theorem sound_none : Sound Group.none := by
   constructor <;> simp [Group.none]
@@ -186,7 +186,7 @@ theorem guardOk_spec {r : Roster} (h : guardOk r = true) :
   exact hm h
 
 theorem apply_sound {g : Group} {t : Nat} {m : Mutation} (s : Sound g)
-    (hv : m.validAt g = true) (hc : ∀ c, m = .configure c → 0 < c.silence) :
+    (hv : m.validAt g = true) (hc : ∀ c, m = .configure c → 0 < c.silence ∧ 0 < c.wait) :
     Sound (m.apply g t) := by
   have hguard : guardOk (m.apply g t).roster = true := by
     rw [apply_roster_time]
@@ -527,7 +527,7 @@ theorem direct_sound {skew : Nat} {hosted : Ident → Bool} {g : Group} {a : Act
   cases hp : a.payload with
   | genesis c =>
     simp only [hp] at hm
-    have hc : 0 < c.silence := by
+    have hc : 0 < c.silence ∧ 0 < c.wait := by
       simp [Config.valid] at hm; omega
     exact
       { admins_members := fun _ h => h
