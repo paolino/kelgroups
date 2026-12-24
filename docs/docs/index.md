@@ -29,7 +29,7 @@ flowchart LR
     end
     C -->|"signed action"| S
     S --> D
-    D -->|"histories, to members only"| C
+    D -->|"one's own history;<br/>a group, to its members"| C
 ```
 
 ## Packages

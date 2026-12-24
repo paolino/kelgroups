@@ -101,7 +101,7 @@ flowchart RL
     B1 ==>|"prev"| A2
     A3 ==>|"prev"| B1
     B3 ==>|"prev"| A3
-    GID -.->|"SAID of"| A1
+    GID -.->|"SAID of"| A0
 ```
 
 Thin arrows are KERI `p` links, each inside one KEL. Thick arrows are group
@@ -175,7 +175,8 @@ flowchart TD
 ## Identity
 
 - **Rotations live only in member KELs.** The server admits a rotation on KERI
-  validity alone; it has no position in the group chain. An action signed before
+  validity alone, unless the identity's group has moved to another server; it has
+  no position in the group chain. An action signed before
   a rotation and still in flight is stale, because its `p` is no longer the
   member's tip: it is refused, and the member signs it again.
 - **Pre-rotation is mandatory.** Every inception and rotation commits to the

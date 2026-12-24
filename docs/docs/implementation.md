@@ -79,8 +79,9 @@ appended), or nobody can sign in. Any other command line prints the usage and ex
 
 Each member's own KEL is hosted by the server. A member submits its inception and its
 rotations; who may fetch a KEL is said under [Reading](#reading). The server checks the KERI rule on every append, requires
-a next-key commitment, and admits a rotation on KERI validity alone: no group condition is
-consulted and no group state changes.
+a next-key commitment. A rotation changes no group state, and no group condition is consulted
+but one: a rotation of an identity made for a group that has [moved](moving-a-group.md) away is
+refused.
 
 ```haskell
 host :: SignedEvent -> Either KelRefusal MemberKel
@@ -115,10 +116,11 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps one row per event in its
-`member_kel_events` table (prefix, sequence number, canonical event bytes, signatures, digest;
-unique on prefix and sequence number); it creates no other table and neither reads nor drops
-any other table the file holds. A submission is decided under an append lock: a refusal writes
+`KelGroups.Kel.Store` opens the database file itself and keeps two tables: `member_kel_events`,
+one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
+prefix and sequence number), and `group_since`, which holds for a group that came from another
+server the address its admins had last moved it to. It neither reads nor drops any other table
+the file holds. A submission is decided under an append lock: a refusal writes
 nothing; an acceptance is one INSERT, and memory is updated after it commits. Opening the
 database replays every stored KEL through the rule and refuses to open on a violation.
 Interactions are group actions, admitted only through `POST /actions` (below).
@@ -143,7 +145,7 @@ Wire form of a signed event, the POST body and each element of the GET array:
 
 ```json
 {"event": {"v": "...", "t": "icp", "d": "...", "i": "...", "s": "0", "kt": "1", "k": ["..."],
-           "nt": "1", "n": ["..."], "bt": "0", "b": [], "c": [], "a": []},
+           "nt": "1", "n": ["..."], "bt": "0", "b": [], "c": [], "a": [{"t": "found"}]},
  "signatures": [{"index": 0, "signature": "0B..."}]}
 ```
 
@@ -160,6 +162,7 @@ thresholds in decimal; a history returns each event in that canonical byte form.
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |
+| rotation of an identity made for a group that has moved; the detail is the new address | 410 | `movedAway` |
 | inception of a hosted prefix; `p`/`s` not the tip's successor | 409 | `alreadyHosted`, `notTipSuccessor` |
 
 Refusal bodies are `{"error": <class>, "detail": <text>}`.
@@ -168,7 +171,8 @@ Other query keys of a history are ignored. A client that already holds a validat
 up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip.
 ### Reading
 
-Reads are answered to members only; [Security design](security-design.md) says who reads what
+An identity reads its own history, in a group or in none. A group and the histories in it are
+read by its current members only. [Security design](security-design.md) says who reads what
 and why signing in is shaped as it is. `KelGroups.ReadProof.readProof host reader challenge` is
 the text a reader signs.
 
@@ -306,8 +310,8 @@ A refusal stores nothing.
 | not exactly one well-formed group anchor | 400 | `notAGroupAction` |
 | not an interaction | 422 | `unexpectedEventKind` |
 | SAID mismatch; signatures invalid or under threshold | 422 | `saidMismatch`, `invalidSignatures` |
-| signer not hosted; group id with no chain | 404 | `unhosted`, `noSuchGroup` |
-| signer not a member at the action's time | 403 | `notAMember` |
+| signer not hosted | 404 | `unhosted` |
+| signer not a member at the action's time, or a group id with no chain | 403 | `notAMember` |
 | `p`/`s` not the tip's successor; `prev` not the head; genesis of an existing id | 409 | `notTipSuccessor`, `prevNotHead`, `groupExists` |
 | time before the group's last action | 409 | `timeBeforeLast` |
 | time ahead of the server's clock, or more than 300 seconds old | 422 | `timeAhead`, `timeTooOld` |
@@ -324,7 +328,7 @@ A refusal stores nothing.
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
 | a move to where the admins last moved the group | 409 | `alreadyThere` |
-| any action of a member of a group that has moved, and a rotation of an identity made for it; the detail is the new address | 410 | `movedAway` |
+| a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
 
 ### Application
@@ -478,8 +482,9 @@ and a group id; then the head, the roster and the chain, or the refusal with its
 signs no action; key custody is not part of it.
 
 Not established by replay: a server that serves a consistent stale snapshot (an old head with the
-KELs cut after it) cannot be told from an honest one. The client verifies each event over the bytes
-it received. Application data handed to an application is an ordinary JavaScript value, in which
+KELs cut after it) cannot be told from an honest one. The client decodes each event, writes it again
+in the server's canonical form and verifies that: spacing in what it received does not reach the
+signature check. Application data handed to an application is an ordinary JavaScript value, in which
 integers past 2^53 are rounded.
 
 ## Lean 4 Model
@@ -499,7 +504,7 @@ signatures that satisfy the stated assumptions.
 
 | What a member can count on | Theorems |
 |---|---|
-| **The group never stalls.** From every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
+| **The group never stalls**, moving aside. In the model of the group's rules, which has no other server to go to, from every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
 | **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
 | **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |
 | **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
@@ -507,9 +512,9 @@ signatures that satisfy the stated assumptions.
 | **One identity, one group.** Nobody is a member of two groups or acts in two; no identity is added to a group other than the one it was made for or founds; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
 | **Nobody lapses early**, before the shortest silence period in force or proposed | `no_early_lapse_reachable` |
-| **A moved group is closed where it was.** Once the vote is recorded that server records nothing more of the group nor of the identities made for it, until the group is started there again | `nothing_after_move`, `only_presence_when_due` |
+| **A moved group is closed where it was.** Once the vote is recorded that server records nothing more in the group's chain, nor in the histories of identities that were made for it, until the group is started there again. A new identity naming it can still be hosted | `nothing_after_move`, `only_presence_when_due` |
 | **It is the same group elsewhere.** A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `nothing_lost`, `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
-| **Leaving works** unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
+| **Leaving works**, in a group this server still serves, unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
 
@@ -531,8 +536,9 @@ further change takes at most the clock skew plus `wait`.
 
 ## Tests
 
-The `invariants` suite (Hspec + QuickCheck) names every check by its invariant ID and layer
-(`/rule` pure, `/store` SQLite file, `/http` warp and http-client, `/cli` the executable).
+Many checks of the `invariants` suite (Hspec + QuickCheck) are named by an invariant and a
+layer (`/rule` pure, `/store` SQLite file, `/http` warp and http-client, `/cli` the executable).
+Not all are, so the names are no complete list of what is checked.
 Events are built by legitimate signing with real Ed25519 keys and next-key commitments.
 
 | Test module | Scope |
@@ -547,8 +553,9 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |
 | `ReadAccessServerSpec` | Who reads what, signing in, the bounds, and the names `kelgroups-server` answers to |
 
-The client checks (`client/kelgroups-client/test`) print one line per invariant ID and layer,
-`PASS <ID>/<layer> <description> cases=<n>` or a line starting `FAIL ` (the run then exits non-zero):
+The client checks (`client/kelgroups-client/test`) print a line per check, most of them
+`PASS <ID>/<layer> <description> cases=<n>`; the key export checks print short numbers of their
+own. A line starting `FAIL ` makes the run exit non-zero. The layers are
 `/unit` on legitimately signed fixtures, `/e2e` against a real `kelgroups-server` on a fresh database
 that the suite builds through `POST /kel` and `POST /actions`; adversarial `/e2e` cases wrap the real
 HTTP transport and remove an event from a real KEL answer, a prefix from a real index, or lose an
@@ -572,7 +579,7 @@ answer after the server received the request.
 
 - **Build + Test**: `nix develop .#ci -c just ci` (format, cabal-fmt, lint, build, test, lean, client build,
   client checks, client end-to-end suite against the server)
-- **Docs**: MkDocs deployed to GitHub Pages on push to main
+- **Docs**: MkDocs deployed to GitHub Pages on a push to main that changes `docs/`
 
 ## Justfile Recipes
 
@@ -593,5 +600,5 @@ answer after the server received the request.
 | `e2e-client-against <url>` | run the end-to-end suite against a server at `<url>`; an empty `<url>` fails |
 | `ci` | format + cabal-fmt + lint + build + test + lean + build-client + test-client + e2e-client |
 | `docs` | `mkdocs build` |
-| `serve` | `cabal run kelgroups-server -O0 -- <port> <db>` |
-| `clean` | cabal clean + lake clean |
+| `serve` | bundle the viewer (`bundle-client`), then `cabal run kelgroups-server -O0 -- <port> <db>` |
+| `clean` | `cabal clean`, `lake clean`, and delete `client/.spago`, `client/output` and `client/node_modules` |

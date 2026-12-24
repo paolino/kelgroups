@@ -16,14 +16,16 @@ can be decided by those present after a wait. The rules follow a Lean 4 model.
   group or which group it joins, and no other group takes it
   ([why](https://paolino.github.io/kelgroups/security-design/#one-identity-one-group))
 - **Reading is for members** — a reader signs a challenge with a current key;
-  only current members read a group and the histories in it
+  each identity reads its own history, and only current members read a group
+  and the histories in it
   ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))
 - **Group actions** — `POST /actions` admits a signed interaction carrying
   one group anchor with the time it was signed: genesis, add, propose,
   approve, leave, sign of presence or application data
 - **Voted changes** — removing a member, the admin role and the settings are
   decided by majority; a majority of those present decides after a wait. Among
-  three or more admins, the one concerned by a removal does not vote on it
+  three or more admins, an approval by the one a removal concerns is recorded
+  and not counted
 - **Moving a group** — the admins vote the group to another server, where its
   members start it again from a copy that the server checks signature by
   signature ([how](https://paolino.github.io/kelgroups/moving-a-group/))
