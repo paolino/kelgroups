@@ -182,9 +182,14 @@ def keeps (g : Group) (p : Proposal) : Bool :=
     g.members.contains p.proposer && g.presentAdmins.isEmpty
   else g.admins.contains p.proposer
 
-/-- Drop the proposals that lost their standing. -/
+/-- Drop the proposals that lost their standing, and the approvals of whoever
+    may no longer vote on them: an approval does not come back with a signer
+    who left, was removed or lost the admin role. -/
 def cleanup (g : Group) : Group :=
-  { g with proposals := g.proposals.filter (keeps g) }
+  let voters (p : Proposal) := if p.mutation.isElect then g.members else g.admins
+  let forget (p : Proposal) :=
+    { p with approvals := p.approvals.filter (voters p).contains }
+  { g with proposals := (g.proposals.filter (keeps g)).map forget }
 
 /-! ## Going silent -/
 
@@ -344,7 +349,8 @@ structure Stepped where
 
 def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
   let s := advance g a.time
-  let g₁ := s.1.see a.signer a.time
+  -- any admin's signature cancels an election, whatever it goes on to do
+  let g₁ := cleanup (s.1.see a.signer a.time)
   let back :=
     if s.1.members.contains a.signer && !s.1.here a.signer then
       [happening a.time (.cameBack a.signer) s.1 g₁]

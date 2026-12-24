@@ -437,6 +437,33 @@ def never : Judge := fun _ _ => false
 #guard (lone.bind fun g => offer 1 yes 6 g (sign 5 bob)).isSome
 #guard refused 1 (run 1 lone [sign 9 bob]) (sign 8 carol)
 
+/-! ### Any admin's signature cancels an election, a leave included -/
+
+/-- Alice and Bob are admins, Carol a member. Both admins are silent and
+    Carol elects herself. -/
+def electing : Option Group :=
+  run 1 (founded 1 (two month ++ [add 0 alice carol]))
+    [propose 31 carol 5 (.elect carol), approve 31 carol 5]
+
+#guard dues electing == some [some 39]
+#guard dues (run 1 electing [leave 32 alice]) == some []
+#guard admins (run 1 electing [leave 32 alice, sign 39 carol]) == some [bob]
+
+/-! ### An approval does not come back with its signer -/
+
+/-- Three admins and a member. Bob approves removing Dave, which Carol has
+    not approved. -/
+def approved : Option Group :=
+  run 1 (founded 1 (three month ++ [add 0 alice dave]))
+    [propose 1 alice 5 (.remove dave), approve 1 bob 5]
+
+#guard approvals approved == some [[bob]]
+-- Bob leaves.
+#guard approvals (run 1 approved [leave 2 bob]) == some [[]]
+-- Bob loses the admin role.
+#guard approvals (run 1 approved [propose 2 alice 6 (.revoke bob),
+  approve 2 carol 6, approve 2 bob 6]) == some [[]]
+
 /-! ## The cases of the design audit -/
 
 /-! ### A removal already waiting: the declared limit
