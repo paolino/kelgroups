@@ -5,9 +5,10 @@
   A vote takes effect in one of two ways (`advance_decides`, `judge_decides`):
   a majority of all admins approves it at that moment, or its deadline falls.
   A deadline exists only for a proposal that a majority of those present had
-  approved after every recorded action since the wait started
-  (`deadline_was_approved`). Between the last recorded action and the deadline
-  approvers may go silent; the deadline stands.
+  approved at the instant the wait started, a recorded action or a silence or
+  deadline between actions, and after every recorded action since
+  (`deadline_was_approved`). Approvers may go silent afterwards; the deadline
+  stands until an action is judged.
 -/
 import KelGroups.Sovereign.Invariants
 
@@ -178,27 +179,31 @@ theorem admin_concerned_cannot_decide {g : Group} {p : Proposal} {x : Ident}
 
 /-! ## The only ways a vote takes effect -/
 
-/-- `h` comes from `g` by members going silent and by votes taking effect, each
-    of which either passes with a majority of all admins at that moment or is
-    one that `due` allows. -/
-inductive Decides (due : Proposal → Prop) : Group → Group → Prop
-  | refl (g : Group) : Decides due g g
+/-- `h` comes from `g` by members going silent, by waits starting and by votes
+    taking effect, each of which either passes with a majority of all admins at
+    that moment or is one that `due` allows. -/
+inductive Decides (skew : Nat) (due : Proposal → Prop) : Group → Group → Prop
+  | refl (g : Group) : Decides skew due g g
   | silence {g h : Group} (i : Nat) (who : List Ident) :
-      Decides due (hush g i who).1 h → Decides due g h
+      Decides skew due (hush g i who).1 h → Decides skew due g h
+  | wait {g h : Group} (i : Nat) :
+      Decides skew due (start skew g i) h → Decides skew due g h
   | vote {g h : Group} (i : Nat) (p : Proposal) : p ∈ g.proposals →
-      passesFull g p = true ∨ due p → Decides due (enact g i p).1 h →
-      Decides due g h
+      passesFull g p = true ∨ due p → Decides skew due (enact g i p).1 h →
+      Decides skew due g h
 
-theorem Decides.trans {due : Proposal → Prop} {g h k : Group}
-    (a : Decides due g h) (b : Decides due h k) : Decides due g k := by
+theorem Decides.trans {skew : Nat} {due : Proposal → Prop} {g h k : Group}
+    (a : Decides skew due g h) (b : Decides skew due h k) :
+    Decides skew due g k := by
   induction a with
   | refl => exact b
   | silence i who _ ih => exact .silence i who (ih b)
+  | wait i _ ih => exact .wait i (ih b)
   | vote i p hp hw _ ih => exact .vote i p hp hw (ih b)
 
-theorem enactFull_decides (due : Proposal → Prop) (t : Nat) :
+theorem enactFull_decides (skew : Nat) (due : Proposal → Prop) (t : Nat) :
     ∀ (n : Nat) (acc : Group × List Happening),
-      Decides due acc.1 (enactFull t n acc).1 := by
+      Decides skew due acc.1 (enactFull t n acc).1 := by
   intro n
   induction n with
   | zero => intro acc; exact .refl _
@@ -212,47 +217,118 @@ theorem enactFull_decides (due : Proposal → Prop) (t : Nat) :
         (.inl (List.find?_some hp :))
         (ih ((enact acc.1 t p).1, acc.2 ++ (enact acc.1 t p).2))
 
-/-- A deadline recorded in `g₀` that has fallen by `t`. -/
-def Fallen (g₀ : Group) (t : Nat) (p : Proposal) : Prop :=
-  ∃ q ∈ g₀.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
-    ∃ d, q.due = some d ∧ d ≤ t
+/-! ## The instants time passes through -/
 
-theorem advanceFrom_decides (g₀ : Group) (t : Nat) :
-    ∀ (n now : Nat) (g : Group), Later g₀ g →
-      Decides (Fallen g₀ t) g (advanceFrom t n now g).1 := by
+/-- `h` is the group that time passing from `g` towards `t` makes at the instant
+    `s`: `g` itself at its last recorded time, then one instant after another. -/
+inductive Instant (skew t : Nat) (g : Group) : Nat → Group → Prop
+  | first : Instant skew t g g.last g
+  | next {now i : Nat} {h : Group} {k : Tick} : Instant skew t g now h →
+      nextTick h now t = some (i, k) → Instant skew t g i (tick skew h i k).1
+
+/-- Where the deadline `d` of `p` comes from, seen from `g`: `g` records it, or it
+    started at an instant of the time passing since, at which `p` passed among
+    those present. -/
+def Origin (skew : Nat) (g : Group) (t : Nat) (p : Proposal) (d : Nat) : Prop :=
+  (∃ q ∈ g.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧ q.due = some d) ∨
+  ∃ s h, Instant skew t g s h ∧ s ≤ t ∧ d = s + skew + h.config.wait ∧
+    ∃ q ∈ h.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+      q.due = some d ∧ passesPresent h q = true
+
+/-- A wait of `p` that has fallen by `t`. -/
+def Fallen (skew : Nat) (g : Group) (t : Nat) (p : Proposal) : Prop :=
+  ∃ d, p.due = some d ∧ d ≤ t ∧ Origin skew g t p d
+
+/-- Every wait under way at an instant has an origin. -/
+theorem origin_tick {skew t now i : Nat} {g h : Group} {k : Tick}
+    (at_ : Instant skew t g now h) (next : nextTick h now t = some (i, k))
+    (all : ∀ p ∈ h.proposals, ∀ d, p.due = some d → Origin skew g t p d) :
+    ∀ q ∈ (tick skew h i k).1.proposals, ∀ d, q.due = some d →
+      Origin skew g t q d := by
+  intro q hq d hd
+  obtain ⟨p, hp, e⟩ := mem_start hq
+  obtain ⟨p₀, hp₀, kept⟩ := (later_settle (t := t) next).proposals p hp
+  cases had : p.due with
+  | some d' =>
+    rw [had] at e
+    simp only [Option.isSome_some, if_true] at e
+    subst e
+    rcases all p₀ hp₀ d (by rw [← kept.due]; exact hd) with
+      ⟨r, hr, i₁, m₁, u₁⟩ | ⟨s, h', inst, hs, hdl, r, hr, i₁, m₁, u₁, pass⟩
+    · exact .inl ⟨r, hr, i₁.trans kept.id.symm, m₁.trans kept.mutation.symm, u₁⟩
+    · exact .inr ⟨s, h', inst, hs, hdl, r, hr, i₁.trans kept.id.symm,
+        m₁.trans kept.mutation.symm, u₁, pass⟩
+  | none =>
+    rw [had] at e
+    simp only [Option.isSome_none, Bool.false_eq_true, if_false] at e
+    have due : q.due = if passesPresent (settle h i k).1 p then
+        some (p.due.getD (i + skew + (settle h i k).1.config.wait))
+        else Option.none := by rw [e]; rfl
+    rw [hd, had] at due
+    split at due
+    · rename_i pass
+      refine .inr ⟨i, _, .next at_ next, nextTick_le next, ?_, q, hq, rfl, rfl, hd, ?_⟩
+      · exact Option.some.inj due
+      · rw [e]; exact pass
+    · cases due
+
+theorem advanceFrom_decides (skew : Nat) (g₀ : Group) (t : Nat) :
+    ∀ (n now : Nat) (g : Group), Instant skew t g₀ now g →
+      (∀ p ∈ g.proposals, ∀ d, p.due = some d → Origin skew g₀ t p d) →
+      Decides skew (Fallen skew g₀ t) g (advanceFrom skew t n now g).1 := by
   intro n
   induction n with
-  | zero => intro _ g _; exact .refl g
+  | zero => intro _ g _ _; exact .refl g
   | succ n ih =>
-    intro now g later
+    intro now g inst all
     unfold advanceFrom
     split
     · exact .refl g
     · rename_i i k hk
-      have rest := ih i _ (later.trans (later_tick hk))
+      have rest := ih i _ (.next inst hk) (origin_tick inst hk all)
       rcases nextTick_some hk with ⟨who, rfl, _⟩ | ⟨p, rfl, hp⟩
-      · exact .silence i who rest
+      · exact .silence i who (.wait i rest)
       · obtain ⟨hm, d, hd, hi, hle⟩ := mem_deadlines.mp hp
-        obtain ⟨q, hq, kept⟩ := later.proposals p hm
-        refine .vote i p hm (.inr ⟨q, hq, kept.id.symm, kept.mutation.symm,
-          d, by rw [← kept.due]; exact hd, ?_⟩)
-          ((enactFull_decides _ i _ _).trans rest)
+        refine .vote i p hm (.inr ⟨d, hd, ?_, all p hm d hd⟩)
+          ((enactFull_decides skew _ i _ _).trans (.wait i rest))
         exact Nat.le_trans (hi ▸ Nat.le_max_right _ _) hle
 
 /-- While time passes, a vote takes effect only with a majority of all admins
-    or because its recorded deadline has fallen. -/
-theorem advance_decides (g : Group) (t : Nat) :
-    Decides (Fallen g t) g (advance g t).1 :=
-  advanceFrom_decides g t _ _ g (.refl g)
+    or because a wait has ended: one recorded, or one started at an instant at
+    which the proposal passed among those present. -/
+theorem advance_decides (skew : Nat) (g : Group) (t : Nat) :
+    Decides skew (Fallen skew g t) g (advance skew g t).1 :=
+  advanceFrom_decides skew g t _ _ g .first
+    fun p hp d hd => .inl ⟨p, hp, rfl, rfl, hd⟩
 
 /-- Right after an action, a vote takes effect only with a majority of all
     admins. -/
-theorem judge_decides (g : Group) (t : Nat) :
-    Decides (fun _ => False) (cleanup g)
+theorem judge_decides (skew : Nat) (g : Group) (t : Nat) :
+    Decides skew (fun _ => False) (cleanup g)
       (enactFull t g.proposals.length (cleanup g, [])).1 :=
-  enactFull_decides _ t _ (cleanup g, [])
+  enactFull_decides skew _ t _ (cleanup g, [])
 
 /-! ## A deadline means approval, kept -/
+
+/-- Each wait under way after time has passed has an origin. -/
+theorem advance_origin (skew : Nat) (g : Group) (t : Nat) :
+    ∀ p ∈ (advance skew g t).1.proposals, ∀ d, p.due = some d →
+      Origin skew g t p d := by
+  have walk : ∀ (n now : Nat) (h : Group), Instant skew t g now h →
+      (∀ p ∈ h.proposals, ∀ d, p.due = some d → Origin skew g t p d) →
+      ∀ p ∈ (advanceFrom skew t n now h).1.proposals, ∀ d, p.due = some d →
+        Origin skew g t p d := by
+    intro n
+    induction n with
+    | zero => intro _ _ _ all; exact all
+    | succ n ih =>
+      intro now h inst all
+      unfold advanceFrom
+      split
+      · exact all
+      · rename_i i k hk
+        exact ih i _ (.next inst hk) (origin_tick inst hk all)
+  exact walk _ _ g .first fun p hp d hd => .inl ⟨p, hp, rfl, rfl, hd⟩
 
 theorem direct_due {id : Digest} {g : Group} {a : Action} {q : Proposal}
     (h : q ∈ (direct id g a).proposals) :
@@ -295,19 +371,30 @@ theorem judged (skew : Nat) (chain : List Action) :
   · rw [List.concat_eq_append, group_append] at hp ⊢
     exact of _ a p hp
 
-/-- A deadline was set by a recorded action `b`, `wait` and `skew` after it,
-    and every recorded action since left it standing. -/
+/-- With the recorded action `b` after `pre`, the group at the instant `s`: the one
+    the action leaves, or one that time passing up to it went through. -/
+def Began (skew : Nat) (pre : List Action) (b : Action) (s : Nat) (h : Group) : Prop :=
+  (s = b.time ∧ h = group C skew (pre ++ [b])) ∨
+    Instant skew b.time (group C skew pre) s h
+
+/-- A deadline started at an instant `s` of the recorded history, `wait` and
+    `skew` before it, with a majority of those present then, and every recorded
+    action since left it standing. -/
 theorem waited (skew : Nat) (chain : List Action) :
     ∀ p ∈ (group C skew chain).proposals, ∀ d, p.due = some d →
-      ∃ pre b post, chain = pre ++ b :: post ∧
-        d = b.time + skew + (group C skew (pre ++ [b])).config.wait ∧
+      ∃ pre b post s h, chain = pre ++ b :: post ∧ Began C skew pre b s h ∧
+        s ≤ b.time ∧ d = s + skew + h.config.wait ∧
+        (∃ q ∈ h.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+          passesPresent h q = true) ∧
         ∀ l r, post = l ++ r →
           ∃ q ∈ (group C skew (pre ++ b :: l)).proposals,
             q.id = p.id ∧ q.mutation = p.mutation ∧ q.due = some d := by
   suffices ∀ rev : List Action,
       ∀ p ∈ (group C skew rev.reverse).proposals, ∀ d, p.due = some d →
-        ∃ pre b post, rev.reverse = pre ++ b :: post ∧
-          d = b.time + skew + (group C skew (pre ++ [b])).config.wait ∧
+        ∃ pre b post s h, rev.reverse = pre ++ b :: post ∧ Began C skew pre b s h ∧
+          s ≤ b.time ∧ d = s + skew + h.config.wait ∧
+          (∃ q ∈ h.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+            passesPresent h q = true) ∧
           ∀ l r, post = l ++ r →
             ∃ q ∈ (group C skew (pre ++ b :: l)).proposals,
               q.id = p.id ∧ q.mutation = p.mutation ∧ q.due = some d by
@@ -320,10 +407,12 @@ theorem waited (skew : Nat) (chain : List Action) :
     generalize rev.reverse = c at ih ⊢
     intro p hp d hd
     have here : p ∈ (group C skew (c ++ [a])).proposals := hp
+    have passes : passesPresent (group C skew (c ++ [a])) p = true := by
+      rw [← judged C skew _ p here, hd]; rfl
     rw [group_append, step_group] at hp
     obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
     have later := judge_later
-      (direct (idOf C a) ((group C skew c).ready a) a) a.time
+      (direct (idOf C a) ((group C skew c).ready skew a) a) a.time
     obtain ⟨p'', hp'', kept⟩ := later.proposals p' hp'
     change (if _ then some (p'.due.getD _) else Option.none) = some d at hd
     split at hd
@@ -335,28 +424,46 @@ theorem waited (skew : Nat) (chain : List Action) :
         have h'' : p''.due = some d' := by rw [← kept.due]; exact hdue
         rcases direct_due hp'' with none | ⟨p₁, hp₁, e₁, m₁, u₁⟩
         · rw [none] at h''; cases h''
-        obtain ⟨p₀, hp₀, k₀⟩ := (later_ready (group C skew c) a).proposals p₁ hp₁
-        have ids : p₀.id = p'.id := by rw [← k₀.id, e₁, ← kept.id]
-        have muts : p₀.mutation = p'.mutation := by
-          rw [← k₀.mutation, m₁, ← kept.mutation]
-        obtain ⟨pre, b, post, hc, hdl, since⟩ :=
-          ih p₀ hp₀ d' (by rw [← k₀.due, u₁]; exact h'')
-        refine ⟨pre, b, post ++ [a], by rw [hc]; simp, hdl, fun l r hlr => ?_⟩
-        rcases List.eq_nil_or_concat r with rfl | ⟨r', x, rfl⟩
-        · have hl : pre ++ b :: l = c ++ [a] := by
-            rw [List.append_nil] at hlr; rw [← hlr, hc]; simp
-          rw [hl]
+        have ready : (group C skew c).ready skew a =
+            cleanup ((advance skew (group C skew c) a.time).1.see a.signer a.time) := rfl
+        rw [ready] at hp₁
+        obtain ⟨p₂, hp₂, k₂⟩ := ((later_see _ _ _).trans (later_cleanup _)).proposals p₁ hp₁
+        have due₂ : p₂.due = some d' := by rw [← k₂.due, u₁]; exact h''
+        have ids : p₂.id = p'.id := by rw [← k₂.id, e₁, ← kept.id]
+        have muts : p₂.mutation = p'.mutation := by
+          rw [← k₂.mutation, m₁, ← kept.mutation]
+        have walked : Origin skew (group C skew c) a.time p₂ d' :=
+          advance_origin skew (group C skew c) a.time p₂ hp₂ d' due₂
+        rcases walked with ⟨p₀, hp₀, i₀, m₀, u₀⟩ | ⟨s, h, inst, hs, hdl, q₀, hq₀, i₀, m₀, u₀, pass⟩
+        · obtain ⟨pre, b, post, s, h, hc, began, hs, hdl, ⟨q₁, hq₁, i₁, mu₁, pass⟩, since⟩ :=
+            ih p₀ hp₀ d' u₀
+          have id₀ := i₀.trans ids
+          have mu₀ := m₀.trans muts
+          refine ⟨pre, b, post ++ [a], s, h, by rw [hc]; simp, began, hs, hdl,
+            ⟨q₁, hq₁, i₁.trans id₀, mu₁.trans mu₀, pass⟩, fun l r hlr => ?_⟩
+          rcases List.eq_nil_or_concat r with rfl | ⟨r', x, rfl⟩
+          · have hl : pre ++ b :: l = c ++ [a] := by
+              rw [List.append_nil] at hlr; rw [← hlr, hc]; simp
+            rw [hl]
+            exact ⟨_, here, rfl, rfl, by
+              show (if _ then some (p'.due.getD _) else Option.none) = some d'
+              rw [if_pos (by assumption), hdue]; rfl⟩
+          · have : post = l ++ r' := by
+              rw [List.concat_eq_append, ← List.append_assoc] at hlr
+              exact (List.append_inj' hlr rfl).1
+            obtain ⟨q, hq, i, m, u⟩ := since l r' this
+            exact ⟨q, hq, i.trans id₀, m.trans mu₀, u⟩
+        · refine ⟨c, a, [], s, h, rfl, .inr inst, hs, hdl,
+            ⟨q₀, hq₀, i₀.trans ids, m₀.trans muts, pass⟩, fun l r hlr => ?_⟩
+          have hl : l = [] := (List.append_eq_nil_iff.mp hlr.symm).1
+          subst hl
           exact ⟨_, here, rfl, rfl, by
             show (if _ then some (p'.due.getD _) else Option.none) = some d'
             rw [if_pos (by assumption), hdue]; rfl⟩
-        · have : post = l ++ r' := by
-            rw [List.concat_eq_append, ← List.append_assoc] at hlr
-            exact (List.append_inj' hlr rfl).1
-          obtain ⟨q, hq, i, m, u⟩ := since l r' this
-          exact ⟨q, hq, i.trans ids, m.trans muts, u⟩
       | none =>
         rw [hdue] at hd
-        refine ⟨c, a, [], rfl, ?_, fun l r hlr => ?_⟩
+        refine ⟨c, a, [], a.time, group C skew (c ++ [a]), rfl, .inl ⟨rfl, rfl⟩,
+          Nat.le_refl _, ?_, ⟨_, here, rfl, rfl, passes⟩, fun l r hlr => ?_⟩
         · rw [group_append, step_group]
           simpa using hd.symm
         · have hl : l = [] := (List.append_eq_nil_iff.mp hlr.symm).1
@@ -366,19 +473,22 @@ theorem waited (skew : Nat) (chain : List Action) :
             rw [if_pos (by assumption), hdue]; exact hd⟩
     · cases hd
 
-/-- A proposal with a deadline was approved by a majority of those present
-    after the action that started its wait and after every action since. -/
+/-- A proposal with a deadline was approved by a majority of those present at
+    the instant that started its wait and after every recorded action since. -/
 theorem deadline_was_approved (skew : Nat) (chain : List Action) :
     ∀ p ∈ (group C skew chain).proposals, ∀ d, p.due = some d →
-      ∃ pre b post, chain = pre ++ b :: post ∧
-        d = b.time + skew + (group C skew (pre ++ [b])).config.wait ∧
+      ∃ pre b post s h, chain = pre ++ b :: post ∧ Began C skew pre b s h ∧
+        s ≤ b.time ∧ d = s + skew + h.config.wait ∧
+        (∃ q ∈ h.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+          passesPresent h q = true) ∧
         ∀ l r, post = l ++ r →
           ∃ q ∈ (group C skew (pre ++ b :: l)).proposals,
             q.id = p.id ∧ q.mutation = p.mutation ∧
             passesPresent (group C skew (pre ++ b :: l)) q = true := by
   intro p hp d hd
-  obtain ⟨pre, b, post, hc, hdl, since⟩ := waited C skew chain p hp d hd
-  refine ⟨pre, b, post, hc, hdl, fun l r hlr => ?_⟩
+  obtain ⟨pre, b, post, s, h, hc, began, hs, hdl, at_, since⟩ :=
+    waited C skew chain p hp d hd
+  refine ⟨pre, b, post, s, h, hc, began, hs, hdl, at_, fun l r hlr => ?_⟩
   obtain ⟨q, hq, i, m, u⟩ := since l r hlr
   refine ⟨q, hq, i, m, ?_⟩
   rw [← judged C skew _ q hq, u]; rfl
@@ -448,14 +558,15 @@ theorem deadline_kept {skew : Nat} {judge : Judge} {now : Nat} {s s' : State}
   obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hq
   have due : q'.due = some d := by
     have later := judge_later
-      (direct (idOf C a) (g.ready a) a) a.time
+      (direct (idOf C a) (g.ready skew a) a) a.time
     obtain ⟨q'', hq'', kept⟩ := later.proposals q' hq'
     have id'' : q''.id = p.id := kept.id.symm.trans same
     rcases direct_old hq'' with new | ⟨p₁, hp₁, e₁, u₁⟩
     · exact absurd (id''.symm.trans new) fresh
-    obtain ⟨p₀, hp₀, k₀⟩ := (later_ready g a).proposals p₁ hp₁
+    obtain ⟨p₀, hp₀, k₀, keeps₀⟩ := (aged_ready skew g a).proposals p₁ hp₁
     have : p₀ = p := eq_of_id nd hp₀ hp (k₀.id.symm.trans (e₁.trans id''))
-    rw [kept.due, ← u₁, k₀.due, this, had]
+    rw [kept.due, ← u₁]
+    exact keeps₀ d (this ▸ had)
   change (if _ then some (q'.due.getD _) else Option.none).isSome at still
   show (if _ then some (q'.due.getD _) else Option.none) = some d
   split

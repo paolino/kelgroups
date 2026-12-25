@@ -432,8 +432,17 @@ theorem enactFull_pending {t : Nat} :
           ((later_enact hpm).sound s))
         (enact_pending s hpm))
 
-theorem tick_pending {g : Group} {now t i : Nat} {k : Tick} (s : Sound g)
-    (h : nextTick g now t = some (i, k)) : pending (tick g i k).1 < pending g := by
+theorem tick_pending {skew : Nat} {g : Group} {now t i : Nat} {k : Tick}
+    (s : Sound g) (h : nextTick g now t = some (i, k)) :
+    pending (tick skew g i k).1 < pending g := by
+  have same : pending (tick skew g i k).1 = pending (settle g i k).1 := by
+    have len : (tick skew g i k).1.proposals.length =
+        (settle g i k).1.proposals.length := start_length ..
+    have here : (tick skew g i k).1.presentMembers =
+        (settle g i k).1.presentMembers := rfl
+    unfold pending
+    rw [len, here]
+  rw [same]
   rcases nextTick_some h with ⟨who, rfl, hne, hin, _⟩ | ⟨p, rfl, hp⟩
   · show pending (hush g i who).1 < pending g
     obtain ⟨y, hy⟩ := List.exists_mem_of_ne_nil _ hne
@@ -456,90 +465,271 @@ theorem tick_pending {g : Group} {now t i : Nat} {k : Tick} (s : Sound g)
     exact Nat.lt_of_le_of_lt (enactFull_pending _ _ ((later_enact hpm).sound s))
       (enact_pending s hpm)
 
-/-- The bounds a group's recorded times and settings stay within while time
-    runs: `m` keeps their place, no deadline or sign of presence is past `H`,
-    and no period, in force or proposed, is longer than `S`. -/
-structure Waking (m : Ident) (H S t now : Nat) (g : Group) : Prop where
+/-! ### Approvals that stand for somebody who has not come back -/
+
+/-- Every approval is of somebody among those it can count for. -/
+def Cleaned (g : Group) : Prop :=
+  ∀ p ∈ g.proposals, ∀ x ∈ p.approvals,
+    x ∈ (if p.mutation.isElect then g.members else g.admins)
+
+theorem cleaned_cleanup (g : Group) : Cleaned (cleanup g) := by
+  intro q hq x hx
+  obtain ⟨p, _, rfl⟩ := List.mem_map.mp hq
+  exact List.contains_iff_mem.mp (List.mem_filter.mp hx).2
+
+theorem cleaned_hush {g : Group} (c : Cleaned g) (i : Nat) (who : List Ident) :
+    Cleaned (hush g i who).1 := by
+  intro q hq x hx
+  rw [(hush_keeps _ _ _).1, (hush_keeps _ _ _).2.1]
+  obtain ⟨p, hp, k⟩ := (later_hush g i who).proposals q hq
+  rw [k.mutation]; exact c p hp x (k.approvals x hx)
+
+theorem cleaned_enact {g : Group} (c : Cleaned g) (i : Nat) (p : Proposal) :
+    Cleaned (enact g i p).1 := by
+  unfold enact
+  simp only
+  split
+  · exact cleaned_hush (cleaned_cleanup _) _ _
+  · intro q hq x hx
+    exact c q (List.mem_filter.mp hq).1 x hx
+
+theorem cleaned_enactFull (t : Nat) :
+    ∀ (n : Nat) (acc : Group × List Happening), Cleaned acc.1 →
+      Cleaned (enactFull t n acc).1 := by
+  intro n
+  induction n with
+  | zero => intro _ c; exact c
+  | succ n ih =>
+    intro acc c
+    unfold enactFull
+    split
+    · exact c
+    · rename_i p _
+      exact ih ((enact acc.1 t p).1, acc.2 ++ (enact acc.1 t p).2)
+        (cleaned_enact c t p)
+
+theorem cleaned_settle {g : Group} (c : Cleaned g) (i : Nat) (k : Tick) :
+    Cleaned (settle g i k).1 := by
+  cases k with
+  | silence who => exact cleaned_hush c i who
+  | deadline p => exact cleaned_enactFull i _ _ (cleaned_enact c i p)
+
+theorem cleaned_tick {skew : Nat} {g : Group} (c : Cleaned g) (i : Nat) (k : Tick) :
+    Cleaned (tick skew g i k).1 := by
+  intro q hq x hx
+  obtain ⟨p, hp, e⟩ := mem_start hq
+  have same : q.approvals = p.approvals ∧ q.mutation = p.mutation := by
+    subst e; split <;> exact ⟨rfl, rfl⟩
+  rw [same.2]
+  exact cleaned_settle c i k p hp x (same.1 ▸ hx)
+
+/-- A vote that takes effect gives a new sign of presence to nobody whose
+    approval is still standing. -/
+theorem enact_unseen {g : Group} (c : Cleaned g) (i : Nat) (p : Proposal) :
+    ∀ q ∈ (enact g i p).1.proposals, ∀ x ∈ q.approvals,
+      (enact g i p).1.seen x = g.seen x := by
+  intro q hq x hx
+  unfold enact at hq ⊢
+  simp only at hq ⊢
+  split at hq <;> rename_i valid
+  · rw [if_pos valid]
+    have seen : ∀ h : Group, (lapse (cleanup h) i).1.seen = h.seen :=
+      fun h => (hush_keeps _ _ _).2.2.2.1
+    show (lapse (cleanup _) i).1.seen x = g.seen x
+    rw [seen]
+    obtain ⟨q₁, hq₁, k₁⟩ := (later_lapse _ i).proposals q hq
+    have hx₁ := k₁.approvals x hx
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq₁
+    obtain ⟨hrm, keeps_r⟩ := List.mem_filter.mp hr
+    have old : r ∈ g.proposals := by
+      rw [apply_proposals] at hrm
+      exact (List.mem_filter.mp hrm).1
+    have had : x ∈ r.approvals := (List.mem_filter.mp hx₁).1
+    have fresh : ∀ y, (p.mutation = .grant y ∨ p.mutation = .elect y) → x = y → False := by
+      intro y hy e
+      subst e
+      have outside : x ∉ g.admins := by
+        rcases hy with hy | hy <;> rw [hy] at valid <;>
+          simp [Mutation.validAt] at valid <;> first
+          | exact valid.1.2
+          | exact valid.1.1.1.2
+      have promoted : x ∈ (p.mutation.apply
+            { g with proposals := g.proposals.filter (·.id != p.id) } i).admins ∧
+          (p.mutation.apply
+            { g with proposals := g.proposals.filter (·.id != p.id) } i).here x = true := by
+        rcases hy with hy | hy <;> rw [hy] <;>
+          exact ⟨List.mem_cons_self .., (see_here _ x x i).mpr (.inl rfl)⟩
+      cases hel : r.mutation.isElect with
+      | true =>
+        unfold keeps at keeps_r
+        simp only [hel, if_true, Bool.and_eq_true, List.isEmpty_iff] at keeps_r
+        have : x ∈ (p.mutation.apply
+            { g with proposals := g.proposals.filter (·.id != p.id) } i).presentAdmins :=
+          List.mem_filter.mpr promoted
+        rw [keeps_r.2] at this; cases this
+      | false =>
+        have := c r old x had
+        rw [hel] at this
+        exact outside this
+    cases hm : p.mutation with
+    | grant y => exact upd_other _ _ fun e => fresh y (.inl hm) e
+    | elect y => exact upd_other _ _ fun e => fresh y (.inr hm) e
+    | remove y => rfl
+    | revoke y => rfl
+    | configure cfg => rfl
+    | move a => rfl
+  · rw [if_neg valid]
+
+theorem enactFull_unseen (t : Nat) :
+    ∀ (n : Nat) (acc : Group × List Happening), Cleaned acc.1 →
+      ∀ q ∈ (enactFull t n acc).1.proposals, ∀ x ∈ q.approvals,
+        (enactFull t n acc).1.seen x = acc.1.seen x := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ _ _; rfl
+  | succ n ih =>
+    intro acc c
+    unfold enactFull
+    split
+    · intro _ _ _ _; rfl
+    · rename_i p _
+      intro q hq x hx
+      let r := enact acc.1 t p
+      have c' : Cleaned r.1 := cleaned_enact c t p
+      obtain ⟨q', hq', k⟩ :=
+        (later_enactFull t n (r.1, acc.2 ++ r.2)).proposals q hq
+      exact (ih (r.1, acc.2 ++ r.2) c' q hq x hx).trans
+        (enact_unseen c t p q' hq' x (k.approvals x hx))
+
+theorem settle_unseen {g : Group} (c : Cleaned g) (i : Nat) (k : Tick) :
+    ∀ q ∈ (settle g i k).1.proposals, ∀ x ∈ q.approvals,
+      (settle g i k).1.seen x = g.seen x := by
+  cases k with
+  | silence who =>
+    intro _ _ x _
+    exact congrFun (hush_keeps _ _ _).2.2.2.1 x
+  | deadline p =>
+    intro q hq x hx
+    obtain ⟨q', hq', k'⟩ := (later_enactFull i _ (enact g i p)).proposals q hq
+    exact (enactFull_unseen i _ _ (cleaned_enact c i p) q hq x hx).trans
+      (enact_unseen c i p q' hq' x (k'.approvals x hx))
+
+theorem nextTick_le_silences {g : Group} {now t i : Nat} {k : Tick}
+    (h : nextTick g now t = some (i, k)) : ∀ e ∈ silences g now t, i ≤ e.1 := by
+  intro e he
+  unfold nextTick at h
+  simp only at h
+  split at h
+  · rename_i s d hq hd
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp hq
+    split at h
+    · rename_i hlt
+      cases h
+      have := earliest_le hs e he
+      simp at hlt
+      omega
+    · cases h; exact earliest_le hs e he
+  · rename_i s hq hd
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp hq
+    cases h
+    exact earliest_le hs e he
+  · rename_i d hq hd
+    cases h
+    rw [earliest_eq_none (Option.map_eq_none_iff.mp hq)] at he
+    cases he
+  · cases h
+
+/-- What a group that nobody signs in keeps while time runs: `m` keeps their
+    place, and an approval that still stands is of somebody last seen by `H`,
+    who is silent after `H + S + 1`. -/
+structure Fading (m : Ident) (H S t now : Nat) (g : Group) : Prop where
   sound : Sound g
+  cleaned : Cleaned g
   member : m ∈ g.members
   safe : ∀ p ∈ g.proposals, p.mutation ≠ .remove m
   now_le : now ≤ t
-  dues : ∀ p ∈ g.proposals, ∀ d, p.due = some d → d ≤ H
-  seen : ∀ x ∈ g.members, g.seen x ≤ H
+  seen : ∀ x ∈ g.members, g.seen x ≤ t
   silence : g.config.silence ≤ S
   proposed : ∀ p ∈ g.proposals, ∀ c, p.mutation = .configure c → c.silence ≤ S
-  early : now ≤ H ∨ ∀ p ∈ g.proposals, p.due = none
+  stale : ∀ p ∈ g.proposals, ∀ x ∈ p.approvals, g.seen x ≤ H ∧ now ≤ H + S + 1
 
-theorem waking_tick {m : Ident} {H S t now i : Nat} {g : Group} {k : Tick}
-    (w : Waking m H S t now g) (hH : H ≤ t) (h : nextTick g now t = some (i, k)) :
-    Waking m H S t i (tick g i k).1 := by
-  have later := later_tick h
-  have dues : ∀ p ∈ (tick g i k).1.proposals, ∀ d, p.due = some d → d ≤ H := by
-    intro q hq d hd
-    obtain ⟨p, hp, kp⟩ := later.proposals q hq
-    exact w.dues p hp d (kp.due ▸ hd)
-  have safe : ∀ p ∈ (tick g i k).1.proposals, p.mutation ≠ .remove m := by
-    intro q hq
-    obtain ⟨p, hp, kp⟩ := later.proposals q hq
-    rw [kp.mutation]; exact w.safe p hp
-  have proposed : ∀ p ∈ (tick g i k).1.proposals, ∀ c,
-      p.mutation = .configure c → c.silence ≤ S := by
-    intro q hq c hc
-    obtain ⟨p, hp, kp⟩ := later.proposals q hq
-    exact w.proposed p hp c (kp.mutation ▸ hc)
-  have silence : (tick g i k).1.config.silence ≤ S := by
-    rcases later.config with e | ⟨p, hp, e⟩
+theorem approver_present {g : Group} (s : Sound g) (c : Cleaned g) {p : Proposal}
+    (hp : p ∈ g.proposals) {x : Ident} (hx : x ∈ p.approvals) :
+    x ∈ g.presentMembers := by
+  refine List.mem_filter.mpr ⟨?_, s.approvals_here p hp x hx⟩
+  have := c p hp x hx
+  split at this
+  · exact this
+  · exact s.admins_members x this
+
+theorem fading_tick {skew : Nat} {m : Ident} {H S t now i : Nat} {g : Group}
+    {k : Tick} (w : Fading m H S t now g) (h : nextTick g now t = some (i, k)) :
+    Fading m H S t i (tick skew g i k).1 := by
+  have later := later_settle h
+  have aged := aged_tick (skew := skew) h
+  have hit := nextTick_le h
+  have member : m ∈ (settle g i k).1.members ∧
+      ∀ x ∈ (settle g i k).1.members, (settle g i k).1.seen x ≤ t := by
+    rcases nextTick_some h with ⟨who, rfl, _⟩ | ⟨p, rfl, hp⟩
+    · refine ⟨?_, ?_⟩
+      · show m ∈ (hush g i who).1.members
+        rw [(hush_keeps _ _ _).1]; exact w.member
+      · show ∀ x ∈ (hush g i who).1.members, (hush g i who).1.seen x ≤ t
+        rw [(hush_keeps _ _ _).1, (hush_keeps _ _ _).2.2.2.1]; exact w.seen
+    · have hpm := (mem_deadlines.mp hp).1
+      have le₁ := later_enact (t := i) hpm
+      refine ⟨?_, ?_⟩
+      · refine enactFull_member _ _ (enact_member w.member (w.safe p hpm)) fun q hq => ?_
+        obtain ⟨r, hr, kr⟩ := le₁.proposals q hq
+        rw [kr.mutation]; exact w.safe r hr
+      · refine enactFull_seen hit _ _ fun x hx => ?_
+        rcases enact_seen g i p x with e | e
+        · show (enact g i p).1.seen x ≤ t
+          rw [e]; exact w.seen x (le₁.members x hx)
+        · show (enact g i p).1.seen x ≤ t
+          rw [e]; exact hit
+  refine
+    { sound := aged.sound w.sound
+      cleaned := cleaned_tick w.cleaned i k
+      member := member.1
+      safe := fun q hq => ?_
+      now_le := hit
+      seen := member.2
+      silence := ?_
+      proposed := fun q hq c hc => ?_
+      stale := fun q hq x hx => ?_ }
+  · obtain ⟨p, hp, kp, _⟩ := aged.proposals q hq
+    have e : q.mutation = p.mutation := kp.mutation
+    rw [e]; exact w.safe p hp
+  · rcases aged.config with e | ⟨p, hp, e⟩
     · rw [e]; exact w.silence
     · exact w.proposed p hp _ e
-  have noDues : (∀ p ∈ g.proposals, p.due = none) →
-      ∀ p ∈ (tick g i k).1.proposals, p.due = none := by
-    intro none q hq
-    obtain ⟨p, hp, kp⟩ := later.proposals q hq
-    rw [kp.due]; exact none p hp
-  rcases nextTick_some h with ⟨who, rfl, hne, hin, first⟩ | ⟨p, rfl, hp⟩
-  · have hi : i ≤ t := by
-      obtain ⟨y, hy⟩ := List.exists_mem_of_ne_nil _ hne
-      exact (mem_silences.mp (hin y hy)).2.2
-    have early : i ≤ H ∨ ∀ p ∈ (tick g i (.silence who)).1.proposals, p.due = none := by
-      by_cases hnone : ∀ p ∈ g.proposals, p.due = none
-      · exact .inr (noDues hnone)
-      · refine .inl ?_
-        have hnow : now ≤ H := w.early.resolve_right hnone
-        obtain ⟨p, hp⟩ := Classical.not_forall.mp hnone
-        obtain ⟨hpm, hpd⟩ := Classical.not_imp.mp hp
-        obtain ⟨d, hd⟩ := Option.ne_none_iff_exists'.mp hpd
-        have hdH := w.dues p hpm d hd
-        have : (max now d, p) ∈ deadlines g now t :=
-          mem_deadlines.mpr ⟨hpm, d, hd, rfl, by omega⟩
-        have := first _ this
-        simp at this; omega
-    refine ⟨later.sound w.sound, ?_, safe, hi, dues, ?_, silence, proposed, early⟩
-    · show m ∈ (hush g i who).1.members
-      rw [(hush_keeps _ _ _).1]; exact w.member
-    · show ∀ x ∈ (hush g i who).1.members, (hush g i who).1.seen x ≤ H
-      rw [(hush_keeps _ _ _).1, (hush_keeps _ _ _).2.2.2.1]; exact w.seen
-  · obtain ⟨hpm, d, hd, hid, hit⟩ := mem_deadlines.mp hp
-    have hnow : now ≤ H := w.early.resolve_right fun none => by
-      rw [none p hpm] at hd; cases hd
-    have hiH : i ≤ H := by
-      have := w.dues p hpm d hd
-      omega
-    have le₁ := later_enact (t := i) hpm
-    refine ⟨later.sound w.sound, ?_, safe, hit, dues, ?_, silence, proposed, .inl hiH⟩
-    · refine enactFull_member _ _ (enact_member w.member (w.safe p hpm)) fun q hq => ?_
-      obtain ⟨r, hr, kr⟩ := le₁.proposals q hq
-      rw [kr.mutation]; exact w.safe r hr
-    · refine enactFull_seen hiH _ _ fun x hx => ?_
-      rcases enact_seen g i p x with e | e
-      · show (enact g i p).1.seen x ≤ H
-        rw [e]; exact w.seen x (le₁.members x hx)
-      · show (enact g i p).1.seen x ≤ H
-        rw [e]; exact hiH
+  · obtain ⟨p, hp, kp, _⟩ := aged.proposals q hq
+    have e : q.mutation = p.mutation := kp.mutation
+    exact w.proposed p hp c (e ▸ hc)
+  · obtain ⟨r, hr, e⟩ := mem_start hq
+    have hxr : x ∈ r.approvals := by
+      have : q.approvals = r.approvals := by subst e; split <;> rfl
+      exact this ▸ hx
+    obtain ⟨p, hp, kp⟩ := later.proposals r hr
+    have hxp := kp.approvals x hxr
+    obtain ⟨seen, early⟩ := w.stale p hp x hxp
+    refine ⟨?_, ?_⟩
+    · show (settle g i k).1.seen x ≤ H
+      rw [settle_unseen w.cleaned i k r hr x hxr]; exact seen
+    · have present := approver_present w.sound w.cleaned hp hxp
+      have low := w.silence
+      by_cases soon : max now (g.seen x + g.config.silence + 1) ≤ t
+      · have := nextTick_le_silences h _
+          (mem_silences.mpr ⟨present, rfl, soon⟩)
+        simp only at this
+        omega
+      · omega
 
-theorem waking_advanceFrom {m : Ident} {H S t : Nat} (hH : H ≤ t) :
-    ∀ (n now : Nat) (g : Group), Waking m H S t now g → pending g ≤ n →
-      ∃ now', Waking m H S t now' (advanceFrom t n now g).1 ∧
-        nextTick (advanceFrom t n now g).1 now' t = none := by
+theorem fading_advanceFrom {skew : Nat} {m : Ident} {H S t : Nat} :
+    ∀ (n now : Nat) (g : Group), Fading m H S t now g → pending g ≤ n →
+      ∃ now', Fading m H S t now' (advanceFrom skew t n now g).1 ∧
+        nextTick (advanceFrom skew t n now g).1 now' t = none := by
   intro n
   induction n with
   | zero =>
@@ -557,48 +747,142 @@ theorem waking_advanceFrom {m : Ident} {H S t : Nat} (hH : H ≤ t) :
     · rename_i h
       exact ⟨now, w, h⟩
     · rename_i i k h
-      have := tick_pending w.sound h
-      exact ih i _ (waking_tick w hH h) (by omega)
+      have := tick_pending (skew := skew) w.sound h
+      exact ih i _ (fading_tick w h) (by omega)
 
-/-- Run far enough, and everyone is silent and every wait has ended, while `m`
-    is still a member. -/
-theorem wake {m : Ident} {H S t : Nat} {g : Group} (w : Waking m H S t g.last g)
-    (hfar : H + S + 2 ≤ t) :
-    let g' := (advance g t).1
+theorem fuel_enough {g : Group} {m : Ident} (hm : m ∈ g.members) :
+    pending g ≤ (g.proposals.length + 1) * (g.members.length + 1) := by
+  have h0 : 0 < g.members.length := List.length_pos_of_mem hm
+  have hle : g.presentMembers.length ≤ g.members.length := List.length_filter_le _ _
+  have := Nat.le_mul_of_pos_right g.proposals.length h0
+  unfold pending
+  rw [Nat.add_mul, Nat.mul_add]
+  omega
+
+/-- Run past `H + S + 1` with nobody signing, and no approval is left standing,
+    while `m` is still a member. -/
+theorem fade {skew : Nat} {m : Ident} {H S t : Nat} {g : Group}
+    (w : Fading m H S t g.last g) (hfar : H + S + 2 ≤ t) :
+    ∃ now, Fading m H S t now (advance skew g t).1 ∧
+      ∀ p ∈ (advance skew g t).1.proposals, p.approvals = [] := by
+  obtain ⟨now', w', quiet⟩ :=
+    fading_advanceFrom (skew := skew) _ _ _ w (fuel_enough w.member)
+  refine ⟨now', w', fun p hp => ?_⟩
+  refine List.eq_nil_iff_forall_not_mem.mpr fun x hx => ?_
+  obtain ⟨seen, early⟩ := w'.stale p hp x hx
+  have present := approver_present w'.sound w'.cleaned hp hx
+  have low := w'.silence
+  obtain ⟨hs, _⟩ := nextTick_none quiet
+  have : (max now' ((advance skew g t).1.seen x +
+        (advance skew g t).1.config.silence + 1), x) ∈
+      silences (advance skew g t).1 now' t := by
+    refine mem_silences.mpr ⟨present, rfl, ?_⟩
+    unfold advance
+    omega
+  unfold advance at this
+  rw [hs] at this; cases this
+
+/-! ### Nothing approved and nothing waiting -/
+
+/-- The bounds a group with nothing approved and nothing waiting stays within
+    while time runs: `m` keeps their place, no sign of presence is past `H`, and
+    no period, in force or proposed, is longer than `S`. -/
+structure Waking (m : Ident) (H S t now : Nat) (g : Group) : Prop where
+  sound : Sound g
+  member : m ∈ g.members
+  safe : ∀ p ∈ g.proposals, p.mutation ≠ .remove m
+  now_le : now ≤ t
+  seen : ∀ x ∈ g.members, g.seen x ≤ H
+  silence : g.config.silence ≤ S
+  proposed : ∀ p ∈ g.proposals, ∀ c, p.mutation = .configure c → c.silence ≤ S
+  idle : ∀ p ∈ g.proposals, p.approvals = [] ∧ p.due = none
+
+theorem waking_tick {skew : Nat} {m : Ident} {H S t now i : Nat} {g : Group}
+    {k : Tick} (w : Waking m H S t now g) (h : nextTick g now t = some (i, k)) :
+    Waking m H S t i (tick skew g i k).1 := by
+  have later := later_settle h
+  have hit := nextTick_le h
+  have silent : ∃ who, k = .silence who := by
+    rcases nextTick_some h with ⟨who, e, _⟩ | ⟨p, _, hp⟩
+    · exact ⟨who, e⟩
+    · obtain ⟨hpm, d, hd, _⟩ := mem_deadlines.mp hp
+      rw [(w.idle p hpm).2] at hd; cases hd
+  obtain ⟨who, rfl⟩ := silent
+  have idle : ∀ q ∈ (hush g i who).1.proposals, q.approvals = [] ∧ q.due = none := by
+    intro q hq
+    obtain ⟨p, hp, kp⟩ := (later_hush g i who).proposals q hq
+    refine ⟨List.eq_nil_iff_forall_not_mem.mpr fun x hx => ?_, kp.due.trans (w.idle p hp).2⟩
+    have := kp.approvals x hx
+    rw [(w.idle p hp).1] at this; cases this
+  have same : (tick skew g i (.silence who)).1 = (hush g i who).1 :=
+    start_eq_self fun q hq _ => passesPresent_none (idle q hq).1
+  rw [same]
+  refine
+    { sound := later.sound w.sound
+      member := by rw [(hush_keeps _ _ _).1]; exact w.member
+      safe := fun q hq => ?_
+      now_le := hit
+      seen := by rw [(hush_keeps _ _ _).1, (hush_keeps _ _ _).2.2.2.1]; exact w.seen
+      silence := ?_
+      proposed := fun q hq c hc => ?_
+      idle := idle }
+  · obtain ⟨p, hp, kp⟩ := (later_hush g i who).proposals q hq
+    rw [kp.mutation]; exact w.safe p hp
+  · rcases (later_hush g i who).config with e | ⟨p, hp, e⟩
+    · rw [e]; exact w.silence
+    · exact w.proposed p hp _ e
+  · obtain ⟨p, hp, kp⟩ := (later_hush g i who).proposals q hq
+    exact w.proposed p hp c (kp.mutation ▸ hc)
+
+theorem waking_advanceFrom {skew : Nat} {m : Ident} {H S t : Nat} :
+    ∀ (n now : Nat) (g : Group), Waking m H S t now g → pending g ≤ n →
+      ∃ now', Waking m H S t now' (advanceFrom skew t n now g).1 ∧
+        nextTick (advanceFrom skew t n now g).1 now' t = none := by
+  intro n
+  induction n with
+  | zero =>
+    intro now g w hn
+    refine ⟨now, w, ?_⟩
+    have hp : g.proposals = [] := List.length_eq_zero_iff.mp (by unfold pending at hn; omega)
+    have hm : g.presentMembers = [] :=
+      List.length_eq_zero_iff.mp (by unfold pending at hn; omega)
+    show nextTick g now t = none
+    simp [nextTick, silences, deadlines, hp, hm, earliest]
+  | succ n ih =>
+    intro now g w hn
+    unfold advanceFrom
+    split
+    · rename_i h
+      exact ⟨now, w, h⟩
+    · rename_i i k h
+      have := tick_pending (skew := skew) w.sound h
+      exact ih i _ (waking_tick w h) (by omega)
+
+/-- Run far enough, and everyone is silent, while `m` is still a member. -/
+theorem wake {skew : Nat} {m : Ident} {H S t : Nat} {g : Group}
+    (w : Waking m H S t g.last g) (hfar : H + S + 2 ≤ t) :
+    let g' := (advance skew g t).1
     Sound g' ∧ m ∈ g'.members ∧ (∀ x ∈ g'.members, g'.here x = false) ∧
       ∀ p ∈ g'.proposals, p.due = none ∧ p.mutation ≠ .remove m := by
-  have fuel : pending g ≤ (g.proposals.length + 1) * (g.members.length + 1) := by
-    have hm : 0 < g.members.length := List.length_pos_of_mem w.member
-    have hle : g.presentMembers.length ≤ g.members.length := List.length_filter_le _ _
-    have := Nat.le_mul_of_pos_right g.proposals.length hm
-    unfold pending
-    rw [Nat.add_mul, Nat.mul_add]
-    omega
-  obtain ⟨now', w', quiet⟩ := waking_advanceFrom (by omega) _ _ _ w fuel
-  obtain ⟨hs, hd⟩ := nextTick_none quiet
-  refine ⟨w'.sound, w'.member, fun x hx => ?_, fun p hp => ⟨?_, w'.safe p hp⟩⟩
-  · cases h : (advance g t).1.here x with
-    | false => rfl
-    | true =>
-      have h1 := w'.seen x hx
-      have h2 := w'.silence
-      have h3 := w'.now_le
-      have : (max now' ((advance g t).1.seen x + (advance g t).1.config.silence + 1), x) ∈
-          silences (advance g t).1 now' t := by
-        refine mem_silences.mpr ⟨List.mem_filter.mpr ⟨hx, h⟩, rfl, ?_⟩
-        unfold advance
-        omega
-      unfold advance at this
-      rw [hs] at this; cases this
-  · cases h : p.due with
-    | none => rfl
-    | some d =>
-      have h1 := w'.dues p hp d h
-      have h3 := w'.now_le
-      have : (max now' d, p) ∈ deadlines (advance g t).1 now' t :=
-        mem_deadlines.mpr ⟨hp, d, h, rfl, by omega⟩
-      unfold advance at this
-      rw [hd] at this; cases this
+  obtain ⟨now', w', quiet⟩ :=
+    waking_advanceFrom (skew := skew) _ _ _ w (fuel_enough w.member)
+  obtain ⟨hs, _⟩ := nextTick_none quiet
+  refine ⟨w'.sound, w'.member, fun x hx => ?_,
+    fun p hp => ⟨(w'.idle p hp).2, w'.safe p hp⟩⟩
+  cases h : (advance skew g t).1.here x with
+  | false => rfl
+  | true =>
+    have h1 := w'.seen x hx
+    have h2 := w'.silence
+    have h3 := w'.now_le
+    have : (max now' ((advance skew g t).1.seen x +
+          (advance skew g t).1.config.silence + 1), x) ∈
+        silences (advance skew g t).1 now' t := by
+      refine mem_silences.mpr ⟨List.mem_filter.mpr ⟨hx, h⟩, rfl, ?_⟩
+      unfold advance
+      omega
+    unfold advance at this
+    rw [hs] at this; cases this
 
 /-! ## Alone -/
 
@@ -615,10 +899,11 @@ structure Calm (m : Ident) (t : Nat) (g : Group) : Prop where
 
 /-- While `m` alone is present, nothing happens by itself before `m` falls
     silent or a deadline comes. -/
-theorem still {m : Ident} {t u : Nat} {g : Group} (hl : g.last = t)
+theorem still {skew : Nat} {m : Ident} {t u : Nat} {g : Group} (hl : g.last = t)
     (alone : ∀ x ∈ g.members, g.here x = true → x = m) (seen : g.seen m = t)
     (hu : u ≤ t + g.config.silence)
-    (dues : ∀ p ∈ g.proposals, ∀ d, p.due = some d → u < d) : advance g u = (g, []) := by
+    (dues : ∀ p ∈ g.proposals, ∀ d, p.due = some d → u < d) :
+    advance skew g u = (g, []) := by
   refine advanceFrom_none ?_ _
   have hs : silences g g.last u = [] := by
     refine List.eq_nil_iff_forall_not_mem.mpr fun ⟨i, x⟩ h => ?_
@@ -633,8 +918,9 @@ theorem still {m : Ident} {t u : Nat} {g : Group} (hl : g.last = t)
     omega
   simp [nextTick, hs, hd, earliest]
 
-theorem calm_still {m : Ident} {t u : Nat} {g : Group} (c : Calm m t g)
-    (hu : u ≤ t + g.config.silence) : advance g u = (g, []) :=
+theorem calm_still {skew : Nat} {m : Ident} {t u : Nat} {g : Group}
+    (c : Calm m t g) (hu : u ≤ t + g.config.silence) :
+    advance skew g u = (g, []) :=
   still c.last c.alone c.seen hu fun p hp d hd => by
     rw [(c.idle p hp).due] at hd; cases hd
 
@@ -704,16 +990,16 @@ theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     {m : Ident} (hk : KeyWorks C m) (gid : GroupId) (t : Nat) (payload : Payload)
     (hng : payload.isGenesis = false) (happ : ∀ d, payload ≠ .app d)
     (ht : (group C skew (s.chain gid)).last ≤ t)
-    (hm : m ∈ (advance (group C skew (s.chain gid)) t).1.members)
+    (hm : m ∈ (advance skew (group C skew (s.chain gid)) t).1.members)
     (hr : ∀ a : Action, a.signer = m → a.payload = payload →
       membershipOk skew (madeFor s gid)
-        ((advance (group C skew (s.chain gid)) t).1.see m t) a = true) :
+        ((advance skew (group C skew (s.chain gid)) t).1.see m t) a = true) :
     ∃ (a : Action) (s' : State), a.signer = m ∧ a.gid = gid ∧ a.time = t ∧
       a.payload = payload ∧ admit C skew judge t s a = some s' ∧ Inv C skew s' ∧
       group C skew (s'.chain gid) =
         ((group C skew (s.chain gid)).step (idOf C) skew a).group ∧
       ∀ p ∈ (group C skew (s.chain gid)).proposals, p.id ≠ idOf C a := by
-  have hm₀ := (later_advance _ t).members m hm
+  have hm₀ := (aged_advance skew _ t).members m hm
   have hkel := hi.hosted C hm₀
   have hne := member_of_nonempty_chain C hm₀
   obtain ⟨e, he⟩ : ∃ e, (s.kel m).getLast? = some e :=
@@ -725,7 +1011,7 @@ theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have adm : Admissible C skew judge t s a := by
     refine ⟨hsig, by simp [tip, a, he], rfl, fun h => ?_, ?_⟩
     · rw [show a.payload = payload from rfl, hng] at h; cases h
-    · have hc : (advance (group C skew (s.chain gid)) t).1.members.contains m = true :=
+    · have hc : (advance skew (group C skew (s.chain gid)) t).1.members.contains m = true :=
         List.contains_iff_mem.mpr hm
       have happok : appOk judge (s.chain gid) a = true := by
         unfold appOk
@@ -755,18 +1041,18 @@ theorem wake_up {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     ∃ s', OwnRun C skew judge m gid s s' ∧ Inv C skew s' ∧
       Calm m t (group C skew (s'.chain gid)) ∧
       (group C skew (s'.chain gid)).config =
-        (advance (group C skew (s.chain gid)) t).1.config := by
-  obtain ⟨snd, hm, silent, props⟩ := wake w hfar
+        (advance skew (group C skew (s.chain gid)) t).1.config := by
+  obtain ⟨snd, hm, silent, props⟩ := wake (skew := skew) w hfar
   obtain ⟨a, s', hs, hg, htime, hpay, hadm, hi', hgroup, _⟩ :=
     own_action C hi hk gid t .present rfl (fun _ h => by cases h) w.now_le hm
       (judge := judge) fun a _ hp => by simp [membershipOk, hp]
   refine ⟨s', .step t a hs hg hadm (.refl _), hi', ?_⟩
   generalize hg₀ : group C skew (s.chain gid) = g at *
-  generalize hg' : (advance g t).1 = g' at *
-  have ready : g.ready a = cleanup (g'.see m t) := by
+  generalize hg' : (advance skew g t).1 = g' at *
+  have ready : g.ready skew a = cleanup (g'.see m t) := by
     unfold Group.ready
     rw [htime, hs, hg']
-  have direct' : direct (idOf C a) (g.ready a) a = cleanup (g'.see m t) := by
+  have direct' : direct (idOf C a) (g.ready skew a) a = cleanup (g'.see m t) := by
     unfold direct; rw [hpay, ready]
   have s₁ : Sound (cleanup (g'.see m t)) :=
     ((later_see g' m t).trans (later_cleanup _)).sound snd
@@ -845,7 +1131,7 @@ theorem keep_waiting {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s
       Pending m u d p (group C skew (s'.chain gid)) ∧
       (group C skew (s'.chain gid)).config = (group C skew (s.chain gid)).config := by
   obtain ⟨A, hA, idleA⟩ := w.split
-  have calm : advance (group C skew (s.chain gid)) u =
+  have calm : advance skew (group C skew (s.chain gid)) u =
       (group C skew (s.chain gid), []) := by
     refine still w.last w.alone w.seen hu fun q hq e he => ?_
     rw [hA] at hq
@@ -860,10 +1146,10 @@ theorem keep_waiting {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s
   refine ⟨s', .step u a hs hg hadm (.refl _), hi', ?_⟩
   have sound' := hi'.sound gid
   generalize group C skew (s.chain gid) = g at *
-  have ready : g.ready a = cleanup { g with seen := upd g.seen m u } := by
+  have ready : g.ready skew a = cleanup { g with seen := upd g.seen m u } := by
     unfold Group.ready
     rw [htime, hs, calm, see_again w.here]
-  have direct' : direct (idOf C a) (g.ready a) a =
+  have direct' : direct (idOf C a) (g.ready skew a) a =
       cleanup { g with seen := upd g.seen m u } := by
     unfold direct; rw [hpay, ready]
   have voters : ∀ x ∈ p.approvals,
@@ -983,13 +1269,17 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       obtain ⟨hq, e, he, _⟩ := mem_deadlines.mp h
       rw [(rprops q hq).due] at he; cases he
     simp [nextTick, hs, hdl, earliest]
-  have advanced : (advance g d).1 = r := by
+  have advanced : (advance skew g d).1 = r := by
     have fuel : ∃ n, (g.proposals.length + 1) * (g.members.length + 1) = n + 1 :=
       ⟨_, (Nat.succ_pred_eq_of_pos (Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _))).symm⟩
     obtain ⟨n, hn⟩ := fuel
-    have tickd : (tick g d (.deadline p)).1 = r := by
-      show (enactFull d (enact g d p).1.proposals.length (enact g d p)).1 = r
-      rw [noMore _ _ hr, hr]
+    have tickd : (tick skew g d (.deadline p)).1 = r := by
+      have settled : (settle g d (.deadline p)).1 = r := by
+        show (enactFull d (enact g d p).1.proposals.length (enact g d p)).1 = r
+        rw [noMore _ _ hr, hr]
+      show start skew (settle g d (.deadline p)).1 d = r
+      rw [settled]
+      exact start_eq_self fun q hq _ => passesPresent_none (rprops q hq).approvals
     unfold advance
     rw [hn]
     simp only [advanceFrom, first, tickd, advanceFrom_none quiet]
@@ -1000,10 +1290,10 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   refine ⟨s', .step d a hs hg hadm (.refl _), hi', ?_⟩
   have sound' := hi'.sound gid
   rw [hg₀] at hgroup
-  have ready : g.ready a = cleanup (r.see m d) := by
+  have ready : g.ready skew a = cleanup (r.see m d) := by
     unfold Group.ready
     rw [htime, hs, advanced]
-  have direct' : direct (idOf C a) (g.ready a) a = cleanup (r.see m d) := by
+  have direct' : direct (idOf C a) (g.ready skew a) a = cleanup (r.see m d) := by
     unfold direct; rw [hpay, ready]
   have idle : ∀ q ∈ (cleanup (cleanup (r.see m d))).proposals, Idle m q := by
     intro q hq
@@ -1090,10 +1380,10 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       u ≤ t + skew + (group C skew (s.chain gid)).config.wait ∧ t ≤ u ∧
       Done m u mu (group C skew (s'.chain gid)) := by
   -- the proposal
-  have calm₀ := calm_still (u := t) c (Nat.le_add_right _ _)
+  have calm₀ := calm_still (skew := skew) (u := t) c (Nat.le_add_right _ _)
   have hr₁ : ∀ a : Action, a.signer = m → a.payload = .propose mu →
       membershipOk skew (madeFor s gid)
-        ((advance (group C skew (s.chain gid)) t).1.see m t) a = true := by
+        ((advance skew (group C skew (s.chain gid)) t).1.see m t) a = true := by
     intro a hs hp
     rw [calm₀, see_again c.here]
     have v : mu.validAt { group C skew (s.chain gid) with
@@ -1110,7 +1400,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   generalize hg₀ : group C skew (s.chain gid) = g at *
   let p₀ : Proposal := ⟨idOf C a, m, mu, [], Option.none⟩
   let g₁ : Group := { g with seen := upd g.seen m t }
-  have hready : g.ready a = cleanup g₁ := by
+  have hready : g.ready skew a = cleanup g₁ := by
     unfold Group.ready
     rw [htime₁, hs₁, calm₀, see_again c.here]
   have noAdmins : mu.isElect = true → g.presentAdmins = [] := by
@@ -1136,11 +1426,11 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     · rw [he] at hstand; simpa using hstand
     · exact c.member
   -- after the proposal: the idle ones, then `m`'s own
-  have hdir₁ : (direct (idOf C a) (g.ready a) a).proposals =
+  have hdir₁ : (direct (idOf C a) (g.ready skew a) a).proposals =
       (cleanup g₁).proposals ++ [p₀] := by
     unfold direct
     rw [hpay₁, hready, hs₁]
-  generalize hd₁ : direct (idOf C a) (g.ready a) a = e₁ at *
+  generalize hd₁ : direct (idOf C a) (g.ready skew a) a = e₁ at *
   have e₁m : e₁.members = g.members ∧ e₁.admins = g.admins ∧ e₁.here = g.here ∧
       e₁.config = g.config ∧ e₁.seen = upd g.seen m t := by
     rw [← hd₁]; unfold direct; rw [hpay₁, hready]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -1180,7 +1470,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have hs' : h.seen = upd g.seen m t := by rw [result₁]; exact e₁m.2.2.2.2
   have hl' : h.last = t := by rw [result₁]
   have hp' : h.proposals = A ++ [p₀] := by rw [result₁]
-  have calm₁ : advance h t = (h, []) := by
+  have calm₁ : advance skew h t = (h, []) := by
     refine still (m := m) hl' (fun x hx hxh => ?_) (by rw [hs']; exact upd_same _ _ _)
       (Nat.le_add_right _ _) fun q hq e he => ?_
     · exact c.alone x (hm' ▸ hx) (by rw [hh'] at hxh; exact hxh)
@@ -1193,7 +1483,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have onlyM : g.members.filter g.here = [m] :=
     filter_only c.sound.members_nodup c.member c.here c.alone
   have hr₂ : ∀ b : Action, b.signer = m → b.payload = .approve p₀.id →
-      membershipOk skew (madeFor s₁ gid) ((advance h t).1.see m t) b = true := by
+      membershipOk skew (madeFor s₁ gid) ((advance skew h t).1.see m t) b = true := by
     intro b hbs hbp
     rw [calm₁, see_again hereh]
     have found : (A ++ [p₀]).find? (·.id == p₀.id) = some p₀ := by
@@ -1226,7 +1516,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   rw [hg₂] at hgroup₂
   let p₁ : Proposal := ⟨idOf C a, m, mu, [m], Option.none⟩
   let h₁ : Group := { h with seen := upd h.seen m t }
-  have hready₂ : h.ready b = cleanup h₁ := by
+  have hready₂ : h.ready skew b = cleanup h₁ := by
     unfold Group.ready
     rw [htime₂, hs₂, calm₁, see_again hereh]
   obtain ⟨B, hB, kB⟩ := cleanup_split (g := h₁) (A := A) (p := p₀) hp'
@@ -1235,7 +1525,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     intro q hq
     obtain ⟨r, hr, k⟩ := kB q hq
     exact ⟨idle_kept (idleA r hr).1 k, by rw [k.id]; exact (idleA r hr).2⟩
-  have hdir₂ : (direct (idOf C b) (h.ready b) b).proposals = B ++ [p₁] := by
+  have hdir₂ : (direct (idOf C b) (h.ready skew b) b).proposals = B ++ [p₁] := by
     unfold direct
     rw [hpay₂, hready₂, hs₂]
     show (cleanup h₁).proposals.map _ = _
@@ -1244,7 +1534,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     · rw [List.map_congr_left (g := id) fun q hq => by
         simp [(idleB q hq).2], List.map_id]
     · simp [p₀, p₁]
-  generalize hd₂ : direct (idOf C b) (h.ready b) b = e₂ at *
+  generalize hd₂ : direct (idOf C b) (h.ready skew b) b = e₂ at *
   have e₂m : e₂.members = g.members ∧ e₂.admins = g.admins ∧ e₂.here = g.here ∧
       e₂.config = g.config ∧ e₂.seen m = t := by
     rw [← hd₂]; unfold direct; rw [hpay₂, hready₂]
@@ -1467,17 +1757,125 @@ def longest (f : Config → Nat) (g : Group) : Nat :=
     | .configure c => f c
     | _ => 0).foldr max 0)
 
-theorem longest_config {f : Config → Nat} {g g' : Group} (h : Later g g') :
+theorem longest_config {f : Config → Nat} {g g' : Group} (h : Aged g g') :
     f g'.config ≤ longest f g := by
   rcases h.config with e | ⟨p, hp, e⟩
   · rw [e]; exact Nat.le_max_left _ _
   · refine Nat.le_trans (le_foldr_max ?_) (Nat.le_max_right _ _)
     exact List.mem_map.mpr ⟨p, hp, by rw [e]⟩
 
+theorem foldr_max_le {l : List Nat} {b : Nat} (h : ∀ x ∈ l, x ≤ b) :
+    l.foldr max 0 ≤ b := by
+  induction l with
+  | nil => exact Nat.zero_le _
+  | cons y ys ih =>
+    exact Nat.max_le.mpr ⟨h y (.head _), ih fun x hx => h x (.tail _ hx)⟩
+
+/-- A later group has no longer period, in force or proposed. -/
+theorem longest_aged {f : Config → Nat} {g g' : Group} (h : Aged g g') :
+    longest f g' ≤ longest f g := by
+  refine Nat.max_le.mpr ⟨longest_config h, foldr_max_le fun x hx => ?_⟩
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  obtain ⟨p, hp, kp, _⟩ := h.proposals q hq
+  have e : q.mutation = p.mutation := kp.mutation
+  refine Nat.le_trans (le_foldr_max ?_) (Nat.le_max_right _ _)
+  exact List.mem_map.mpr ⟨p, hp, by rw [e]⟩
+
+/-- Every recorded group keeps only the approvals that can count. -/
+theorem cleaned_group (skew : Nat) (chain : List Action) :
+    Cleaned (group C skew chain) := by
+  rcases List.eq_nil_or_concat chain with rfl | ⟨c, a, rfl⟩
+  · intro p hp; cases hp
+  rw [List.concat_eq_append, group_append, step_group]
+  intro q hq x hx
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+  exact cleaned_enactFull a.time _ (cleanup _, []) (cleaned_cleanup _) p hp x hx
+
+/-- The first action after a long absence leaves no approval and no wait. -/
+theorem fade_up {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
+    {m : Ident} (hk : KeyWorks C m) (gid : GroupId) {H S t : Nat}
+    (w : Fading m H S t (group C skew (s.chain gid)).last (group C skew (s.chain gid)))
+    (hfar : H + S + 2 ≤ t) :
+    ∃ s', OwnRun C skew judge m gid s s' ∧ Inv C skew s' ∧
+      Waking m t S (t + S + 2) (group C skew (s'.chain gid)).last
+        (group C skew (s'.chain gid)) ∧
+      longest (·.wait) (group C skew (s'.chain gid)) ≤
+        longest (·.wait) (group C skew (s.chain gid)) := by
+  obtain ⟨now', w', none⟩ := fade (skew := skew) w hfar
+  obtain ⟨a, s', hs, hg, htime, hpay, hadm, hi', hgroup, _⟩ :=
+    own_action C hi hk gid t .present rfl (fun _ h => by cases h)
+      w.now_le w'.member
+      (judge := judge) fun a _ hp => by simp [membershipOk, hp]
+  refine ⟨s', .step t a hs hg hadm (.refl _), hi', ?_⟩
+  have aged := aged_advance skew (group C skew (s.chain gid)) t
+  generalize hg₀ : group C skew (s.chain gid) = g at *
+  generalize hg' : (advance skew g t).1 = g' at *
+  have ready : g.ready skew a = cleanup (g'.see m t) := by
+    unfold Group.ready
+    rw [htime, hs, hg']
+  have direct' : direct (idOf C a) (g.ready skew a) a = cleanup (g'.see m t) := by
+    unfold direct; rw [hpay, ready]
+  have noApprovals : ∀ q ∈ (cleanup (cleanup (g'.see m t))).proposals,
+      q.approvals = [] ∧ ∃ p ∈ g'.proposals, q.mutation = p.mutation := by
+    intro q hq
+    obtain ⟨p, hp, k⟩ := (((later_see g' m t).trans (later_cleanup _)).trans
+      (later_cleanup _)).proposals q hq
+    refine ⟨List.eq_nil_iff_forall_not_mem.mpr fun x hx => ?_, p, hp, k.mutation⟩
+    have := k.approvals x hx
+    rw [none p hp] at this; cases this
+  have full : ∀ p ∈ (cleanup (cleanup (g'.see m t))).proposals,
+      passesFull (cleanup (cleanup (g'.see m t))) p = false :=
+    fun p hp => passesFull_none (noApprovals p hp).1
+  have j := judge_quiet (skew := skew) (t := t) full
+  have result : group C skew (s'.chain gid) =
+      { (Sovereign.judge skew (cleanup (g'.see m t)) t).1 with last := t } := by
+    rw [hgroup, step_group, direct', htime]
+  have sound' := hi'.sound gid
+  rw [result, j] at sound' ⊢
+  have marked : ∀ q ∈ (cleanup (cleanup (g'.see m t))).proposals.map
+        (mark skew (cleanup (cleanup (g'.see m t))) t),
+      ∃ r ∈ (cleanup (cleanup (g'.see m t))).proposals,
+        q.approvals = [] ∧ q.due = Option.none ∧ q.mutation = r.mutation := by
+    intro q hq
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq
+    refine ⟨r, hr, (noApprovals r hr).1, ?_, rfl⟩
+    show (if _ then _ else Option.none) = Option.none
+    rw [passesPresent_none (noApprovals r hr).1]; rfl
+  refine ⟨
+    { sound := sound'
+      member := w'.member
+      safe := fun q hq => ?_
+      now_le := by show t ≤ t + S + 2; omega
+      seen := fun x hx => ?_
+      silence := w'.silence
+      proposed := fun q hq c hc => ?_
+      idle := fun q hq => ?_ }, ?_⟩
+  · obtain ⟨r, hr, _, _, e⟩ := marked q hq
+    obtain ⟨p, hp, e'⟩ := (noApprovals r hr).2
+    rw [e, e']; exact w'.safe p hp
+  · show upd g'.seen m t x ≤ t
+    by_cases h : x = m
+    · subst h; exact Nat.le_of_eq (upd_same _ _ _)
+    · rw [upd_other _ _ h]; exact w'.seen x hx
+  · obtain ⟨r, hr, _, _, e⟩ := marked q hq
+    obtain ⟨p, hp, e'⟩ := (noApprovals r hr).2
+    exact w'.proposed p hp c (e' ▸ e ▸ hc)
+  · obtain ⟨_, _, h1, h2, _⟩ := marked q hq
+    exact ⟨h1, h2⟩
+  · refine Nat.le_trans (Nat.max_le.mpr ⟨?_, foldr_max_le fun x hx => ?_⟩)
+      (longest_aged (f := (·.wait)) aged)
+    · exact Nat.le_max_left _ _
+    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+      obtain ⟨r, hr, _, _, e⟩ := marked q hq
+      obtain ⟨p, hp, e'⟩ := (noApprovals r hr).2
+      refine Nat.le_trans (le_foldr_max ?_) (Nat.le_max_right _ _)
+      exact List.mem_map.mpr ⟨p, hp, by rw [e, e']⟩
+
 /-- Never stalls, first half. From any reachable group, a member whose key
     works and with no removal of them open can, by their own actions alone, be
     a present admin — no later than the latest instant the group has recorded,
-    plus the longest silence and the longest wait, in force or proposed. -/
+    plus twice the longest silence and the longest wait, in force or
+    proposed. -/
 theorem becomes_admin {skew : Nat} {judge : Judge} {s : State}
     (reach : Reachable C skew judge s) {m : Ident} (hk : KeyWorks C m) (gid : GroupId)
     (hm : m ∈ (group C skew (s.chain gid)).members)
@@ -1486,39 +1884,44 @@ theorem becomes_admin {skew : Nat} {judge : Judge} {s : State}
       Calm m u (group C skew (s'.chain gid)) ∧
       m ∈ (group C skew (s'.chain gid)).admins ∧
       u ≤ latest (group C skew (s.chain gid)) +
-        longest (·.silence) (group C skew (s.chain gid)) + 2 + skew +
+        2 * longest (·.silence) (group C skew (s.chain gid)) + 4 + skew +
         longest (·.wait) (group C skew (s.chain gid)) := by
   have hi := inv_reachable C reach
+  have clean := cleaned_group C skew (s.chain gid)
   generalize hg : group C skew (s.chain gid) = g at *
   let H := latest g
   let S := longest (·.silence) g
-  have w : Waking m H S (H + S + 2) g.last g :=
-    { sound := hg ▸ hi.sound gid
+  have seenH : ∀ x ∈ g.members, g.seen x ≤ H := fun x hx => by
+    have := le_foldr_max (List.mem_map.mpr ⟨x, hx, rfl⟩ :
+      g.seen x ∈ g.members.map g.seen)
+    simp only [H, latest]; omega
+  have sound : Sound g := hg ▸ hi.sound gid
+  have f : Fading m H S (H + S + 2) g.last g :=
+    { sound := sound
+      cleaned := clean
       member := hm
       safe := hsafe
       now_le := by simp only [H, latest]; omega
-      dues := fun p hp d hd => by
-        have : d ∈ g.proposals.map fun p => p.due.getD 0 :=
-          List.mem_map.mpr ⟨p, hp, by rw [hd]; rfl⟩
-        have := le_foldr_max this
-        simp only [H, latest]; omega
-      seen := fun x hx => by
-        have := le_foldr_max (List.mem_map.mpr ⟨x, hx, rfl⟩ :
-          g.seen x ∈ g.members.map g.seen)
-        simp only [H, latest]; omega
+      seen := fun x hx => Nat.le_trans (seenH x hx) (by omega)
       silence := Nat.le_max_left _ _
       proposed := fun p hp c hc => by
         refine Nat.le_trans (le_foldr_max ?_) (Nat.le_max_right _ _)
         exact List.mem_map.mpr ⟨p, hp, by rw [hc]⟩
-      early := .inl (by simp only [H, latest]; omega) }
+      stale := fun p hp x hx =>
+        ⟨seenH x (List.mem_filter.mp (approver_present sound clean hp hx)).1,
+          by simp only [H, latest]; omega⟩ }
+  obtain ⟨s₀, run₀, hi₀, w₀, wait₀⟩ :=
+    fade_up C (judge := judge) hi hk gid (hg ▸ f) (Nat.le_refl _)
+  rw [hg] at wait₀
   obtain ⟨s₁, run₁, hi₁, calm₁, conf₁⟩ :=
-    wake_up C (judge := judge) hi hk gid (hg ▸ w) (Nat.le_refl _)
-  rw [hg] at conf₁
+    wake_up C (judge := judge) hi₀ hk gid w₀ (Nat.le_refl _)
+  have run₁ := run₀.trans run₁
   have wait₁ : (group C skew (s₁.chain gid)).config.wait ≤ longest (·.wait) g := by
     rw [conf₁]
-    exact longest_config (f := (·.wait)) (later_advance g _)
+    exact Nat.le_trans (longest_config (f := (·.wait))
+      (aged_advance skew (group C skew (s₀.chain gid)) _)) wait₀
   by_cases hadmin : m ∈ (group C skew (s₁.chain gid)).admins
-  · refine ⟨s₁, H + S + 2, run₁, hi₁, calm₁, hadmin, ?_⟩
+  · refine ⟨s₁, H + S + 2 + S + 2, run₁, hi₁, calm₁, hadmin, ?_⟩
     simp only [H, S]; omega
   · have noAdmins : (group C skew (s₁.chain gid)).presentAdmins = [] := by
       refine List.filter_eq_nil_iff.mpr fun x hx h => ?_

@@ -41,7 +41,7 @@ def Server.serves (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
     taken, for the move to be recorded. -/
 def Server.takes (skew : Nat) (w : Server) (a : Action) : Bool :=
   w.serves C skew a.gid &&
-    ((advance (group C skew (w.state.chain a.gid)) a.time).1.place == w.since a.gid ||
+    ((advance skew (group C skew (w.state.chain a.gid)) a.time).1.place == w.since a.gid ||
       a.payload == .present)
 
 /-- Whether the server serves the only group an identity can take part in. -/
@@ -498,7 +498,7 @@ theorem nothing_after_move {skew : Nat} {judge : Judge} {w : Server}
 /-- When a move that was waiting has come to its instant, the server takes only
     a bare sign of presence, by which it is recorded. -/
 theorem only_presence_when_due {skew : Nat} {w : Server} {a : Action}
-    (due : (advance (group C skew (w.state.chain a.gid)) a.time).1.place ≠ w.since a.gid)
+    (due : (advance skew (group C skew (w.state.chain a.gid)) a.time).1.place ≠ w.since a.gid)
     (h : w.takes C skew a = true) : a.payload = .present := by
   simp only [Server.takes, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
   exact h.2.resolve_left due

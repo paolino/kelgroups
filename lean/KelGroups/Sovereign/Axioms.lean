@@ -5,6 +5,7 @@
 -/
 import KelGroups.Sovereign.Theorems
 import KelGroups.Sovereign.Majority
+import KelGroups.Sovereign.Waits
 import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
@@ -221,5 +222,26 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.Reading.counted_was_right' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Reading.counted_was_right
+
+/-- info: 'KelGroups.Sovereign.marked_after_tick' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms marked_after_tick
+
+/-- info: 'KelGroups.Sovereign.passing_has_deadline' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms passing_has_deadline
+
+/-- info: 'KelGroups.Sovereign.passing_has_deadline_at' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms passing_has_deadline_at
+
+/-- info: 'KelGroups.Sovereign.wait_starts_at_the_instant' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms wait_starts_at_the_instant
+
+/-- info: 'KelGroups.Sovereign.admin_stops_election' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms admin_stops_election
+
+/-- info: 'KelGroups.Sovereign.in_one_step_or_two' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms in_one_step_or_two
+
+/-- info: 'KelGroups.Sovereign.in_one_step_or_two_reachable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms in_one_step_or_two_reachable
 
 end KelGroups.Sovereign

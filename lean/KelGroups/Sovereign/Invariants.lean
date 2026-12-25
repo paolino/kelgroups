@@ -86,9 +86,9 @@ theorem admissible_rules {skew : Nat} {judge : Judge} {now : Nat} {s : State}
     {a : Action} (h : Admissible C skew judge now s a) :
     (group C skew (s.chain a.gid)).last ≤ a.time ∧ a.time ≤ now ∧ now ≤ a.time + skew ∧
     (a.payload.isGenesis = true ∨
-      a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.members) ∧
+      a.signer ∈ (advance skew (group C skew (s.chain a.gid)) a.time).1.members) ∧
     membershipOk skew (madeFor s a.gid)
-      ((advance (group C skew (s.chain a.gid)) a.time).1.see a.signer a.time) a = true ∧
+      ((advance skew (group C skew (s.chain a.gid)) a.time).1.see a.signer a.time) a = true ∧
     appOk judge (s.chain a.gid) a = true := by
   have hg := h.2.2.2.2
   simp only [groupOk, fresh, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
@@ -222,7 +222,7 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
       rw [hnil] at hhead ⊢
       exact .one a hg (by rw [← hhead]; rfl)
     · have hm := hmember.resolve_left hg
-      have hm' := (later_advance _ a.time).members _ hm
+      have hm' := (aged_advance skew _ a.time).members _ hm
       cases hl : (s.chain a.gid).getLast? with
       | none => simp at hl; exact absurd hl (member_of_nonempty_chain C hm')
       | some z =>
@@ -233,7 +233,7 @@ theorem inv_admit {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Acti
   have signer_home : home (s.kel a.signer) = some a.gid := by
     rcases hmember with hg | hm
     · exact (admissible_founder C h hg).2
-    · exact hi.homes _ _ ((later_advance _ a.time).members _ hm)
+    · exact hi.homes _ _ ((aged_advance skew _ a.time).members _ hm)
   have hhome : ∀ x ∈ (group C skew (s.chain a.gid ++ [a])).members,
       home (s.kel x) = some a.gid := by
     intro x hx

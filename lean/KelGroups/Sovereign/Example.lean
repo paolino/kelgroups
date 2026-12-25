@@ -779,6 +779,45 @@ def stepping : Option Group :=
 #guard dues stepping == some [none]
 #guard admins (run 1 stepping [leave 32 alice]) == some [carol, bob]
 
+/-! ### The wait starts with the silence, with nobody signing -/
+
+/-- The group as it reads at time `t`, with nothing more recorded. -/
+def read (g : Option Group) (t : Nat) : Option Group := g.map fun g => (advance 1 g t).1
+
+/-- Four admins. Alice proposes new settings and Bob approves on day 20; Carol
+    and Dave were last heard on day 0. -/
+def idle : Option Group :=
+  run 1 (founded 1 (four month))
+    [sign 20 alice, sign 20 bob, propose 20 alice 5 (.configure (cfg 30 9)),
+      approve 20 bob 5]
+
+#guard dues idle == some [none]
+#guard dues (read idle 30) == some [none]
+-- They are silent on day 31, and the wait starts there: 31 + 1 + 7.
+#guard dues (read idle 31) == some [some 39]
+#guard config (read idle 38) == some month
+#guard config (read idle 39) == some (cfg 30 9)
+#guard dues (read (read idle 35) 38) == dues (read idle 38)
+-- Carol signs during the wait: no majority of those present, and no deadline.
+#guard dues (run 1 idle [sign 38 carol]) == some [none]
+-- After the deadline it is too late.
+#guard config (run 1 idle [sign 39 carol]) == some (cfg 30 9)
+-- A later signature does not move the deadline.
+#guard dues (run 1 idle [sign 34 alice]) == some [some 39]
+
+/-- Alice, the only admin, is silent from day 31; Dave and Erin from day 36.
+    Bob's election has one approval, which is a majority of those present only
+    once Dave and Erin are silent. -/
+def waiting : Option Group :=
+  run 1 (founded 1 [create 0 alice month, add 0 alice bob, add 0 alice carol,
+      add 0 alice dave, add 0 alice erin])
+    [sign 5 dave, sign 5 erin, sign 20 bob, sign 20 carol,
+      propose 31 bob 5 (.elect bob), approve 31 carol 5]
+
+#guard dues (read waiting 35) == some [none]
+#guard dues (read waiting 36) == some [some 44]
+#guard admins (read waiting 44) == some [bob, alice]
+
 end Scenario
 
 end KelGroups.Sovereign

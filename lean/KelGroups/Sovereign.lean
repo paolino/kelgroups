@@ -11,6 +11,7 @@ import KelGroups.Sovereign.Effects
 import KelGroups.Sovereign.Invariants
 import KelGroups.Sovereign.NeverStalls
 import KelGroups.Sovereign.Majority
+import KelGroups.Sovereign.Waits
 import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Theorems

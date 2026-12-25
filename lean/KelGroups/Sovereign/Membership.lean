@@ -251,6 +251,26 @@ def enactFull (t : Nat) : Nat → Group × List Happening → Group × List Happ
       let r := enact acc.1 t p
       enactFull t fuel (r.1, acc.2 ++ r.2)
 
+/-! ## Waiting -/
+
+/-- Start the wait of a proposal that passes among those present, keep its
+    deadline, or stop it. A signed time can be `skew` behind the server's
+    clock, so the wait is that much longer. -/
+def mark (skew : Nat) (g : Group) (t : Nat) (p : Proposal) : Proposal :=
+  { p with due :=
+      if passesPresent g p then some (p.due.getD (t + skew + g.config.wait))
+      else Option.none }
+
+/-- At an instant that passes between actions, start the wait of each proposal
+    that now passes among those present. A wait already started stands.
+
+    The instant `t` is worked out from the recorded times, so it is `skew`
+    behind the server's clock by as much as they can be, and the deadline is
+    the one `mark` gives for an action of that time. -/
+def start (skew : Nat) (g : Group) (t : Nat) : Group :=
+  { g with proposals := g.proposals.map fun p =>
+      if p.due.isSome then p else mark skew g t p }
+
 /-! ## Time passing -/
 
 /-- Something that happens by itself. -/
@@ -290,38 +310,35 @@ def nextTick (g : Group) (now t : Nat) : Option (Nat × Tick) :=
   | Option.none, some d => some (d.1, .deadline d.2)
   | Option.none, Option.none => Option.none
 
-/-- A deadline enacts its proposal, and with it whatever that leaves approved
-    by a majority of all admins. -/
-def tick (g : Group) (i : Nat) : Tick → Group × List Happening
+/-- What an instant changes by itself: members go silent, or a deadline enacts
+    its proposal, and with it whatever that leaves approved by a majority of all
+    admins. -/
+def settle (g : Group) (i : Nat) : Tick → Group × List Happening
   | .silence who => hush g i who
   | .deadline p =>
     let r := enact g i p
     enactFull i r.1.proposals.length r
 
-def advanceFrom (t : Nat) : Nat → Nat → Group → Group × List Happening
+/-- One instant: what it changes, then the waits it starts. -/
+def tick (skew : Nat) (g : Group) (i : Nat) (k : Tick) : Group × List Happening :=
+  (start skew (settle g i k).1 i, (settle g i k).2)
+
+def advanceFrom (skew t : Nat) : Nat → Nat → Group → Group × List Happening
   | 0, _, g => (g, [])
   | fuel + 1, now, g =>
     match nextTick g now t with
     | Option.none => (g, [])
     | some (i, k) =>
-      let r := tick g i k
-      let s := advanceFrom t fuel i r.1
+      let r := tick skew g i k
+      let s := advanceFrom skew t fuel i r.1
       (s.1, r.2 ++ s.2)
 
 /-- Run the group forward to `t`. Each instant silences a present member or
     closes an open proposal, so the fuel is never exhausted. -/
-def advance (g : Group) (t : Nat) : Group × List Happening :=
-  advanceFrom t ((g.proposals.length + 1) * (g.members.length + 1)) g.last g
+def advance (skew : Nat) (g : Group) (t : Nat) : Group × List Happening :=
+  advanceFrom skew t ((g.proposals.length + 1) * (g.members.length + 1)) g.last g
 
 /-! ## Judging after an action -/
-
-/-- Start the wait of a proposal that passes among those present, keep its
-    deadline, or stop it. A signed time can be `skew` behind the server's
-    clock, so the wait is that much longer. -/
-def mark (skew : Nat) (g : Group) (t : Nat) (p : Proposal) : Proposal :=
-  { p with due :=
-      if passesPresent g p then some (p.due.getD (t + skew + g.config.wait))
-      else Option.none }
 
 /-- Judge every open proposal after an action recorded at `t`. -/
 def judge (skew : Nat) (g : Group) (t : Nat) : Group × List Happening :=
@@ -367,7 +384,7 @@ structure Stepped where
   caused : List Happening
 
 def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
-  let s := advance g a.time
+  let s := advance skew g a.time
   -- any admin's signature cancels an election, whatever it goes on to do
   let g₁ := cleanup (s.1.see a.signer a.time)
   let back :=
@@ -431,7 +448,7 @@ def fresh (skew now last t : Nat) : Bool :=
 /-- The group conditions of admission. -/
 def groupOk (skew : Nat) (ours : Ident → Bool) (judge : Judge) (now : Nat)
     (chain : List Action) (g : Group) (a : Action) : Bool :=
-  let s := (advance g a.time).1
+  let s := (advance skew g a.time).1
   fresh skew now g.last a.time &&
   (a.payload.isGenesis || s.members.contains a.signer) &&
   membershipOk skew ours (s.see a.signer a.time) a &&

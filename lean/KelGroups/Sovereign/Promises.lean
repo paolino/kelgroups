@@ -15,24 +15,33 @@ variable (C : Assumptions) {skew : Nat} {judge : Judge} {now : Nat}
 /-! ## No surprise -/
 
 /-- A vote takes effect only with a majority of all admins at that moment, or
-    at a deadline set by a recorded action at least `wait` earlier, with a
-    majority of those present after every recorded action in between. -/
+    at a deadline at least `wait` after an instant at which a majority of those
+    present approved it: a recorded action, or a silence or deadline between
+    actions. A deadline recorded from before has had that majority after every
+    recorded action since. -/
 theorem no_surprise (skew : Nat) (chain : List Action) (t : Nat) :
-    Decides (Fallen (group C skew chain) t) (group C skew chain)
-      (advance (group C skew chain) t).1 ∧
-    ∀ p, Fallen (group C skew chain) t p →
-      ∃ pre b post, chain = pre ++ b :: post ∧
-        b.time + skew + (group C skew (pre ++ [b])).config.wait ≤ t ∧
-        ∀ l r, post = l ++ r →
-          ∃ q ∈ (group C skew (pre ++ b :: l)).proposals,
-            q.id = p.id ∧ q.mutation = p.mutation ∧
-            passesPresent (group C skew (pre ++ b :: l)) q = true := by
-  refine ⟨advance_decides _ t, fun p ⟨q, hq, hid, hmu, d, hd, hle⟩ => ?_⟩
-  obtain ⟨pre, b, post, hc, hdl, since⟩ :=
-    deadline_was_approved C skew chain q hq d hd
-  refine ⟨pre, b, post, hc, hdl ▸ hle, fun l r hlr => ?_⟩
-  obtain ⟨q', hq', i, m, passes⟩ := since l r hlr
-  exact ⟨q', hq', i.trans hid, m.trans hmu, passes⟩
+    Decides skew (Fallen skew (group C skew chain) t) (group C skew chain)
+      (advance skew (group C skew chain) t).1 ∧
+    ∀ p, Fallen skew (group C skew chain) t p →
+      ∃ s h, s + skew + h.config.wait ≤ t ∧
+        (∃ q ∈ h.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+          passesPresent h q = true) ∧
+        (Instant skew t (group C skew chain) s h ∨
+          ∃ pre b post, chain = pre ++ b :: post ∧ Began C skew pre b s h ∧
+            ∀ l r, post = l ++ r →
+              ∃ q ∈ (group C skew (pre ++ b :: l)).proposals,
+                q.id = p.id ∧ q.mutation = p.mutation ∧
+                passesPresent (group C skew (pre ++ b :: l)) q = true) := by
+  refine ⟨advance_decides skew _ t, fun p ⟨d, _, hle, origin⟩ => ?_⟩
+  rcases origin with ⟨q, hq, hid, hmu, hd⟩ |
+    ⟨s, h, inst, _, hdl, q, hq, hid, hmu, _, pass⟩
+  · obtain ⟨pre, b, post, s, h, hc, began, _, hdl, ⟨q₀, hq₀, i₀, m₀, pass⟩, since⟩ :=
+      deadline_was_approved C skew chain q hq d hd
+    refine ⟨s, h, hdl ▸ hle, ⟨q₀, hq₀, i₀.trans hid, m₀.trans hmu, pass⟩,
+      .inr ⟨pre, b, post, hc, began, fun l r hlr => ?_⟩⟩
+    obtain ⟨q', hq', i, m, passes⟩ := since l r hlr
+    exact ⟨q', hq', i.trans hid, m.trans hmu, passes⟩
+  · exact ⟨s, h, hdl ▸ hle, ⟨q, hq, hid, hmu, pass⟩, .inl inst⟩
 
 /-! ## A return is counted -/
 
@@ -95,20 +104,20 @@ theorem return_restores (idOf : Action → Digest) (skew : Nat) (g : Group)
     a.signer ∈ (g.step idOf skew a).group.presentAdmins := by
   refine List.mem_filter.mpr ⟨h, ?_⟩
   rw [step_group]
-  have seen : (direct (idOf a) (g.ready a) a).seen a.signer = a.time := by
-    have ready : (g.ready a).seen a.signer = a.time := upd_same _ _ _
+  have seen : (direct (idOf a) (g.ready skew a) a).seen a.signer = a.time := by
+    have ready : (g.ready skew a).seen a.signer = a.time := upd_same _ _ _
     unfold direct
     cases a.payload with
     | add y =>
       by_cases hy : a.signer = y
-      · exact (congrArg (upd (g.ready a).seen y a.time) hy).trans (upd_same _ _ _)
+      · exact (congrArg (upd (g.ready skew a).seen y a.time) hy).trans (upd_same _ _ _)
       · exact (upd_other _ _ hy).trans ready
     | _ => exact ready
-  have here : (direct (idOf a) (g.ready a) a).here a.signer = true := by
-    have ready := ready_here g a
+  have here : (direct (idOf a) (g.ready skew a) a).here a.signer = true := by
+    have ready := ready_here skew g a
     unfold direct
     cases a.payload with
-    | add y => exact (see_here (g.ready a) y a.signer a.time).mpr (.inr ready)
+    | add y => exact (see_here (g.ready skew a) y a.signer a.time).mpr (.inr ready)
     | _ => exact ready
   exact enactFull_keeps_signer _ (cleanup _, []) seen here
 
@@ -120,13 +129,14 @@ def AtLeastSilence (S : Nat) (g : Group) : Prop :=
     ∀ p ∈ g.proposals, ∀ c, p.mutation = .configure c → S ≤ c.silence
 
 theorem AtLeastSilence.later {S : Nat} {g g' : Group}
-    (h : AtLeastSilence S g) (l : Later g g') : AtLeastSilence S g' := by
+    (h : AtLeastSilence S g) (l : Aged g g') : AtLeastSilence S g' := by
   refine ⟨?_, fun q hq c hc => ?_⟩
   · rcases l.config with e | ⟨p, hp, hm⟩
     · rw [e]; exact h.1
     · exact h.2 p hp _ hm
-  · obtain ⟨p, hp, k⟩ := l.proposals q hq
-    exact h.2 p hp c (k.mutation ▸ hc)
+  · obtain ⟨p, hp, k, _⟩ := l.proposals q hq
+    have e : q.mutation = p.mutation := k.mutation
+    exact h.2 p hp c (e ▸ hc)
 
 /-- `x` is present and was last seen no earlier than `s`. -/
 def Since (x : Ident) (s : Nat) (g : Group) : Prop :=
@@ -193,7 +203,7 @@ theorem enactFull_since {x : Ident} {s S t i : Nat} (recent : t ≤ s + S)
     · rename_i p hp
       have mem := List.mem_of_find?_eq_some hp
       exact ih ((enact acc.1 i p).1, acc.2 ++ (enact acc.1 i p).2)
-        (enact_since h low mem recent le due) (low.later (later_enact mem))
+        (enact_since h low mem recent le due) (low.later (later_enact mem).aged)
 
 theorem enactFull_seen_le {t H : Nat} (ht : t ≤ H) (x : Ident) :
     ∀ (n : Nat) (acc : Group × List Happening), acc.1.seen x ≤ H →
@@ -213,10 +223,10 @@ theorem enactFull_seen_le {t H : Nat} (ht : t ≤ H) (x : Ident) :
       · rw [e]; exact h
       · rw [e]; exact ht
 
-theorem advance_seen_le {g : Group} {t : Nat} {x : Ident} (h : g.seen x ≤ t) :
-    (advance g t).1.seen x ≤ t := by
+theorem advance_seen_le {skew : Nat} {g : Group} {t : Nat} {x : Ident}
+    (h : g.seen x ≤ t) : (advance skew g t).1.seen x ≤ t := by
   suffices ∀ (n now : Nat) (g' : Group), g'.seen x ≤ t →
-      (advanceFrom t n now g').1.seen x ≤ t from this _ _ g h
+      (advanceFrom skew t n now g').1.seen x ≤ t from this _ _ g h
   intro n
   induction n with
   | zero => intro _ _ h; exact h
@@ -227,6 +237,7 @@ theorem advance_seen_le {g : Group} {t : Nat} {x : Ident} (h : g.seen x ≤ t) :
     · exact h
     · rename_i i k hk
       refine ih i _ ?_
+      show (settle g' i k).1.seen x ≤ t
       rcases nextTick_some hk with ⟨who, rfl, _⟩ | ⟨p, rfl, hp⟩
       · show (hush g' i who).1.seen x ≤ t
         rw [(hush_keeps _ _ _).2.2.2.1]; exact h
@@ -266,19 +277,19 @@ theorem seen_le_last (skew : Nat) (chain : List Action)
       bound _ fun b hb => before b hb a (.head _)
     rw [group_append, step_group]
     refine ⟨?_, fun t h => h a (List.mem_append_right _ (.head _))⟩
-    have ran : (advance (group C skew c) a.time).1.seen x ≤ a.time :=
+    have ran : (advance skew (group C skew c) a.time).1.seen x ≤ a.time :=
       advance_seen_le (Nat.le_trans seen le)
-    have ready : ((group C skew c).ready a).seen x ≤ a.time := by
-      show upd (advance (group C skew c) a.time).1.seen a.signer a.time x ≤ _
+    have ready : ((group C skew c).ready skew a).seen x ≤ a.time := by
+      show upd (advance skew (group C skew c) a.time).1.seen a.signer a.time x ≤ _
       by_cases hx : x = a.signer
       · subst hx; exact Nat.le_of_eq (upd_same _ _ _)
       · rw [upd_other _ _ hx]; exact ran
-    have acted : (direct (idOf C a) ((group C skew c).ready a) a).seen x ≤
+    have acted : (direct (idOf C a) ((group C skew c).ready skew a) a).seen x ≤
         a.time := by
       unfold direct
       cases a.payload with
       | add y =>
-        show upd ((group C skew c).ready a).seen y a.time x ≤ _
+        show upd ((group C skew c).ready skew a).seen y a.time x ≤ _
         by_cases hx : x = y
         · subst hx; exact Nat.le_of_eq (upd_same _ _ _)
         · rw [upd_other _ _ hx]; exact ready
@@ -288,13 +299,13 @@ theorem seen_le_last (skew : Nat) (chain : List Action)
 /-- Nobody is treated as silent before a silence period has passed since they
     were last seen: with every period in force or proposed at least `S`, a
     present signer is still present `S` later. -/
-theorem no_early_lapse {g : Group} {x : Ident} {S t : Nat}
+theorem no_early_lapse {skew : Nat} {g : Group} {x : Ident} {S t : Nat}
     (low : AtLeastSilence S g) (here : g.here x = true)
     (seen : g.seen x ≤ g.last) (recent : t ≤ g.seen x + S) :
-    (advance g t).1.here x = true := by
+    (advance skew g t).1.here x = true := by
   suffices ∀ (n now : Nat) (g' : Group), g.seen x ≤ now →
       AtLeastSilence S g' → Since x (g.seen x) g' →
-      (advanceFrom t n now g').1.here x = true from
+      (advanceFrom skew t n now g').1.here x = true from
     this _ _ g seen low ⟨here, Nat.le_refl _⟩
   intro n
   induction n with
@@ -305,7 +316,7 @@ theorem no_early_lapse {g : Group} {x : Ident} {S t : Nat}
     split
     · exact h.1
     · rename_i i k hk
-      have next : g.seen x ≤ i ∧ Since x (g.seen x) (tick g' i k).1 := by
+      have next : g.seen x ≤ i ∧ Since x (g.seen x) (settle g' i k).1 := by
         rcases nextTick_some hk with ⟨who, rfl, _, quiet, _⟩ | ⟨p, rfl, hp⟩
         · have at_ : ∀ y ∈ who, now ≤ i ∧ i ≤ t ∧ g'.seen y + g'.config.silence < i := by
             intro y hy
@@ -333,8 +344,8 @@ theorem no_early_lapse {g : Group} {x : Ident} {S t : Nat}
           have leI : g.seen x ≤ i := Nat.le_trans le (hi ▸ Nat.le_max_left _ _)
           have after := enact_since h low mem recent leI due
           exact ⟨leI, enactFull_since recent leI due _ _ after
-            (low.later (later_enact mem))⟩
-      exact ih i _ next.1 (low.later (later_tick hk)) next.2
+            (low.later (later_enact mem).aged)⟩
+      exact ih i _ next.1 (low.later (aged_tick hk)) next.2
 
 /-- The same for any group the server holds. -/
 theorem no_early_lapse_reachable {s : State} (h : Reachable C skew judge s)
@@ -342,7 +353,7 @@ theorem no_early_lapse_reachable {s : State} (h : Reachable C skew judge s)
     (low : AtLeastSilence S (group C skew (s.chain g)))
     (here : (group C skew (s.chain g)).here x = true)
     (recent : t ≤ (group C skew (s.chain g)).seen x + S) :
-    (advance (group C skew (s.chain g)) t).1.here x = true :=
+    (advance skew (group C skew (s.chain g)) t).1.here x = true :=
   no_early_lapse low here
     (seen_le_last C skew _ ((inv_reachable C h).times g) x).1 recent
 
@@ -354,9 +365,9 @@ theorem leave_admitted (s : State) (a : Action) (hl : a.payload = .leave)
     (sig : C.sigOk a = true) (tipped : tip C (s.kel a.signer) = some a.p)
     (headed : head C (s.chain a.gid) = a.prev)
     (timely : fresh skew now (group C skew (s.chain a.gid)).last a.time = true)
-    (member : a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.members)
+    (member : a.signer ∈ (advance skew (group C skew (s.chain a.gid)) a.time).1.members)
     (guard : guardOk (direct 0
-      ((advance (group C skew (s.chain a.gid)) a.time).1.see a.signer a.time)
+      ((advance skew (group C skew (s.chain a.gid)) a.time).1.see a.signer a.time)
       a).roster = true) :
     admit C skew judge now s a = some (s.append a) := by
   refine (admit_some C).mpr ⟨⟨sig, tipped, headed, ?_, ?_⟩, rfl⟩

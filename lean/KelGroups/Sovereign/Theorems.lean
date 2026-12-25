@@ -191,7 +191,7 @@ theorem admitted_signer_member (s s' : State) (a : Action)
     a.signer ∈ (roster C skew (s.chain a.gid)).members := by
   have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.1
   rw [hg] at rules
-  exact (later_advance _ _).members _ (rules.resolve_left (by decide))
+  exact (aged_advance skew _ _).members _ (rules.resolve_left (by decide))
 
 /-- T5: adding, and proposing anything but an election, take a signer who is
     an admin once what was due at the action's time has happened.
@@ -204,7 +204,7 @@ theorem admitted_admin_signer (s s' : State) (a : Action)
     (h : admit C skew judge now s a = some s')
     (hk : (∃ x, a.payload = .add x) ∨
       ∃ m, a.payload = .propose m ∧ m.isElect = false) :
-    a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.admins := by
+    a.signer ∈ (advance skew (group C skew (s.chain a.gid)) a.time).1.admins := by
   have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.2.1
   rcases hk with ⟨x, hk⟩ | ⟨m, hk, hm⟩
   · simp only [membershipOk, hk, Bool.and_eq_true] at rules
@@ -260,7 +260,7 @@ theorem nonmember_refused (s : State) (a : Action)
   intro h
   rcases (admissible_rules C h).2.2.2.1 with hg | hm'
   · exact hne (admissible_genesis C h hg)
-  · exact hm ((later_advance _ _).members _ hm')
+  · exact hm ((aged_advance skew _ _).members _ hm')
 
 /-- T5: membership of a group is gained only by an admitted add of that
     identifier into that group, or by its own genesis of the group. -/

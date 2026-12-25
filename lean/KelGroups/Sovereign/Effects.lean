@@ -450,20 +450,131 @@ theorem nextTick_some {g : Group} {now t i : Nat} {k : Tick}
     exact .inr ⟨d.2, rfl, earliest_mem hd⟩
   · cases h
 
-theorem later_tick {g : Group} {now t i : Nat} {k : Tick}
-    (h : nextTick g now t = some (i, k)) : Later g (tick g i k).1 := by
+theorem nextTick_le {g : Group} {now t i : Nat} {k : Tick}
+    (h : nextTick g now t = some (i, k)) : i ≤ t := by
+  rcases nextTick_some h with ⟨who, rfl, hne, hin, _⟩ | ⟨p, rfl, hp⟩
+  · obtain ⟨y, hy⟩ := List.exists_mem_of_ne_nil _ hne
+    exact (mem_silences.mp (hin y hy)).2.2
+  · obtain ⟨_, _, _, _, hle⟩ := mem_deadlines.mp hp
+    exact hle
+
+theorem later_settle {g : Group} {now t i : Nat} {k : Tick}
+    (h : nextTick g now t = some (i, k)) : Later g (settle g i k).1 := by
   rcases nextTick_some h with ⟨who, rfl, _⟩ | ⟨p, rfl, hp⟩
   · exact later_hush g i who
   · exact (later_enact (mem_deadlines.mp hp).1).trans (later_enactFull i _ _)
 
-theorem advanceFrom_none {g : Group} {now t : Nat} (h : nextTick g now t = none)
-    (n : Nat) : advanceFrom t n now g = (g, []) := by
+/-! ## A group further on -/
+
+/-- `Later`, after waits may have been started as well: a wait already started
+    is the same. -/
+structure Aged (g g' : Group) : Prop where
+  members : ∀ x ∈ g'.members, x ∈ g.members
+  proposals : ∀ q ∈ g'.proposals, ∃ p ∈ g.proposals,
+    Kept p { q with due := p.due } ∧ ∀ d, p.due = some d → q.due = some d
+  config : g'.config = g.config ∨ ∃ p ∈ g.proposals, p.mutation = .configure g'.config
+  last : g'.last = g.last
+  sound : Sound g → Sound g'
+  ids : (g'.proposals.map Proposal.id).Sublist (g.proposals.map Proposal.id)
+
+theorem Later.aged {g g' : Group} (h : Later g g') : Aged g g' := by
+  refine ⟨h.members, fun q hq => ?_, h.config, h.last, h.sound, h.ids⟩
+  obtain ⟨p, hp, k⟩ := h.proposals q hq
+  refine ⟨p, hp, ⟨k.id, k.proposer, k.mutation, rfl, k.approvals⟩, fun d hd => ?_⟩
+  rw [k.due]; exact hd
+
+theorem Aged.refl (g : Group) : Aged g g := (Later.refl g).aged
+
+theorem Aged.trans {g g' g'' : Group} (h : Aged g g') (k : Aged g' g'') :
+    Aged g g'' := by
+  refine ⟨fun x hx => h.members x (k.members x hx), fun q hq => ?_, ?_,
+    k.last.trans h.last, fun s => k.sound (h.sound s), k.ids.trans h.ids⟩
+  · obtain ⟨p', hp', k', d'⟩ := k.proposals q hq
+    obtain ⟨p, hp, kp, dp⟩ := h.proposals p' hp'
+    exact ⟨p, hp,
+      ⟨k'.id.trans kp.id, k'.proposer.trans kp.proposer,
+        k'.mutation.trans kp.mutation, rfl,
+        fun x hx => kp.approvals x (k'.approvals x hx)⟩,
+      fun d hd => d' d (dp d hd)⟩
+  · rcases k.config with e | ⟨p', hp', e⟩
+    · rw [e]; exact h.config
+    · obtain ⟨p, hp, kp, _⟩ := h.proposals p' hp'
+      exact .inr ⟨p, hp, kp.mutation.symm.trans e⟩
+
+/-- Starting waits changes nothing but waits that had not started. -/
+theorem mem_start {skew : Nat} {g : Group} {t : Nat} {q : Proposal}
+    (h : q ∈ (start skew g t).proposals) :
+    ∃ p ∈ g.proposals, q = if p.due.isSome then p else mark skew g t p := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h
+  exact ⟨p, hp, rfl⟩
+
+theorem start_ids (skew : Nat) (g : Group) (t : Nat) :
+    (start skew g t).proposals.map Proposal.id = g.proposals.map Proposal.id := by
+  show (g.proposals.map _).map Proposal.id = _
+  rw [List.map_map]
+  refine List.map_congr_left fun p _ => ?_
+  show (if p.due.isSome then p else mark skew g t p).id = p.id
+  split <;> rfl
+
+theorem start_length (skew : Nat) (g : Group) (t : Nat) :
+    (start skew g t).proposals.length = g.proposals.length :=
+  List.length_map ..
+
+/-- Where no wait is missing, starting the waits changes nothing. -/
+theorem start_eq_self {skew : Nat} {g : Group} {t : Nat}
+    (h : ∀ p ∈ g.proposals, p.due = none → passesPresent g p = false) :
+    start skew g t = g := by
+  have same : g.proposals.map (fun p => if p.due.isSome then p else mark skew g t p) =
+      g.proposals := by
+    refine (List.map_congr_left fun p hp => ?_).trans (List.map_id _)
+    cases hd : p.due with
+    | some d => rfl
+    | none =>
+      show mark skew g t p = p
+      unfold mark
+      rw [h p hp hd]
+      cases p
+      simp only at hd
+      subst hd
+      rfl
+  unfold start
+  rw [same]
+
+theorem aged_start (skew : Nat) (g : Group) (t : Nat) : Aged g (start skew g t) := by
+  have keep : ∀ q ∈ (start skew g t).proposals, ∃ p ∈ g.proposals,
+      Kept p { q with due := p.due } ∧ ∀ d, p.due = some d → q.due = some d := by
+    intro q hq
+    obtain ⟨p, hp, rfl⟩ := mem_start hq
+    refine ⟨p, hp, ?_, fun d hd => by simp [hd]⟩
+    split <;> exact ⟨rfl, rfl, rfl, rfl, fun _ h => h⟩
+  refine ⟨fun _ h => h, keep, .inl rfl, rfl, fun s => ?_,
+    (start_ids skew g t) ▸ .refl _⟩
+  exact
+    { admins_members := s.admins_members
+      guard := s.guard
+      members_nodup := s.members_nodup
+      admins_nodup := s.admins_nodup
+      approvals_here := fun q hq x hx => by
+        obtain ⟨p, hp, k, _⟩ := keep q hq
+        exact s.approvals_here p hp x (k.approvals x hx)
+      timed := s.timed
+      configs := fun q hq c hc => by
+        obtain ⟨p, hp, k, _⟩ := keep q hq
+        exact s.configs p hp c (k.mutation.symm.trans hc) }
+
+theorem aged_tick {skew : Nat} {g : Group} {now t i : Nat} {k : Tick}
+    (h : nextTick g now t = some (i, k)) : Aged g (tick skew g i k).1 :=
+  (later_settle h).aged.trans (aged_start skew _ i)
+
+theorem advanceFrom_none {skew : Nat} {g : Group} {now t : Nat}
+    (h : nextTick g now t = none) (n : Nat) :
+    advanceFrom skew t n now g = (g, []) := by
   cases n with
   | zero => rfl
   | succ n => simp [advanceFrom, h]
 
-theorem later_advanceFrom (t : Nat) :
-    ∀ (n now : Nat) (g : Group), Later g (advanceFrom t n now g).1 := by
+theorem aged_advanceFrom (skew t : Nat) :
+    ∀ (n now : Nat) (g : Group), Aged g (advanceFrom skew t n now g).1 := by
   intro n
   induction n with
   | zero => intro _ g; exact .refl g
@@ -473,27 +584,31 @@ theorem later_advanceFrom (t : Nat) :
     split
     · exact .refl g
     · rename_i i k hk
-      exact (later_tick hk).trans (ih i _)
+      exact (aged_tick hk).trans (ih i _)
 
-theorem later_advance (g : Group) (t : Nat) : Later g (advance g t).1 :=
-  later_advanceFrom t _ _ g
+theorem aged_advance (skew : Nat) (g : Group) (t : Nat) :
+    Aged g (advance skew g t).1 :=
+  aged_advanceFrom skew t _ _ g
 
 /-! ## One action -/
 
 /-- The group on which an action has its effect: time has passed, the signer
     is present, and what that costs other proposals is gone. -/
-def Group.ready (g : Group) (a : Action) : Group :=
-  cleanup ((advance g a.time).1.see a.signer a.time)
+def Group.ready (skew : Nat) (g : Group) (a : Action) : Group :=
+  cleanup ((advance skew g a.time).1.see a.signer a.time)
 
-theorem later_ready (g : Group) (a : Action) : Later g (g.ready a) :=
-  ((later_advance g a.time).trans (later_see _ _ _)).trans (later_cleanup _)
+theorem aged_ready (skew : Nat) (g : Group) (a : Action) :
+    Aged g (g.ready skew a) :=
+  ((aged_advance skew g a.time).trans (later_see _ _ _).aged).trans
+    (later_cleanup _).aged
 
-theorem ready_here (g : Group) (a : Action) : (g.ready a).here a.signer = true :=
-  (see_here (advance g a.time).1 a.signer a.signer a.time).mpr (.inl rfl)
+theorem ready_here (skew : Nat) (g : Group) (a : Action) :
+    (g.ready skew a).here a.signer = true :=
+  (see_here (advance skew g a.time).1 a.signer a.signer a.time).mpr (.inl rfl)
 
 theorem step_group (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
     (g.step idOf skew a).group =
-      { (judge skew (direct (idOf a) (g.ready a) a) a.time).1 with last := a.time } :=
+      { (judge skew (direct (idOf a) (g.ready skew a) a) a.time).1 with last := a.time } :=
   rfl
 
 /-- What judging keeps of a proposal: everything but its deadline. -/
@@ -644,11 +759,11 @@ theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Actio
 /-- A step whose action meets the group rules keeps the group sound. -/
 theorem step_sound {idOf : Action → Digest} {skew : Nat} {ours : Ident → Bool}
     {g : Group} {a : Action} (s : Sound g)
-    (hm : membershipOk skew ours ((advance g a.time).1.see a.signer a.time) a = true) :
+    (hm : membershipOk skew ours ((advance skew g a.time).1.see a.signer a.time) a = true) :
     Sound (g.step idOf skew a).group := by
-  have sr : Sound (g.ready a) := (later_ready g a).sound s
-  have sd : Sound (direct (idOf a) (g.ready a) a) :=
-    direct_sound _ sr hm (ready_here g a)
+  have sr : Sound (g.ready skew a) := (aged_ready skew g a).sound s
+  have sd : Sound (direct (idOf a) (g.ready skew a) a) :=
+    direct_sound _ sr hm (ready_here skew g a)
   have sj := judge_sound skew _ a.time sd
   rw [step_group]
   exact
@@ -668,7 +783,7 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
       ((∃ c, a.payload = .genesis c) ∧ a.signer = x) := by
   rw [step_group] at h
   have hd := judge_members skew _ a.time x h
-  have old : x ∈ (g.ready a).members → x ∈ g.members := (later_ready g a).members x
+  have old : x ∈ (g.ready skew a).members → x ∈ g.members := (aged_ready skew g a).members x
   unfold direct at hd
   cases hp : a.payload with
   | genesis c =>
@@ -691,8 +806,8 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
 theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
     ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
       (g.proposals.map Proposal.id ++ [idOf a]) := by
-  have own : ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id).Sublist
-      ((g.ready a).proposals.map Proposal.id ++ [idOf a]) := by
+  have own : ((direct (idOf a) (g.ready skew a) a).proposals.map Proposal.id).Sublist
+      ((g.ready skew a).proposals.map Proposal.id ++ [idOf a]) := by
     unfold direct
     cases hp : a.payload
     case propose m => simp
@@ -704,12 +819,12 @@ theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action
       exact List.sublist_append_left _ _
     all_goals exact List.sublist_append_left _ _
   have judged : ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
-      ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id) := by
+      ((direct (idOf a) (g.ready skew a) a).proposals.map Proposal.id) := by
     rw [step_group]
     show ((List.map _ _).map Proposal.id).Sublist _
     rw [List.map_map]
     exact (judge_later _ a.time).ids
-  exact (judged.trans own).trans ((later_ready g a).ids.append (.refl _))
+  exact (judged.trans own).trans ((aged_ready skew g a).ids.append (.refl _))
 
 /-- A proposal open after a step was open before, gaining at most the signer's
     approval of it, or was opened by this action and has none. -/
@@ -721,16 +836,19 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
     (q.id = idOf a ∧ q.approvals = []) := by
   rw [step_group] at h
   obtain ⟨d, hd, hid, _, hmut, happ⟩ := judge_proposals skew _ a.time q h
-  have old : ∀ r ∈ (g.ready a).proposals, ∃ p ∈ g.proposals, Kept p r :=
-    (later_ready g a).proposals
-  have same : d ∈ (g.ready a).proposals →
+  have old : ∀ r ∈ (g.ready skew a).proposals, ∃ p ∈ g.proposals,
+      r.id = p.id ∧ r.mutation = p.mutation ∧
+        ∀ x ∈ r.approvals, x ∈ p.approvals := fun r hr => by
+    obtain ⟨p, hp, k, _⟩ := (aged_ready skew g a).proposals r hr
+    exact ⟨p, hp, k.id, k.mutation, k.approvals⟩
+  have same : d ∈ (g.ready skew a).proposals →
       ∃ p ∈ g.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
         ∀ x ∈ q.approvals,
           x ∈ p.approvals ∨ (x = a.signer ∧ a.payload = .approve q.id) := by
     intro hm
-    obtain ⟨p, hp, k⟩ := old d hm
-    exact ⟨p, hp, hid.trans k.id, hmut.trans k.mutation,
-      fun x hx => .inl (k.approvals x (happ x hx))⟩
+    obtain ⟨p, hp, ki, km, ka⟩ := old d hm
+    exact ⟨p, hp, hid.trans ki, hmut.trans km,
+      fun x hx => .inl (ka x (happ x hx))⟩
   unfold direct at hd
   cases hp : a.payload with
   | genesis c => simp only [hp] at hd; exact .inl (hp ▸ same hd)
@@ -748,17 +866,17 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
   | approve i =>
     simp only [hp] at hd
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hd
-    obtain ⟨p, hpm, k⟩ := old r hr
+    obtain ⟨p, hpm, ki, km, ka⟩ := old r hr
     split at hid <;> rename_i hri
     · simp only [hri, if_true] at happ hmut
       have hri' : r.id = i := by simpa using hri
-      refine .inl ⟨p, hpm, hid.trans k.id, hmut.trans k.mutation, fun x hx => ?_⟩
+      refine .inl ⟨p, hpm, hid.trans ki, hmut.trans km, fun x hx => ?_⟩
       rcases List.mem_append.mp (happ x hx) with hx' | hx'
-      · exact .inl (k.approvals x hx')
+      · exact .inl (ka x hx')
       · simp at hx'
         exact .inr ⟨hx', by rw [hid, hri']⟩
     · simp only [hri] at happ hmut
-      exact .inl ⟨p, hpm, hid.trans k.id, hmut.trans k.mutation,
-        fun x hx => .inl (k.approvals x (happ x hx))⟩
+      exact .inl ⟨p, hpm, hid.trans ki, hmut.trans km,
+        fun x hx => .inl (ka x (happ x hx))⟩
 
 end KelGroups.Sovereign
