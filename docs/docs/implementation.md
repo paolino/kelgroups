@@ -56,6 +56,7 @@ and is told every change to the members.
 | `KelGroups.Address` | pure | The address of a server, in its only spelling |
 | `KelGroups.Copy` | pure | A whole group in one value, and what a server makes of one |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
+| `KelGroups.X25519` | pure | What two X25519 keys agree on |
 | `KelGroups.Kel.Store` | main | The database file: member KELs, re-checked on open; action admission |
 | `KelGroups.Access` | main | Challenges and sessions of readers, in memory |
 | `KelGroups.History` | main | How much of a history a member of a group reads |
@@ -133,7 +134,7 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps three tables: `member_kel_events`,
+`KelGroups.Kel.Store` opens the database file itself and keeps four tables: `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
 server the address its admins had last moved it to; `waiting_since`, when an identity that
@@ -578,6 +579,8 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
 | `ServerIdentitySpec` | The server holds no key |
+| `MoveSpec` | A copy of a group, the server a group left, the one that starts it, and `POST /groups` |
+| `InterruptionSpec` | An admission stopped at named points, by killing the program and by an exception |
 | `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
 | `WaitingSpec` | What is kept of identities that are in no group |
 | `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
@@ -633,4 +636,5 @@ answer after the server received the request.
 | `ci` | format + cabal-fmt + lint + build + test + lean + build-client + test-client + e2e-client |
 | `docs` | `mkdocs build` |
 | `serve` | bundle the viewer (`bundle-client`), then `cabal run kelgroups-server -O0 -- <port> <db>` |
+| `restart [port] [db]` | stop every running `kelgroups-server` and `serve` again |
 | `clean` | `cabal clean`, `lake clean`, and delete `client/.spago`, `client/output` and `client/node_modules` |
