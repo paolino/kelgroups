@@ -42,7 +42,7 @@ import Data.Either (Either(..))
 import Data.Foldable (foldl, minimum)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe, isNothing)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing)
 import Data.Set (Set)
 import Data.Set as Set
 import JS.BigInt (BigInt)
@@ -391,14 +391,29 @@ nextTick now t s = case quiet, deadline of
     Array.find (\e -> e.at == i) deadlines <#> \e ->
       { at: i, tick: Deadline e.p }
 
--- | Run the group forward to `t`.
-advance :: BigInt -> State -> State
-advance t s0 = go s0.lastTime s0
+-- | What one instant changes.
+settle :: BigInt -> Tick -> State -> State
+settle at k s = case k of
+  Silence who -> hush who s
+  Deadline p -> enactFull at (enact at p s)
+
+-- | Lean `start`: start at `t` the wait of every proposal that passes then
+-- | and has none. A wait already started stands.
+start :: BigInt -> BigInt -> State -> State
+start skew t s = s { proposals = map starting s.proposals }
+  where
+  starting p
+    | isJust p.due = p
+    | otherwise = mark skew t s p
+
+-- | Run the group forward to `t`: each instant changes what it changes,
+-- | then starts the waits it makes possible.
+advance :: BigInt -> BigInt -> State -> State
+advance skew t s0 = go s0.lastTime s0
   where
   go now s = case nextTick now t s of
     Nothing -> s
-    Just { at, tick: Silence who } -> go at (hush who s)
-    Just { at, tick: Deadline p } -> go at (enactFull at (enact at p s))
+    Just { at, tick } -> go at (start skew at (settle at tick s))
 
 direct :: Move -> State -> State
 direct m s = case m.payload of
@@ -447,7 +462,7 @@ step :: BigInt -> State -> Move -> State
 step skew s m =
   let
     -- any admin's signature cancels an election, whatever it goes on to do
-    s1 = cleanup (see m.signer m.time (advance m.time s))
+    s1 = cleanup (see m.signer m.time (advance skew m.time s))
     s2 = direct m s1
   in
     (judge skew m.time s2) { lastTime = m.time }
@@ -510,7 +525,7 @@ admit
 admit skew home group s m = do
   when (genesis && home m.signer /= Just group) $ Left "notAFounder"
   unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
-  let settled = advance m.time s
+  let settled = advance skew m.time s
   unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
   membershipOk skew ours (see m.signer m.time settled) m
   pure (step skew s m)

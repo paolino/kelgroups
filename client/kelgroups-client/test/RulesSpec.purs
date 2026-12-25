@@ -23,6 +23,7 @@ import KelGroups.Client.Rules
   , State
   , ThresholdRule(..)
   , admit
+  , advance
   , emptyState
   , presentAdmins
   )
@@ -256,6 +257,52 @@ checks =
             [ Tuple "silent: dropped" (approvalsOf back === Right [ [ carol ] ])
             , Tuple "demoted: dropped" (approvalsOf demoted === Right [ [] ])
             , Tuple "left: dropped" (approvalsOf left === Right [ [] ])
+            ]
+      ]
+  , check "never-stalls/silence"
+      "a wait starts when the silence does, with nobody signing"
+      [ examples
+          let
+            idle = run (founded (four month))
+              [ sign 20 alice
+              , sign 20 bob
+              , propose 20 alice "5" (Configure (cfg 30 9))
+              , approve 20 bob "5"
+              ]
+            readAt t = map (advance (big 1) (big t))
+            old = settings 30 7
+          in
+            [ Tuple "no deadline while the silent still count" (dues (readAt 30 idle) === Right [ Nothing ])
+            , Tuple "it starts when they fall silent" (dues (readAt 31 idle) === due 39)
+            , Tuple "not before the deadline" (configOf (readAt 38 idle) === old)
+            , Tuple "then" (configOf (readAt 39 idle) === settings 30 9)
+            , Tuple "one of them stops it in time" (dues (run idle [ sign 38 carol ]) === Right [ Nothing ])
+            , Tuple "too late to stop" (configOf (run idle [ sign 39 carol ]) === settings 30 9)
+            , Tuple "a later signature keeps the deadline" (dues (run idle [ sign 34 alice ]) === due 39)
+            ]
+      , examples
+          let
+            electing = run
+              ( founded
+                  [ create 0 alice month
+                  , add 0 alice bob
+                  , add 0 alice carol
+                  , add 0 alice dave
+                  , add 0 alice erin
+                  ]
+              )
+              [ sign 5 dave
+              , sign 5 erin
+              , sign 20 bob
+              , sign 20 carol
+              , propose 31 bob "5" (Elect bob)
+              , approve 31 carol "5"
+              ]
+            readAt t = map (advance (big 1) (big t))
+          in
+            [ Tuple "not while the others count" (dues (readAt 35 electing) === Right [ Nothing ])
+            , Tuple "when they fall silent" (dues (readAt 36 electing) === due 44)
+            , Tuple "and elects" (adminsOf (readAt 44 electing) === who [ bob, alice ])
             ]
       ]
   , check "never-stalls/concerned"

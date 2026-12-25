@@ -557,7 +557,7 @@ replayGroup g h kels = do
       _ -> keyKept kels a made (membersAt a s)
     pure { s: s', made: made' }
 
-  membersAt a s = case (advance a.time s).roster of
+  membersAt a s = case (advance clockSkew a.time s).roster of
     Roster r -> r.members
 
   moveOf a = { id: a.digest, signer: a.signer, time: a.time, payload: a.payload }
