@@ -129,6 +129,7 @@ test-suite invariants
     GroupSpec
     GroupStoreSpec
     GroupWorld
+    InterruptionSpec
     LockedGroupSpec
     LockedSpec
     MemberKelFixtures
@@ -170,6 +171,7 @@ test-suite invariants
     , sqlite-simple   >=0.4  && <0.5
     , temporary       >=1.3  && <1.4
     , text            >=2.0  && <2.2
+    , unix            >=2.7  && <2.9
     , wai             >=3.2  && <3.3
     , wai-app-static  >=3.1  && <3.2
     , warp            >=3.3  && <3.5
