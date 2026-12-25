@@ -12,10 +12,11 @@ words, and refuses the word @no@.
 -}
 module LockedGroupSpec (spec) where
 
-import Data.Aeson (Value (..))
+import Data.Aeson (Value (..), object, (.=))
 import Data.Bifunctor (second)
 import Data.ByteArray (convert)
 import Data.ByteString qualified as B
+import Data.Either (isRight)
 import Data.Foldable (for_)
 import Data.List (sort)
 import Data.Map.Strict (Map)
@@ -24,6 +25,7 @@ import Data.Maybe (fromJust, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures (actWith)
+import KelGroups.Address (address)
 import KelGroups.App
 import KelGroups.Group hiding (Chain, head)
 import KelGroups.Group qualified as Group
@@ -32,6 +34,7 @@ import KelGroups.Locked (GroupKey, groupKey)
 import KelGroups.Reading
 import KelGroups.Replay (lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
+import Keri.Event (InceptionData (keys), eventPrefix)
 import MemberKelFixtures
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.QuickCheck
@@ -240,6 +243,23 @@ replacesKey who next w =
   where
     (se, c) = rotateChain next (people w Map.! who)
 
+-- | Signs with keys of the group that are not those in force.
+with :: ([Held] -> [Held]) -> Text -> Payload -> World -> World
+with other who pl w = ok (signs who pl locked w)
+  where
+    r = ok (reads' who w)
+    locked =
+        ok $
+            write
+                wordsSaid
+                (reader who w)
+                (hostedKels (server w))
+                (chainOf w)
+                r{readKeys = other (readKeys r), lastGood = False}
+                (new w)
+                (Move "" who (clock w) pl)
+                Nothing
+
 changes :: World -> [Bool]
 changes = map (isJust . keyChange . locking) . chainActions . chainOf
 
@@ -351,6 +371,95 @@ spec = describe "a group that has a key" $ do
         for_ [anna, bruno] $ \who -> hears who on `shouldBe` Right ["one", "two"]
         last (changes on) `shouldBe` True
 
+    it "puts right who was told wrong when they came in, at the next key" $ do
+        Cast{..} <- generate cast
+        let two = says bruno "one" . does anna (Add bruno) . says anna "zero" $ world
+            everybody = [anna, bruno, carla]
+            alike who w = for_ who $ \x -> hears x w `shouldBe` hears bruno w
+        -- Anna lets Carla in with a key that goes on from none, or from the one
+        -- before the last: both leave out what the others have
+        for_ [drop 1, const []] $ \left -> do
+            let came = with left anna (Add carla) two
+                on = says bruno "two" came
+                later = says anna "five" . says bruno "four" . says carla "three" $ on
+            hears carla came `shouldSatisfy` (/= hears bruno came)
+            alike everybody on
+            hears carla later
+                `shouldBe` Right ["zero", "one", "two", "three", "four", "five"]
+            -- and nobody misleads her after
+            alike everybody (with left anna Present later)
+        -- the same for who reads with a new key of theirs only
+        next <- generate (genKeySetSized 1)
+        let replaced = replacesKey anna next (does anna (Add carla) two)
+            newest = keyOf (people replaced Map.! anna)
+            only =
+                replaced
+                    { seeds =
+                        Map.adjust
+                            (Map.filterWithKey (\k _ -> k == newest))
+                            anna
+                            (seeds replaced)
+                    }
+        alike [anna, carla] $
+            says anna "three" . says carla "two" $
+                with (drop 1) bruno Present only
+
+    it "goes on with a member whose key is no key" $ do
+        Cast{..} <- generate cast
+        signing <- generate (genKeySetSized 1)
+        next <- generate (genKeySetSized 1)
+        let founder = object ["t" .= ("join" :: Text), "group" .= anna]
+            event =
+                resaid . mapInception (\d -> d{keys = "nokey" : keys d}) $
+                    inceptionFor [founder] signing next
+            who = eventPrefix event
+            kel =
+                ok
+                    (replayKel (signIdx (map (1,) (take 1 (ksPairs signing))) event) [])
+            two = does anna (Add bruno) world
+            here =
+                two
+                    { server =
+                        (server two)
+                            { hostedKels = Map.insert who kel (hostedKels (server two))
+                            }
+                    }
+            honest = fromJust (keyChange (ok (writes anna (Add carla) Nothing here)))
+            forged =
+                honest
+                    { keyCopies =
+                        [ KeyCopy
+                            x
+                            (if x == who then "nokey" else keyOf (people here Map.! x))
+                            (T.replicate 107 "A")
+                        | x <- sort [anna, bruno, who]
+                        ]
+                    }
+            inside =
+                ok (signs anna (Add who) noLocking{keyChange = Just forged} here)
+            -- an honest program does not let them in
+            refused = either Just (const Nothing) (writes anna (Add who) Nothing here)
+        refused `shouldBe` Just (NoCopyFor [who])
+        for_ [anna, bruno] $ \x ->
+            hears x (says bruno "one" inside) `shouldBe` Right ["one"]
+        sort (groupMembers' (removes anna who inside))
+            `shouldBe` sort [anna, bruno]
+
+    it "records a move that came by waiting" $ do
+        Cast{..} <- generate cast
+        let vote m w =
+                let p = does anna (Propose m) w
+                in  does anna (Approve (Group.head (chainOf p))) p
+            there = ok (address "gas.example.org")
+            -- Bruno, an admin, is silent by then
+            waiting =
+                (vote (MoveTo there) two{clock = 6000}){clock = 7000}
+            two = vote (Grant bruno) . does anna (Add bruno) $ world
+            recorded = place . Group.chainGroup . chainOf
+        recorded (does anna Present waiting) `shouldBe` Nothing
+        recorded (does anna Present waiting{clock = 11000})
+            `shouldBe` Just there
+
     it "counts for nothing what breaks the rules, alike for everybody" $ do
         Cast{..} <- generate cast
         let two = says bruno "one" . does anna (Add bruno) $ world
@@ -418,6 +527,17 @@ spec = describe "a group that has a key" $ do
         fmap (fmap snd) (later newer)
             `shouldBe` Right (Just (["one", "one"], [anna]))
         fmap (fmap snd) (later third) `shouldBe` Right Nothing
+        -- nor when it comes into force only by a wait
+        let voted = does anna (Add bruno) world
+            granted = to' (Grant bruno) voted
+            to' m w =
+                let p = does anna (Propose m) w
+                in  does anna (Approve (Group.head (chainOf p))) p
+            slow = to' (Configure settings{rulesVersion = 3}) granted{clock = 6000}
+        fmap (fmap snd) (readAt wordsSaid 7000 <$> reads' anna slow)
+            `shouldBe` Right (Just ([], sort [anna, bruno]))
+        fmap (fmap snd) (readAt wordsSaid 30000 <$> reads' anna slow)
+            `shouldBe` Right Nothing
         either
             Just
             (const Nothing)
@@ -447,10 +567,12 @@ spec = describe "a group that has a key" $ do
             `shouldSatisfy` either (const True) (const False)
 
     it
-        "is read alike after any run of comings, goings, new keys and words"
+        "is read alike after any run of comings, goings, new and wrong keys and words"
         $ forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` step')))
         $ \(Cast{..}, steps) ->
-            let w = foldl (one anna [bruno, carla]) world steps
+            let w =
+                    -- Anna is never deceived, and signs last
+                    says anna "last" $ foldl (one anna [bruno, carla]) world steps
                 ms = groupMembers' w
             in  map (`hears` w) ms === map (const (hears anna w)) ms
   where
@@ -458,18 +580,26 @@ spec = describe "a group that has a key" $ do
     step' :: Gen (Int, Int, Int, KeySet)
     step' =
         (,,,)
-            <$> frequency [(4, pure 0), (2, pure 1), (1, pure 2), (2, pure 3)]
+            <$> frequency
+                [(4, pure 0), (2, pure 1), (1, pure 2), (2, pure 3), (2, pure 4)]
             <*> choose (0, 1)
             <*> choose (0, 255)
             <*> genKeySetSized 1
     one boss others w (kind, i, n, next) = case kind of
         0
-            | x `elem` groupMembers' w -> says x (T.pack (show n)) w
+            | x `elem` able -> says x (T.pack (show n)) w
             | otherwise -> says boss (T.pack (show n)) w
         1
             | x `elem` groupMembers' w -> removes boss x w
             | otherwise -> does boss (Add x) w
         2 -> replacesKey x next w
+        4
+            | x `elem` able -> with left x Present w
+            | x `elem` groupMembers' w -> w
+            | otherwise -> with left boss (Add x) w
         _ -> says boss (T.pack (show n)) w
       where
         x = others !! i
+        left = if even n then drop 1 else const []
+        -- Who has only a wrong copy of the key writes nothing
+        able = [m | m <- groupMembers' w, isRight (hears m w)]
