@@ -396,9 +396,10 @@ One who was removed from a group can still rotate their own keys: the server
 takes 100 more events from them and then answers `tooManyAfterRemoval`, until
 they are added again. A member's history is not limited.
 
-**What this does not protect.** Whoever runs the server reads everything.
-Whatever a member has read, they keep. Without TLS, a session can be taken from
-the line and used until it ends.
+**What this does not protect.** Signing in hides nothing from whoever runs the
+server ([What the server reads](#what-the-server-reads)). Whatever a member has
+read, they keep. Without TLS, a session can be taken from the line and used
+until it ends.
 
 ## Out of scope
 

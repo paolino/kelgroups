@@ -12,6 +12,7 @@ histories that mirror the statements about them.
 -}
 module NeverStallsSpec (spec) where
 
+import Data.Either (isRight)
 import Data.Foldable (foldl', forM_)
 import Data.List (nub)
 import Data.Maybe (isJust)
@@ -35,10 +36,13 @@ import KelGroups.Group
     , Stepped (..)
     , ThresholdRule (..)
     , advance
+    , awaited
     , decodePayload
+    , electorate
     , emptyGroup
     , encodePayload
     , groupOk
+    , mayApprove
     , presentAdmins
     , presentMembers
     , thresholdCount
@@ -670,7 +674,34 @@ scenarios = do
         configOf (signs [22, 23]) `shouldBe` Right (cfg 10 1)
         configOf (signs [22, 23, 24]) `shouldBe` Right stricter
 
+    quietSpec
+
     what'sToldSpec
+
+quietSpec :: Spec
+quietSpec = describe "a wait needs somebody who signs" $ do
+    -- Five admins. Alice proposes to remove Erin, the others sign, and
+    -- Bob, the last to sign, alone approves: three of four are needed.
+    let lastSigner =
+            run
+                1
+                (founded 1 (five (cfg 14 3)))
+                [ propose 1 alice "5" (Remove erin)
+                , sign 2 carol
+                , sign 2 dave
+                , sign 2 erin
+                , approve 3 bob "5"
+                ]
+        readAt t = fmap (fst . advance t)
+    it "gets no deadline as the others fall silent" $ do
+        dues lastSigner `shouldBe` Right [Nothing]
+        presentOf (readAt 17 lastSigner) `shouldBe` Right [bob]
+        dues (readAt 17 lastSigner) `shouldBe` Right [Nothing]
+        membersOf (readAt 100 lastSigner)
+            `shouldBe` membersOf lastSigner
+    it "gets none from a later signature that counts another" $
+        dues (run 1 lastSigner [sign 20 carol])
+            `shouldBe` Right [Nothing]
 
 concernedSpec :: Spec
 concernedSpec = describe "the admin concerned has no say" $ do
@@ -695,6 +726,10 @@ concernedSpec = describe "the admin concerned has no say" $ do
         adminsOf g `shouldBe` Right [carol, bob, alice]
         adminsOf (run 1 g [approve 1 bob "5"])
             `shouldBe` Right [bob, alice]
+    it "is not waited for" $ do
+        let asked f = fmap (\g -> map (f g) (proposals g))
+        asked awaited against `shouldBe` Right [[bob]]
+        asked electorate against `shouldBe` Right [[bob, alice]]
     it "still needs somebody besides the proposer" $
         refusal 1 against (approve 1 alice "5")
             `shouldBe` Just OwnProposal
@@ -1352,6 +1387,19 @@ properties = modifyMaxSuccess (const 2000) $ do
                                         (presentAdmins g)
                                 | (x, q) <- waitingOnThem
                                 ]
+    prop "says who may approve as the rules admit and count it" $
+        forAll genReachable $ \g ->
+            conjoin
+                [ counterexample (show (x, q)) $
+                    mayApprove x g q
+                        === ( isRight (offer skew1 now g (approve now x i))
+                                && x `elem` electorate g q
+                            )
+                | let now = lastTime g
+                , q <- proposals g
+                , let i = proposalId q
+                , x <- people
+                ]
     prop "a signer is present after any admitted move" $
         forAll genReachable $ \g ->
             not (null (members (groupRoster g))) ==>

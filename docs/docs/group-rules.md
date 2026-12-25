@@ -122,8 +122,11 @@ The admins counted below are those with a say.
 
 - With the approvals of a majority of **all** admins, the change takes effect at
   once.
-- With the approvals of a majority of the admins **present**, it waits. Its
-  deadline is the action's time plus 300 seconds plus `wait`.
+- With the approvals of a majority of the admins **present**, it waits. The wait
+  starts with the action after which they are that majority: an approval, or,
+  when silences made them one, the next action recorded in the group. A silence
+  alone starts no wait. The deadline is that action's time plus 300 seconds plus
+  `wait`.
 - The deadline is fixed when the wait starts. If a later action finds that the
   majority of those present is gone, the wait is cancelled.
 
