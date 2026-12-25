@@ -44,6 +44,14 @@ is not right, and the new key counts for nobody; the group goes on with the key 
 next honest action brings another. The server cannot make this check, because it has no key: it only asks that
 there is one copy for each member, for the key they sign with now.
 
+**Nobody keeps to what they were told first.** Whoever lets somebody in could give them a key that leaves out the
+last ones. So a member's program gathers every key it can find, from each copy made for it back to the first key, and
+judges the whole history again with them. The next right change of key, by anybody, brings a newcomer who
+was told wrong to the same accounts as the others.
+
+**A member whose own key is not a key** gets a copy that opens nothing. An honest program does not let such a one in, and if
+a dishonest one does, the others go on and can remove them.
+
 **A wrong action stops nobody.** The server cannot judge what it cannot read. An action that does not
 open, that breaks the application's rules, or whose signer saw other accounts, stays in the
 history and counts for nothing. Every member's program finds this by itself, and finds the same.
@@ -58,7 +66,8 @@ that version yet stops and says so, instead of showing accounts that others do n
 - Whoever gets a member's key reads what that member reads, back to the first action. Replacing the key keeps
   them out of what is written from the next action on.
 - A new member checks the history against the rules, not against the other members' word: until somebody else has
-  acted after they came in, what they see was handed to them by one person.
+  acted after they came in, what they see was handed to them by one person. The next key brought by
+  somebody honest puts it right; what the newcomer wrote before that may then count for nothing.
 
 ## The wire form
 
@@ -103,6 +112,9 @@ group, the application's state and what every action came to. `write` gives what
 due, and refuses what the application would. `lineOf` in `KelGroups.Replay` gives the chain from the histories
 a server hands out, and `readAt` the same reading at a later time.
 
+When a move of the group has come by waiting, the server takes only a presence with nothing locked in it, which records the
+move: `write` then locks nothing.
+
 A server for such an application runs `nothingInClear`: it is told of the members, judges nothing, and
 takes no data in a group that has no key.
 
@@ -112,6 +124,7 @@ takes no data in a group that has no key.
 |---|---|
 | **All read the same.** Members who are there for a change of key judge it alike, and from then on have the same keys; with the same keys and rules they have the same state | `same_verdict`, `same_keys`, `told_right_same_keys`, `same_state` |
 | **Who comes finds everything**, back to the first key | `newcomer_finds_all` |
+| **Who was told wrong is put right** by one right change of key with a copy for them, whatever else they were given | `judged_same`, `one_right_change` |
 | **Who left finds nothing new** | `gone_find_nothing_new` |
 | **The key is for those present.** In every action the server takes, the last key was made for the readers of that action and nobody else; an honest member's action is taken, and read | `made_for_present`, `honest_taken`, `honest_is_read`, `honest_only_for_present` |
 | **Nobody stops the reading**, whatever they write, as long as the program knows the version of the rules | `nobody_stops_it` |
