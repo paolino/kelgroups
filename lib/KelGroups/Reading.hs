@@ -53,6 +53,7 @@ import Data.ByteArray.Encoding
     , convertToBase
     )
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as LB
 import Data.Foldable (find)
 import Data.List qualified as List
@@ -66,14 +67,14 @@ import KelGroups.Group
     ( Action (..)
     , Chain
     , Config (rulesVersion)
-    , Group (config, groupRoster)
+    , Group (config, groupRoster, place)
     , Holder
     , KeyBack (..)
     , KeyChange (..)
     , KeyCopy (..)
     , Locking (..)
     , Move (..)
-    , Payload (Add, App)
+    , Payload (Add, App, Present)
     , Roster (..)
     , Stepped (..)
     , actionDigest
@@ -187,19 +188,29 @@ placeOf :: Action -> Place
 placeOf a = Place (gid a) (fromMaybe "" (prev a))
 
 -- | Lean @Change.make@: what an honest member writes for a new key.
-make :: Place -> Maybe Held -> [Holder] -> GroupKey -> Maybe KeyChange
-make place before holders k = do
-    signing <- traverse (rawKey . snd) holders
-    pure
-        KeyChange
-            { keyPrint = text64 (fingerprint place k)
-            , keyCopies = zipWith copy holders (copiesFor place k signing)
-            , keyBack = back <$> before
-            }
+make :: Place -> Maybe Held -> [Holder] -> GroupKey -> KeyChange
+make at before holders k =
+    KeyChange
+        { keyPrint = printOf at k
+        , keyCopies = zipWith copy holders (copiesFor at k signing)
+        , keyBack = back <$> before
+        }
   where
+    -- For what is no key the copy opens nothing: a member who has such a one
+    -- must not keep the group from changing its key
+    signing = map (fromMaybe mempty . rawKey . snd) holders
     copy (who, key) = KeyCopy who key . text64
     back Held{heldAt, heldKey} =
-        KeyBack heldAt (text64 (lockBefore place k heldKey))
+        KeyBack heldAt (text64 (lockBefore at k heldKey))
+
+printOf :: Place -> GroupKey -> Text
+printOf at = text64 . fingerprint at
+
+-- | Members whose copy opens nothing, whatever they have.
+unopened :: KeyChange -> [Text]
+unopened c = [copyMember x | x <- keyCopies c, copyLocked x == nothing]
+  where
+    nothing = text64 (B.replicate 80 0)
 
 -- | The key in the reader's copy, whatever the rest of the change is.
 mine :: Reader -> KeyChange -> Maybe GroupKey
@@ -212,54 +223,56 @@ mine Reader{readerId, readerSeeds} KeyChange{keyCopies} = do
 -- | Lean @brings@: the change is what the recipe makes of this key.
 brings :: Action -> Maybe Held -> KeyChange -> GroupKey -> Bool
 brings a before c k =
-    make (placeOf a) before holders k == Just c
+    make (placeOf a) before holders k == c
   where
     holders = [(copyMember x, copyWith x) | x <- keyCopies c]
 
-{- | The keys before the change with this one, found by going back from key
-to key; none when what is found is not what the recipe makes.
+{- | Every key this reader finds, by the action that brought it: from each copy
+of theirs, back from key to key (Lean @gathered@). A key that has not the
+fingerprint in its action is not the one it brought.
 -}
-earlier
-    :: Map Text Action -> Action -> KeyChange -> GroupKey -> Maybe [Held]
-earlier actions a c k = case keyBack c of
-    Nothing -> [] <$ guard (brings a Nothing c k)
-    Just KeyBack{backAt, backLocked} -> do
-        a' <- Map.lookup backAt actions
-        c' <- keyChange (locking a')
-        k' <- bytes64 backLocked >>= openBefore (placeOf a) k
-        let held = Held backAt k'
-        guard (brings a (Just held) c k)
-        (held :) <$> earlier actions' a' c' k'
+gathered :: Reader -> [Action] -> Map Text GroupKey
+gathered me actions = List.foldl' own Map.empty actions
   where
-    -- Every step goes back in the history, or the walk would not end
-    actions' = Map.delete (actionDigest a) actions
+    byDigest = Map.fromList [(actionDigest a, a) | a <- actions]
+    own known a = maybe known (from known a) (keyChange (locking a) >>= mine me)
+    from known a k = case keyChange (locking a) of
+        Just c
+            | keyPrint c == printOf (placeOf a) k
+            , at `Map.notMember` known ->
+                fromMaybe (Map.insert at k known) $ do
+                    KeyBack{backAt, backLocked} <- keyBack c
+                    before <- Map.lookup backAt byDigest
+                    from (Map.insert at k known) before
+                        <$> (bytes64 backLocked >>= openBefore (placeOf a) k)
+        _ -> known
+      where
+        at = actionDigest a
 
-{- | The keys in force after each action, newest first, and whether the last
-change was right (Lean @trail@). The reader goes on from the first change they
-can read since they last came in.
+{- | The keys in force at the end, newest first, and whether the last change
+was right. Nobody keeps to what they were told when they came in: with every
+key they find now, the history is judged again from its start (Lean
+@judged@), so one right change puts right whoever was told wrong. Who has
+been out has none until a right one is made for them.
 -}
-trail :: Reader -> Chain -> [([Held], Bool)]
-trail me chain = drop 1 (List.scanl next ([], False) actions)
+trail :: Reader -> Chain -> ([Held], Bool)
+trail me chain
+    | any ((`elem` map actionDigest sinceIn) . heldAt) (take 1 held) =
+        (held, good)
+    | otherwise = ([], False)
   where
     actions = chainActions chain
-    byDigest upTo = Map.fromList [(actionDigest a, a) | a <- upTo]
-    next (held, good) a = case keyChange (locking a) of
-        Nothing -> (held, good)
-        Just c
-            | not (toMe c) -> ([], False)
-            | otherwise -> case mine me c of
-                Nothing -> (held, False)
-                Just k
-                    | null held ->
-                        maybe
-                            ([], False)
-                            (\older -> (Held (actionDigest a) k : older, True))
-                            (earlier (byDigest (before a)) a c k)
-                    | brings a (listToMaybe held) c k ->
-                        (Held (actionDigest a) k : held, True)
-                    | otherwise -> (held, False)
+    keys = gathered me actions
+    (held, good) = List.foldl' next ([], False) actions
+    next (before, right) a = case keyChange (locking a) of
+        Nothing -> (before, right)
+        Just c -> case Map.lookup (actionDigest a) keys of
+            Just k
+                | brings a (listToMaybe before) c k ->
+                    (Held (actionDigest a) k : before, True)
+            _ -> (before, False)
+    sinceIn = takeWhile (maybe True toMe . keyChange . locking) (reverse actions)
     toMe c = any ((== readerId me) . copyMember) (keyCopies c)
-    before a = takeWhile ((/= actionDigest a) . actionDigest) actions
 
 -- ----------------------------------------------------------
 -- Reading
@@ -282,9 +295,7 @@ readChain program me chain = do
             }
   where
     actions = chainActions chain
-    (now, good) = case reverse (trail me chain) of
-        t : _ -> t
-        [] -> ([], False)
+    (now, good) = trail me chain
     allKeys held
         | isNothing (chainLocked chain) = Just Map.empty
         | null held = Nothing
@@ -350,8 +361,8 @@ those in force; Nothing if the program has not their version.
 -}
 readAt :: Program s -> Integer -> Reading s -> Maybe (Group, s)
 readAt program t Reading{readGroup, readState} = do
-    rules <- version program (rulesVersion (config readGroup))
     let (group, happenings) = advance t readGroup
+    rules <- version program (rulesVersion (config group))
     pure (group, told rules happenings readState)
 
 {- | What a server runs for an application whose data only the members read:
@@ -403,14 +414,17 @@ data Unwritten
     = Unread Stopped
     | -- | The application would refuse it: it would count for nothing
       Refused AppRefusal
-    | -- | A member's KEL is missing, or a key is no Ed25519 key
+    | {- | Of a member the history is missing, or with the key of somebody new
+      nothing can be locked
+      -}
       NoCopyFor [Text]
     deriving stock (Eq, Show)
 
 -- | What the genesis of a group that has a key carries.
 found :: Text -> Holder -> Fresh -> Maybe Locking
 found founder holder Fresh{freshKey} = do
-    c <- make (Place founder "") Nothing [holder] freshKey
+    let c = make (Place founder "") Nothing [holder] freshKey
+    guard (null (unopened c))
     pure noLocking{keyChange = Just c}
 
 {- | What an honest member's program puts beside a payload signed at this
@@ -452,9 +466,10 @@ write program me kels chain Reading{..} Fresh{..} m given = do
             | lastGood && chainLocked chain == Just holders ->
                 Right (Nothing, heldKey)
         _ -> do
-            c <-
-                maybe noCopies Right $
-                    make place (listToMaybe readKeys) holders freshKey
+            let c = make here (listToMaybe readKeys) holders freshKey
+            case filter (`elem` arriving) (unopened c) of
+                [] -> pure ()
+                who -> Left (NoCopyFor who)
             Right (Just c, freshKey)
     let text =
             LB.toStrict . encode $
@@ -463,12 +478,19 @@ write program me kels chain Reading{..} Fresh{..} m given = do
         Locking
             { keyChange
             , content =
-                text64 <$> lockContent place k (readerId me) freshNonce text
+                if isNothing given && moved m == Present && leaves
+                    then Nothing
+                    else text64 <$> lockContent here k (readerId me) freshNonce text
             }
   where
+    -- A move that has come by waiting is recorded by a presence with nothing
+    -- locked in it, and the server takes no other action
+    leaves = place later /= place readGroup
+    later = fst (advance (moveTime m) readGroup)
     stepped = step clockSkew readGroup m
     readers =
-        members (groupRoster (fst (advance (moveTime m) readGroup)))
-            <> [x | Add x <- [moved m]]
-    place = Place (chainId chain) (head chain)
+        members (groupRoster later)
+            <> arriving
+    arriving = [x | Add x <- [moved m]]
+    here = Place (chainId chain) (head chain)
     noCopies = Left (NoCopyFor [x | x <- readers, x `Map.notMember` kels])
