@@ -119,6 +119,7 @@ import KelGroups.Group
     , advance
     , chainGroup
     , chainPeople
+    , clockSkew
     , decodeAction
     , groupIndex
     , movedAway
@@ -393,7 +394,7 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                                     \(prefix, events) VALUES (?, ?)"
                                     (kelPrefix kel, atRemoval)
   where
-    memberNow now = members . groupRoster . fst . advance now
+    memberNow now = members . groupRoster . fst . advance clockSkew now
 
 -- | The group of an identity, if it is or was in it.
 groupOfPerson :: Hosted -> MemberKel -> Maybe Group

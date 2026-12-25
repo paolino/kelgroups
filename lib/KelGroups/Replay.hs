@@ -208,5 +208,5 @@ told of each. It records nothing.
 advanceTo
     :: AppRules s -> Integer -> (Group, s) -> (Group, s)
 advanceTo rules t (g, s) =
-    let (g', happenings) = advance t g
+    let (g', happenings) = advance clockSkew t g
     in  (g', told rules happenings s)

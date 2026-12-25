@@ -351,7 +351,7 @@ those in force; Nothing if the program has not their version.
 readAt :: Program s -> Integer -> Reading s -> Maybe (Group, s)
 readAt program t Reading{readGroup, readState} = do
     rules <- version program (rulesVersion (config readGroup))
-    let (group, happenings) = advance t readGroup
+    let (group, happenings) = advance clockSkew t readGroup
     pure (group, told rules happenings readState)
 
 {- | What a server runs for an application whose data only the members read:
@@ -468,7 +468,7 @@ write program me kels chain Reading{..} Fresh{..} m given = do
   where
     stepped = step clockSkew readGroup m
     readers =
-        members (groupRoster (fst (advance (moveTime m) readGroup)))
+        members (groupRoster (fst (advance clockSkew (moveTime m) readGroup)))
             <> [x | Add x <- [moved m]]
     place = Place (chainId chain) (head chain)
     noCopies = Left (NoCopyFor [x | x <- readers, x `Map.notMember` kels])

@@ -20,6 +20,10 @@ is present and the action has its effect; then every open proposal is
 judged ('step'). Every change is reported, in order, as a
 'Happening'.
 
+A wait does not need an action to start: a silence or a deadline that
+lets a proposal pass starts it there ('advance'), so a group in which
+nobody signs still decides.
+
 The anchor is a JSON object with exactly these keys:
 
 > {"time": <seconds>, "payload": {"t": "genesis", "config": <config>}}
@@ -983,24 +987,40 @@ nextTick now t g = case (quiet, earliest deadlines) of
         , i <= t
         ]
 
-tick :: Integer -> Tick -> Group -> (Group, [Happening])
-tick i k g = case k of
+settle :: Integer -> Tick -> Group -> (Group, [Happening])
+settle i k g = case k of
     Silence who -> hush who g
     Deadline q ->
         let (g', hs) = enact i q g
             (g'', hs') = enactFull i g'
         in  (g'', hs <> hs')
 
+-- | One instant: what it changes, then the waits it starts.
+tick :: Integer -> Integer -> Tick -> Group -> (Group, [Happening])
+tick skew i k g =
+    let (g', hs) = settle i k g
+    in  (start skew i g', hs)
+
+{- | Lean @start@: start at @t@ the wait of every proposal that passes
+then and has none. A wait already started stands.
+-}
+start :: Integer -> Integer -> Group -> Group
+start skew t g = g{proposals = map starting (proposals g)}
+  where
+    starting q
+        | isJust (due q) = q
+        | otherwise = mark skew t g q
+
 {- | Run the group forward to @t@. Each instant silences a present
 member or closes an open proposal, so it ends.
 -}
-advance :: Integer -> Group -> (Group, [Happening])
-advance t g0 = go (lastTime g0) g0
+advance :: Integer -> Integer -> Group -> (Group, [Happening])
+advance skew t g0 = go (lastTime g0) g0
   where
     go now g = case nextTick now t g of
         Nothing -> (g, [])
         Just (i, k) ->
-            let (g', hs) = tick i k g
+            let (g', hs) = tick skew i k g
                 (g'', hs') = go i g'
             in  (g'', hs <> hs')
 
@@ -1106,7 +1126,7 @@ step skew g m@Move{mover, moveTime} =
         , caused = own <> after
         }
   where
-    (g0, before) = advance moveTime g
+    (g0, before) = advance skew moveTime g
     -- any admin's signature cancels an election, whatever it goes on to do
     g1 = cleanup (see mover moveTime g0)
     back =
@@ -1414,7 +1434,7 @@ groupOk skew ours clock g m@Move{mover, moveTime, moved} = do
         Just now -> fresh skew now (lastTime g) moveTime
         Nothing ->
             unless (lastTime g <= moveTime) $ Left TimeBeforeLast
-    let (settled, _) = advance moveTime g
+    let (settled, _) = advance skew moveTime g
     unless (isGenesis moved || mover `elem` groupMembers settled) $
         Left NotAMember
     membershipOk skew ours (see mover moveTime settled) m
@@ -1525,7 +1545,7 @@ extend people server mchain a = case (payload a, mchain) of
     (Genesis _, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
     (_, Just chain@(Chain g rest group before)) -> do
-        let (settled, _) = advance (time a) group
+        let (settled, _) = advance clockSkew (time a) group
         unless (signer a `elem` groupMembers settled) $
             Left NotAMember
         mapM_ (\s -> stillHere s group settled a) server
@@ -1583,8 +1603,8 @@ chainFrom
     -> [Action]
     -> Either (Action, GroupRefusal) Chain
 chainFrom people g rest = do
-    start <- replayed Nothing g
-    foldM (replayed . Just) start rest
+    founded <- replayed Nothing g
+    foldM (replayed . Just) founded rest
   where
     replayed mchain a =
         first (a,) $ fst <$> extend people Nothing mchain a

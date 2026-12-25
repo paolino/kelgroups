@@ -15,7 +15,7 @@ module NeverStallsSpec (spec) where
 import Data.Either (isRight)
 import Data.Foldable (foldl', forM_)
 import Data.List (nub)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.App
@@ -674,7 +674,64 @@ scenarios = do
         configOf (signs [22, 23]) `shouldBe` Right (cfg 10 1)
         configOf (signs [22, 23, 24]) `shouldBe` Right stricter
 
+    silenceStartsSpec
+
     what'sToldSpec
+
+silenceStartsSpec :: Spec
+silenceStartsSpec = describe "a wait that starts with the silence" $ do
+    -- Four admins. Alice proposes new settings and Bob approves on day
+    -- 20; Carol and Dave were last heard on day 0.
+    let idle =
+            run
+                1
+                (founded 1 (four month))
+                [ sign 20 alice
+                , sign 20 bob
+                , propose 20 alice "5" (Configure (cfg 30 9))
+                , approve 20 bob "5"
+                ]
+        readAt t = fmap (fst . advance 1 t)
+    it "has no deadline while the silent still count" $ do
+        dues idle `shouldBe` Right [Nothing]
+        dues (readAt 30 idle) `shouldBe` Right [Nothing]
+    it "starts when they fall silent, with nobody signing" $ do
+        dues (readAt 31 idle) `shouldBe` Right [Just 39]
+        configOf (readAt 38 idle) `shouldBe` Right month
+        configOf (readAt 39 idle) `shouldBe` Right (cfg 30 9)
+    it "is stopped by one of them signing in time" $
+        dues (run 1 idle [sign 38 carol]) `shouldBe` Right [Nothing]
+    it "is too late to stop after the deadline" $
+        configOf (run 1 idle [sign 39 carol])
+            `shouldBe` Right (cfg 30 9)
+    it "keeps its deadline through a later signature" $
+        dues (run 1 idle [sign 34 alice]) `shouldBe` Right [Just 39]
+    it "starts for an election as the other silences come" $ do
+        -- Alice, the only admin, is silent from day 31; Dave and Erin
+        -- from day 36. One approval of Bob's election is a majority of
+        -- those present only once they are.
+        let electing =
+                run
+                    1
+                    ( founded
+                        1
+                        [ create 0 alice month
+                        , add 0 alice bob
+                        , add 0 alice carol
+                        , add 0 alice dave
+                        , add 0 alice erin
+                        ]
+                    )
+                    [ sign 5 dave
+                    , sign 5 erin
+                    , sign 20 bob
+                    , sign 20 carol
+                    , propose 31 bob "5" (Elect bob)
+                    , approve 31 carol "5"
+                    ]
+        dues (readAt 35 electing) `shouldBe` Right [Nothing]
+        dues (readAt 36 electing) `shouldBe` Right [Just 44]
+        adminsOf (readAt 44 electing) `shouldBe` Right [bob, alice]
 
 concernedSpec :: Spec
 concernedSpec = describe "the admin concerned has no say" $ do
@@ -1027,7 +1084,7 @@ genMove g n = do
             , (3, choose (silence + 1, 2 * silence))
             ]
     let t = lastTime g + dt
-        (settled, _) = advance t g
+        (settled, _) = advance skew1 t g
     (who, payload) <-
         frequency [(9, genSensible settled), (1, genAnything g)]
     pure $ Move (T.pack (show n)) who t payload
@@ -1159,6 +1216,20 @@ genHistoryUntil stop = do
                                 || leaderless stepGroup
                             )
 
+{- | A proposal's deadline is the one it had before, or none: a later
+signature may stop a wait, never start one.
+-}
+unchangedOrStopped :: Group -> Proposal -> Bool
+unchangedOrStopped before Proposal{proposalId = i, due = d} =
+    isNothing d
+        || [due q | q <- proposals before, proposalId q == i] == [d]
+
+-- | A time at or after the group's last action.
+genLater :: Group -> Gen Integer
+genLater g = do
+    let Config{silence, wait} = config g
+    (lastTime g +) <$> choose (0, 2 * silence + wait)
+
 -- | The admin a change is about, when it could take their role away.
 concernedBy :: Mutation -> Maybe Text
 concernedBy = \case
@@ -1235,8 +1306,10 @@ getsThrough m t g change' = do
     waitOut m t2 g2
 
 {- | The plan of one member who has lost everybody: come back after
-everything due has happened, get elected if not an admin, then
-remove every other member.
+everything due has happened, and once more a silence period later,
+get elected if not an admin, then remove every other member. The
+second coming back is for a wait that a silence started before the
+first: it may have just given somebody a seat (Lean @becomes_admin@).
 -}
 rescue :: Text -> Group -> Either GroupRefusal (Integer, Group)
 rescue m g = do
@@ -1248,9 +1321,13 @@ rescue m g = do
                       | Proposal{mutation = Configure Config{silence = s}} <-
                             proposals g
                       ]
-        dueTimes = [d | Proposal{due = Just d} <- proposals g]
-        back = maximum (lastTime g : dueTimes) + longest + 1
-    (t1, g1) <- alone m back g [Present]
+        comeBack g' =
+            maximum
+                (lastTime g' : [d | Proposal{due = Just d} <- proposals g'])
+                + longest
+                + 1
+    (_, g0) <- alone m (comeBack g) g [Present]
+    (t1, g1) <- alone m (comeBack g0) g0 [Present]
     (t2, g2) <-
         if m `elem` admins (groupRoster g1)
             then Right (t1, g1)
@@ -1373,6 +1450,31 @@ properties = modifyMaxSuccess (const 2000) $ do
                 , let i = proposalId q
                 , x <- people
                 ]
+    prop "a signature starts no wait that reading had not started" $
+        forAll genReachable $ \g ->
+            forAll (genLater g) $ \t ->
+                let (read_, _) = advance skew1 t g
+                    signs x =
+                        offer skew1 t g (Move "" x t Present)
+                in  conjoin
+                        [ counterexample (show (x, proposals read_)) $
+                            case signs x of
+                                Left r -> counterexample (show r) False
+                                Right Stepped{stepGroup} ->
+                                    property $
+                                        all
+                                            (unchangedOrStopped read_)
+                                            (proposals stepGroup)
+                        | x <- presentMembers read_
+                        ]
+    prop "reading in one step or in two gives the same group" $
+        forAll genReachable $ \g ->
+            forAll (genLater g) $ \u ->
+                forAll (choose (lastTime g, u)) $ \t ->
+                    let (first_, told1) = advance skew1 t g
+                        (second_, told2) = advance skew1 u first_
+                    in  (second_, map told (told1 <> told2))
+                            === fmap (map told) (advance skew1 u g)
     prop "a signer is present after any admitted move" $
         forAll genReachable $ \g ->
             not (null (members (groupRoster g))) ==>
