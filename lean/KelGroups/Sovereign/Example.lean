@@ -779,6 +779,30 @@ def stepping : Option Group :=
 #guard dues stepping == some [none]
 #guard admins (run 1 stepping [leave 32 alice]) == some [carol, bob]
 
+/-! ### A wait needs somebody who signs
+
+While nobody signs, no proposal without a deadline gets one (`later_advance`):
+admins fall silent one at a time, and the last one still counted does not
+start a wait by being alone. -/
+
+/-- The group as it reads at time `t`, with nothing more recorded. -/
+def read (g : Option Group) (t : Nat) : Option Group := g.map fun g => (advance g t).1
+
+/-- Five admins. Alice proposes to remove Erin, the others sign, and Bob,
+    the last to sign, alone approves: three of four are needed. -/
+def lastSigner : Option Group :=
+  run 1 (founded 1 (five (cfg 14 3)))
+    [propose 1 alice 5 (.remove erin), sign 2 carol, sign 2 dave, sign 2 erin,
+      approve 3 bob 5]
+
+#guard dues lastSigner == some [none]
+-- Bob is the only one still counted, and his approval would do.
+#guard presentAdmins (read lastSigner 17) == some [bob]
+#guard dues (read lastSigner 17) == some [none]
+#guard members (read lastSigner 100) == members lastSigner
+-- Later somebody signs and counts again: still nothing waits.
+#guard dues (run 1 lastSigner [sign 20 carol]) == some [none]
+
 end Scenario
 
 end KelGroups.Sovereign

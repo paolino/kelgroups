@@ -23,6 +23,7 @@ import KelGroups.Client.Rules
   , State
   , ThresholdRule(..)
   , admit
+  , advance
   , emptyState
   , presentAdmins
   )
@@ -256,6 +257,27 @@ checks =
             [ Tuple "silent: dropped" (approvalsOf back === Right [ [ carol ] ])
             , Tuple "demoted: dropped" (approvalsOf demoted === Right [ [] ])
             , Tuple "left: dropped" (approvalsOf left === Right [ [] ])
+            ]
+      ]
+  , check "never-stalls/signed"
+      "a wait needs somebody who signs"
+      [ examples
+          let
+            lastSigner = run (founded (five (cfg 14 3)))
+              [ propose 1 alice "5" (Remove erin)
+              , sign 2 carol
+              , sign 2 dave
+              , sign 2 erin
+              , approve 3 bob "5"
+              ]
+            readAt t = map (advance (big t))
+          in
+            [ Tuple "no deadline with the last signature" (dues lastSigner === Right [ Nothing ])
+            , Tuple "one admin is still counted" (presentOf (readAt 17 lastSigner) === who [ bob ])
+            , Tuple "and nothing waits" (dues (readAt 17 lastSigner) === Right [ Nothing ])
+            , Tuple "nothing happens" (membersOf (readAt 100 lastSigner) === membersOf lastSigner)
+            , Tuple "none from a later signature that counts another"
+                (dues (run lastSigner [ sign 20 carol ]) === Right [ Nothing ])
             ]
       ]
   , check "never-stalls/concerned"
