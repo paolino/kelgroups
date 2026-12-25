@@ -37,6 +37,7 @@ import KelGroups.Group
     , Payload (..)
     , ThresholdRule (..)
     , actionAnchor
+    , noLocking
     )
 import KelGroups.Kel (MemberKel, replayKel)
 import KelGroups.Kel.Codec (encodeSignedEvent)
@@ -74,7 +75,7 @@ import Test.Hspec
 import Test.QuickCheck (generate)
 
 config :: Config
-config = Config 1000 600 (MoreThan 1 2)
+config = Config 1000 600 (MoreThan 1 2) 1
 
 {- | Keeps the membership changes it is told of and the data it
 accepts, and refuses the data @"no"@.
@@ -137,7 +138,7 @@ signing
     -> Payload
     -> Chain
     -> (SignedEvent, Chain)
-signing t at pl = actWith [actionAnchor t at pl]
+signing t at pl = actWith [actionAnchor t at pl noLocking]
 
 admitOk :: Bench -> SignedEvent -> IO Admission
 admitOk b se =

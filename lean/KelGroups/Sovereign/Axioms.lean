@@ -9,6 +9,9 @@ import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
+import KelGroups.Sovereign.Locked
+import KelGroups.Sovereign.Reading
+import KelGroups.Sovereign.Keeping
 
 namespace KelGroups.Sovereign
 
@@ -176,5 +179,53 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.no_quiet_second' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms no_quiet_second
+
+/-- info: 'KelGroups.Sovereign.Locked.same_verdict' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Locked.same_verdict
+
+/-- info: 'KelGroups.Sovereign.Locked.same_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.same_keys
+
+/-- info: 'KelGroups.Sovereign.Locked.newcomer_finds_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.newcomer_finds_all
+
+/-- info: 'KelGroups.Sovereign.Locked.judged_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.judged_same
+
+/-- info: 'KelGroups.Sovereign.Locked.one_right_change' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.one_right_change
+
+/-- info: 'KelGroups.Sovereign.Locked.gone_find_nothing_new' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.gone_find_nothing_new
+
+/-- info: 'KelGroups.Sovereign.Locked.toy_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.toy_tight
+
+/-- info: 'KelGroups.Sovereign.Locked.made_for_present' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Locked.made_for_present
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_taken' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_taken
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_is_read' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_is_read
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_only_for_present' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_only_for_present
+
+/-- info: 'KelGroups.Sovereign.Locked.told_right_same_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.told_right_same_keys
+
+/-- info: 'KelGroups.Sovereign.Reading.same_state' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.same_state
+
+/-- info: 'KelGroups.Sovereign.Reading.nobody_stops_it' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.nobody_stops_it
+
+/-- info: 'KelGroups.Sovereign.Reading.not_valid_counts_nothing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.not_valid_counts_nothing
+
+/-- info: 'KelGroups.Sovereign.Reading.counted_was_right' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Reading.counted_was_right
 
 end KelGroups.Sovereign

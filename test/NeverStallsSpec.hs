@@ -63,7 +63,7 @@ gina = "gina"
 hank = "hank"
 
 cfg :: Integer -> Integer -> Config
-cfg s w = Config s w (MoreThan 1 2)
+cfg s w = Config s w (MoreThan 1 2) 1
 
 -- | Silence 30, wait 7.
 month :: Config
@@ -449,7 +449,7 @@ scenarios = do
                     refusal 1 fresh (create 0 alice c)
                         `shouldBe` Just InvalidConfig
                 )
-                [cfg 30 1, cfg 1 7, Config 30 7 (AtLeast 0 1)]
+                [cfg 30 1, cfg 1 7, Config 30 7 (AtLeast 0 1) 1]
             refusal 1 trio (propose 1 alice "5" (Configure (cfg 1 7)))
                 `shouldBe` Just InvalidConfig
 
@@ -654,7 +654,7 @@ scenarios = do
             `shouldBe` Right [dave, carol, bob, alice]
 
     it "fixes a deadline when its wait starts" $ do
-        let stricter = Config 10 1 (AtLeast 2 3)
+        let stricter = Config 10 1 (AtLeast 2 3) 1
             twice =
                 run
                     0
@@ -887,7 +887,7 @@ what'sToldSpec = describe "what the application is told" $ do
                     )
                 ]
     it "tells a new threshold when it takes effect" $ do
-        let lower = Config 600 301 (AtLeast 1 2)
+        let lower = Config 600 301 (AtLeast 1 2) 1
             retuned =
                 run
                     300
@@ -975,6 +975,7 @@ genConfig =
         <$> choose (5, 30)
         <*> choose (2, 30)
         <*> elements [MoreThan 1 2, AtLeast 2 3]
+        <*> pure 1
 
 genMutation :: [Text] -> Gen Mutation
 genMutation who =

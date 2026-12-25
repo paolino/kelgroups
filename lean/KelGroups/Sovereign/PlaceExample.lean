@@ -45,7 +45,7 @@ def serves (w : Server) : Bool := w.serves C 1 alice
 /-! ### Decided by all: at once -/
 
 def hosted : Server := ask (ask .empty (.host icpA)) (.host icpB)
-def founded : Server := does hosted 0 alice (.genesis ⟨3, 2, .atLeast 1 2⟩)
+def founded : Server := does hosted 0 alice (.genesis ⟨3, 2, .atLeast 1 2, 1⟩)
 def two : Server := does founded 0 alice (.add bob)
 def asked : Server := does two 1 alice (.propose (.move there))
 def moved : Server := does asked 1 alice (.approve (opened asked))

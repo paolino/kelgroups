@@ -63,6 +63,11 @@ module KelGroups.Group
     , encodePayload
     , actionAnchor
     , actionDigest
+    , KeyChange (..)
+    , KeyCopy (..)
+    , KeyBack (..)
+    , Locking (..)
+    , noLocking
 
       -- * Groups
     , Roster (..)
@@ -91,6 +96,10 @@ module KelGroups.Group
     , chainActions
     , chainGroup
     , chainPeople
+    , chainId
+    , chainLocked
+    , Holder
+    , holdersOf
     , head
     , roster
 
@@ -107,19 +116,35 @@ module KelGroups.Group
     , retried
     , movedAway
     , chainFrom
-    , homeOf
     , rebuildChains
     ) where
 
 import Control.Monad (foldM, guard, unless, when)
-import Data.Aeson (Object, Value, object, withObject, (.:), (.=))
+import Data.Aeson
+    ( Object
+    , Value
+    , object
+    , withObject
+    , withText
+    , (.!=)
+    , (.:)
+    , (.:?)
+    , (.=)
+    )
 import Data.Aeson.KeyMap qualified as KeyMap
-import Data.Aeson.Types (Parser, parseEither)
+import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.Bifunctor (first)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (find, toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe
+    ( fromMaybe
+    , isJust
+    , isNothing
+    , listToMaybe
+    , mapMaybe
+    )
 import Data.Sequence (Seq, ViewR (..), viewr, (|>))
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
@@ -137,6 +162,8 @@ import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
     , appendInteraction
+    , currentKeys
+    , everyKey
     , kelEvents
     , kelHome
     )
@@ -199,6 +226,8 @@ data Config = Config
     -- ^ How long a decision that depends on silence waits
     , threshold :: ThresholdRule
     -- ^ The threshold of application questions
+    , rulesVersion :: Natural
+    -- ^ The version of the application's rules, for the members' programs
     }
     deriving stock (Show, Eq)
 
@@ -267,7 +296,49 @@ data Action = Action
     -- ^ The group head it extends; none at genesis
     , time :: Integer
     -- ^ When it was signed, in seconds
+    , locking :: Locking
+    -- ^ What it has locked, and the new key it brings
     , signed :: SignedEvent
+    }
+    deriving stock (Show, Eq)
+
+{- | What an action carries for the members alone. The server opens none of
+it, and asks only that a new key is there when it has to be.
+-}
+data Locking = Locking
+    { keyChange :: Maybe KeyChange
+    , content :: Maybe Text
+    -- ^ In base64url
+    }
+    deriving stock (Show, Eq)
+
+noLocking :: Locking
+noLocking = Locking Nothing Nothing
+
+-- | Lean @Change@: a new key of the group.
+data KeyChange = KeyChange
+    { keyPrint :: Text
+    -- ^ By which it is recognised
+    , keyCopies :: [KeyCopy]
+    -- ^ In the order of the identifiers
+    , keyBack :: Maybe KeyBack
+    }
+    deriving stock (Show, Eq)
+
+-- | The key, locked for one member.
+data KeyCopy = KeyCopy
+    { copyMember :: Text
+    , copyWith :: Text
+    -- ^ The public key the member signs with
+    , copyLocked :: Text
+    }
+    deriving stock (Show, Eq)
+
+-- | The key before, locked with the new one.
+data KeyBack = KeyBack
+    { backAt :: Text
+    -- ^ The digest of the action that brought the key before
+    , backLocked :: Text
     }
     deriving stock (Show, Eq)
 
@@ -277,7 +348,7 @@ decodeAction se@SignedEvent{event} = case event of
     Interaction InteractionData{prefix, priorDigest, anchors} ->
         case anchors of
             [anchor] -> do
-                (g, pl, h, t) <-
+                (g, pl, h, t, locking) <-
                     first (NotAGroupAction . T.pack) $
                         parseEither (parseAnchor prefix) anchor
                 pure
@@ -288,6 +359,7 @@ decodeAction se@SignedEvent{event} = case event of
                         , payload = pl
                         , prev = h
                         , time = t
+                        , locking
                         , signed = se
                         }
             _ -> Left (NotAGroupAction "a must hold exactly one anchor")
@@ -297,7 +369,7 @@ decodeAction se@SignedEvent{event} = case event of
 parseAnchor
     :: Text
     -> Value
-    -> Parser (Text, Payload, Maybe Text, Integer)
+    -> Parser (Text, Payload, Maybe Text, Integer, Locking)
 parseAnchor founder = withObject "group anchor" $ \o -> do
     unless (KeyMap.member "time" o) $
         fail
@@ -305,18 +377,90 @@ parseAnchor founder = withObject "group anchor" $ \o -> do
             \carried one, and not migrated"
     pl <- o .: "payload" >>= parsePayload
     t <- natural "time" o
+    keyChange <- traverse parseChange (KeyMap.lookup "key" o)
+    content <- traverse (base64Of (const True)) (KeyMap.lookup "locked" o)
+    let locking = Locking{keyChange, content}
+        carried =
+            ["key" | isJust keyChange] <> ["locked" | isJust content]
     case pl of
         Genesis _ -> do
-            exactKeys "genesis anchor" ["payload", "time"] o
-            pure (founder, pl, Nothing, t)
+            exactKeys "genesis anchor" (["payload", "time"] <> carried) o
+            pure (founder, pl, Nothing, t, locking)
         _ -> do
             exactKeys
                 "group anchor"
-                ["group", "prev", "payload", "time"]
+                (["group", "prev", "payload", "time"] <> carried)
                 o
             g <- o .: "group"
             h <- o .: "prev"
-            pure (g, pl, Just h, t)
+            pure (g, pl, Just h, t, locking)
+
+parseChange :: Value -> Parser KeyChange
+parseChange = withObject "key" $ \o -> do
+    exactKeys "key" ["print", "copies", "back"] o
+    keyPrint <- o .: "print" >>= base64Of (== 32)
+    keyCopies <- o .: "copies" >>= traverse copy
+    keyBack <- o .: "back" >>= traverse back
+    let who = map copyMember keyCopies
+    unless (and (zipWith (<) who (drop 1 who))) $
+        fail "copies: not in the order of the members, each once"
+    pure KeyChange{keyPrint, keyCopies, keyBack}
+  where
+    copy = withObject "copy" $ \o -> do
+        exactKeys "copy" ["for", "with", "copy"] o
+        KeyCopy
+            <$> o .: "for"
+            <*> o .: "with"
+            <*> (o .: "copy" >>= base64Of (== 80))
+    back = withObject "back" $ \o -> do
+        exactKeys "back" ["at", "key"] o
+        KeyBack <$> o .: "at" <*> (o .: "key" >>= base64Of (== 48))
+
+{- | So many bytes in base64url without padding, in the one way there is to
+write them.
+-}
+base64Of :: (Int -> Bool) -> Value -> Parser Text
+base64Of size = withText "base64url" $ \s -> do
+    let (whole, rest) = T.length s `divMod` 4
+        end = maybe 0 (digit . snd) (T.unsnoc s)
+        canonical = case rest of
+            0 -> True
+            2 -> end `mod` 16 == 0
+            3 -> end `mod` 4 == 0
+            _ -> False
+    unless
+        ( T.all ((< 64) . digit) s
+            && canonical
+            && size (whole * 3 + max 0 (rest - 1))
+        )
+        $ fail "not base64url of the right length"
+    pure s
+  where
+    digit :: Char -> Int
+    digit c
+        | isAsciiUpper c = fromEnum c - 65
+        | isAsciiLower c = fromEnum c - 71
+        | isDigit c = fromEnum c + 4
+        | c == '-' = 62
+        | c == '_' = 63
+        | otherwise = 64
+
+encodeLocking :: Locking -> [Pair]
+encodeLocking Locking{keyChange, content} =
+    foldMap (\c -> ["key" .= change c]) keyChange
+        <> foldMap (\c -> ["locked" .= c]) content
+  where
+    change KeyChange{keyPrint, keyCopies, keyBack} =
+        object
+            [ "print" .= keyPrint
+            , "copies" .= map copy keyCopies
+            , "back" .= fmap back keyBack
+            ]
+    copy KeyCopy{copyMember, copyWith, copyLocked} =
+        object
+            ["for" .= copyMember, "with" .= copyWith, "copy" .= copyLocked]
+    back KeyBack{backAt, backLocked} =
+        object ["at" .= backAt, "key" .= backLocked]
 
 natural :: String -> Object -> Parser Integer
 natural k o = do
@@ -378,11 +522,20 @@ parseMutation = withObject "mutation" $ \o -> do
 
 parseConfig :: Value -> Parser Config
 parseConfig = withObject "config" $ \o -> do
-    exactKeys "config" ["silence", "wait", "threshold"] o
+    exactKeys
+        "config"
+        ( ["silence", "wait", "threshold"]
+            <> ["rules" | KeyMap.member "rules" o]
+        )
+        o
     s <- natural "silence" o
     w <- natural "wait" o
     r <- o .: "threshold" >>= parseRule
-    pure Config{silence = s, wait = w, threshold = r}
+    -- The first version is left out
+    n <- o .:? "rules" .!= 1
+    when (KeyMap.member "rules" o && n < 2) $
+        fail "rules: the first version is left out"
+    pure Config{silence = s, wait = w, threshold = r, rulesVersion = n}
   where
     parseRule = withObject "threshold" $ \o -> do
         exactKeys "threshold" ["t", "num", "den"] o
@@ -413,12 +566,13 @@ encodePayload = \case
         Elect x -> tagged "elect" ["member" .= x]
         Configure c -> tagged "configure" ["config" .= config' c]
         MoveTo a -> tagged "move" ["to" .= addressText a]
-    config' Config{silence, wait, threshold} =
-        object
+    config' Config{silence, wait, threshold, rulesVersion} =
+        object $
             [ "silence" .= silence
             , "wait" .= wait
             , "threshold" .= rule' threshold
             ]
+                <> ["rules" .= rulesVersion | rulesVersion /= 1]
     rule' = \case
         AtLeast n d -> tagged "atLeast" ["num" .= n, "den" .= d]
         MoreThan n d -> tagged "moreThan" ["num" .= n, "den" .= d]
@@ -426,11 +580,13 @@ encodePayload = \case
 {- | The anchor of an action signed at @t@: of a genesis when no group
 id and head are given, else of an action extending that head.
 -}
-actionAnchor :: Integer -> Maybe (Text, Text) -> Payload -> Value
-actionAnchor t at pl =
+actionAnchor
+    :: Integer -> Maybe (Text, Text) -> Payload -> Locking -> Value
+actionAnchor t at pl locking =
     object $
         ["time" .= t, "payload" .= encodePayload pl]
             <> maybe [] (\(g, h) -> ["group" .= g, "prev" .= h]) at
+            <> encodeLocking locking
 
 -- | The @d@ of the action's event.
 actionDigest :: Action -> Text
@@ -484,7 +640,7 @@ emptyGroup =
         { groupRoster = Roster [] []
         , seen = Map.empty
         , here = Set.empty
-        , config = Config 0 0 (AtLeast 0 0)
+        , config = Config 0 0 (AtLeast 0 0) 0
         , proposals = []
         , lastTime = 0
         , place = Nothing
@@ -653,7 +809,7 @@ validAt g m = do
         Grant x -> member x >> notAdmin x
         Revoke x ->
             unless (x `elem` groupAdmins g) $ Left TargetNotAdmin
-        Configure _ -> pure ()
+        Configure c -> when (rulesVersion c < rulesVersion (config g)) $ Left OlderRules
         MoveTo a -> when (place g == Just a) $ Left AlreadyThere
         Elect x -> do
             member x
@@ -844,6 +1000,8 @@ data Stepped = Stepped
     -- ^ The instants that passed, then the signer coming back
     , stepView :: GroupView
     , stepThreshold :: Threshold
+    , stepRules :: Natural
+    -- ^ The version of the application's rules it is judged by
     , caused :: [Happening]
     }
 
@@ -910,6 +1068,9 @@ step skew g m@Move{mover, moveTime} =
         , passed = before <> back
         , stepView = viewOf g1
         , stepThreshold = thresholdOf (ruleOf (config g1))
+        , stepRules = case moved m of
+            Genesis c -> rulesVersion c
+            _ -> rulesVersion (config g1)
         , caused = own <> after
         }
   where
@@ -991,20 +1152,33 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
 -- --------------------------------------------------------
 
 -- | The admitted actions of one group, and their replay.
-data Chain = Chain Action (Seq Action) Group
+data Chain = Chain Action (Seq Action) Group (Maybe [Holder])
     deriving stock (Show, Eq)
+
+-- | Lean @Holder@: a member, and the key they sign with.
+type Holder = (Text, Text)
+
+{- | Lean @madeFor@: for whom the group's key was last made, none in a group
+that has no key.
+-}
+chainLocked :: Chain -> Maybe [Holder]
+chainLocked (Chain _ _ _ h) = h
 
 -- | The actions of a chain, genesis first.
 chainActions :: Chain -> [Action]
-chainActions (Chain g rest _) = g : toList rest
+chainActions (Chain g rest _ _) = g : toList rest
+
+-- | The identifier of the group.
+chainId :: Chain -> Text
+chainId (Chain g _ _ _) = gid g
 
 -- | The group of a chain, as of its last action.
 chainGroup :: Chain -> Group
-chainGroup (Chain _ _ g) = g
+chainGroup (Chain _ _ g _) = g
 
 -- | Lean @head@: the digest of the latest admitted action.
 head :: Chain -> Text
-head (Chain g rest _) = case viewr rest of
+head (Chain g rest _ _) = case viewr rest of
     EmptyR -> actionDigest g
     _ :> a -> actionDigest a
 
@@ -1134,6 +1308,22 @@ data GroupRefusal
       CandidateSilent
     | -- | A move to the address the group was last moved to
       AlreadyThere
+    | -- | An older version of the application's rules
+      OlderRules
+    | -- | Something locked, or a key, in a group that has no key
+      NotLocked
+    | {- | Something for the application that everybody can read, in a
+      group that has a key
+      -}
+      InClear
+    | {- | The key is not for those who should read now, and the action
+      brings no other
+      -}
+      KeyNeeded
+    | {- | The key it brings has not one copy for each of those who should
+      read, and for the key they sign with
+      -}
+      KeyNotForThem
     | -- | The group is no longer here: its admins moved it to this address
       MovedAway Address
     | -- | The application refuses its own data
@@ -1157,7 +1347,7 @@ admit now Hosted{hostedKels, hostedChains, hostedSince} se = do
     kel' <- first KelRefused $ appendInteraction kel se
     (chain, stepped) <-
         extend
-            (homeOf hostedKels)
+            (`Map.lookup` hostedKels)
             (Just (Server now (Map.lookup (gid a) hostedSince)))
             (Map.lookup (gid a) hostedChains)
             a
@@ -1173,10 +1363,6 @@ admit now Hosted{hostedKels, hostedChains, hostedSince} se = do
             , admittedMove = moveOf a
             , admittedStep = stepped
             }
-
--- | Lean @home@ of an identity: none when its KEL is not hosted.
-homeOf :: Map Text MemberKel -> Text -> Maybe Text
-homeOf kels x = kelHome <$> Map.lookup x kels
 
 {- | Lean @groupOk@: the group conditions of admission for a move, and
 the step it then takes. At the server's clock the time must be
@@ -1237,11 +1423,55 @@ come to its instant, only a bare sign of presence is taken, by which
 the move is recorded.
 -}
 stillHere
-    :: Server -> Group -> Group -> Payload -> Either GroupRefusal ()
-stillHere Server{serverSince} recorded settled moved = do
+    :: Server -> Group -> Group -> Action -> Either GroupRefusal ()
+stillHere Server{serverSince} recorded settled a = do
     mapM_ (Left . MovedAway) (awayFrom serverSince recorded)
-    unless (moved == Present) $
+    unless (payload a == Present && isNothing (content (locking a))) $
         mapM_ (Left . MovedAway) (awayFrom serverSince settled)
+
+{- | Lean @Locked.takes@: for whom the group's key is made after this action,
+given for whom it was before and who should read the action. A new key has a
+copy for each of them and for nobody else, and may be missing only when the
+last one was made for the same. A replacement of a member's key is not on the
+group's line: only the server the action reaches knows which key was theirs at
+that moment, and who replays asks that it was theirs once.
+-}
+keyKept
+    :: (Text -> Maybe MemberKel)
+    -> Bool
+    -> Action
+    -> Maybe [Holder]
+    -> [Text]
+    -> Either GroupRefusal (Maybe [Holder])
+keyKept people live a before readers = case before of
+    Nothing -> do
+        unless (locking a == noLocking) $ Left NotLocked
+        pure Nothing
+    Just old -> do
+        case payload a of
+            App _ -> Left InClear
+            _ -> pure ()
+        case keyChange (locking a) of
+            Nothing -> Just old <$ unless (fits old) (Left KeyNeeded)
+            Just KeyChange{keyCopies} -> do
+                let new = [(copyMember c, copyWith c) | c <- keyCopies]
+                Just new <$ unless (fits new) (Left KeyNotForThem)
+  where
+    fits hs = map fst hs == Set.toAscList (Set.fromList readers) && all theirs hs
+    theirs (x, k) = maybe False ((k `elem`) . keysOf) (people x)
+    keysOf kel
+        | live = take 1 (fst (currentKeys kel))
+        | otherwise = everyKey kel
+
+{- | The members of a group that has a key, or would have one, as somebody who
+knows their KELs makes it for them.
+-}
+holdersOf :: Map Text MemberKel -> [Text] -> Maybe [Holder]
+holdersOf kels = traverse one . Set.toAscList . Set.fromList
+  where
+    one x = do
+        kel <- Map.lookup x kels
+        (x,) <$> listToMaybe (fst (currentKeys kel))
 
 {- | A genesis of an unused id by an identity made to found it, or an
 existing group whose head is
@@ -1249,27 +1479,32 @@ existing group whose head is
 server, the group must also be 'stillHere'.
 -}
 extend
-    :: (Text -> Maybe Text)
+    :: (Text -> Maybe MemberKel)
     -> Maybe Server
     -> Maybe Chain
     -> Action
     -> Either GroupRefusal (Chain, Stepped)
-extend home server mchain a = case (payload a, mchain) of
+extend people server mchain a = case (payload a, mchain) of
     (Genesis _, Nothing) -> do
         unless (home (signer a) == Just (gid a)) $ Left NotAFounder
         stepped <- check emptyGroup
-        pure (Chain a Seq.empty (stepGroup stepped), stepped)
+        made <- keyed ([] <$ keyChange (locking a)) [signer a]
+        pure (Chain a Seq.empty (stepGroup stepped) made, stepped)
     (Genesis _, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
-    (_, Just chain@(Chain g rest group)) -> do
+    (_, Just chain@(Chain g rest group before)) -> do
         let (settled, _) = advance (time a) group
         unless (signer a `elem` groupMembers settled) $
             Left NotAMember
-        mapM_ (\s -> stillHere s group settled (payload a)) server
+        mapM_ (\s -> stillHere s group settled a) server
         unless (prev a == Just (head chain)) $ Left PrevNotHead
         stepped <- check group
-        pure (Chain g (rest |> a) (stepGroup stepped), stepped)
+        made <-
+            keyed before (groupMembers settled <> [x | Add x <- [payload a]])
+        pure (Chain g (rest |> a) (stepGroup stepped) made, stepped)
   where
+    home x = kelHome <$> people x
+    keyed = keyKept people (isJust server) a
     check group =
         groupOk clockSkew ours (serverClock <$> server) group (moveOf a)
     ours x = case home x of
@@ -1306,21 +1541,21 @@ retried Hosted{hostedKels} se = do
 
 {- | The chain of a line of actions, oldest first, genesis included,
 each meeting the group conditions of admission at its position, the
-server's clock apart: times only have to not go back. @home@ is the group
-each identity was made for, none when its KEL is not hosted. Fails with the
+server's clock apart: times only have to not go back. @people@ are the
+hosted KELs. Fails with the
 first action that does not.
 -}
 chainFrom
-    :: (Text -> Maybe Text)
+    :: (Text -> Maybe MemberKel)
     -> Action
     -> [Action]
     -> Either (Action, GroupRefusal) Chain
-chainFrom home g rest = do
+chainFrom people g rest = do
     start <- replayed Nothing g
     foldM (replayed . Just) start rest
   where
     replayed mchain a =
-        first (a,) $ fst <$> extend home Nothing mchain a
+        first (a,) $ fst <$> extend people Nothing mchain a
 
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
@@ -1342,7 +1577,7 @@ rebuildChains kels = do
     unless
         (sum (map (length . chainActions) chains) == length actions)
         $ Left "an action's prev does not resolve in its group's chain"
-    pure $ Map.fromList [(gid g, c) | c@(Chain g _ _) <- chains]
+    pure $ Map.fromList [(gid g, c) | c@(Chain g _ _ _) <- chains]
   where
     interactions =
         [ se
@@ -1356,7 +1591,7 @@ rebuildChains kels = do
         rest <- follow fuel (actionDigest g)
         first
             (\(a, r) -> at (signed a) <> ": " <> show r)
-            (chainFrom (homeOf kels) g rest)
+            (chainFrom (`Map.lookup` kels) g rest)
       where
         named = "group " <> T.unpack (gid g)
         follow n h

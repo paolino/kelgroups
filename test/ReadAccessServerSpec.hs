@@ -470,16 +470,20 @@ historySpec = describe "a history" $ do
                     .&&. indexTip b index
                         === Just (String (digestOf (last (eventsIn w2 b))))
 
-    prop "an admin reads nothing of somebody before adding them, then all" $
+    prop
+        "an admin reads whoever asks to join, and a member once they are in" $
         party $ \srv _ p@Party{..} -> do
             (g, w) <- staged srv p
             (w1, n') <- rekey srv w n
             s <- signIn srv (now w1 a)
             before <- getAs srv s (historyPath g n)
+            t <- signIn srv (now w1 b)
+            early <- getAs srv t (historyPath g n)
             w2 <- grow srv w1 (act g (chPrefix a) (IAdd (chPrefix n')))
-            after <- getAs srv s (historyPath g n)
+            after <- getAs srv t (historyPath g n)
             pure $
-                refused 404 "notInThisGroup" before
+                digests before === history (eventsIn w1 n)
+                    .&&. refused 404 "notInThisGroup" early
                     .&&. digests after === history (eventsIn w2 n)
 
     prop
@@ -499,12 +503,12 @@ historySpec = describe "a history" $ do
             pure $ digests r === history (eventsIn w3 b)
 
     prop
-        "an identity that never was in the group is not served, hosted or \
-        \not alike"
+        "an identity that never was in the group is not served to a \
+        \member, hosted or not alike"
         $ party
         $ \srv _ p@Party{..} -> do
             (g, w) <- staged srv p
-            s <- signIn srv (now w a)
+            s <- signIn srv (now w b)
             hosted <- getAs srv s (historyPath g u)
             absent <- getAs srv s (historyPath g x)
             pure $

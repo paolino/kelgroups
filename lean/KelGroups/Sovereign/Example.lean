@@ -26,7 +26,7 @@ def encThreshold : ThresholdRule → Nat
   | .atLeast n d => encList [0, n, d]
   | .moreThan n d => encList [1, n, d]
 
-def encConfig (c : Config) : Nat := encList [c.silence, c.wait, encThreshold c.threshold]
+def encConfig (c : Config) : Nat := encList [c.silence, c.wait, encThreshold c.threshold, c.rules]
 
 def encMutation : Mutation → Nat
   | .remove x => encList [0, x]
@@ -104,10 +104,10 @@ theorem encThreshold_inj {t t' : ThresholdRule} (h : encThreshold t = encThresho
 theorem encConfig_inj {c c' : Config} (h : encConfig c = encConfig c') : c = c' := by
   have := encList_inj _ _ h
   simp only [List.cons.injEq, and_true] at this
-  obtain ⟨h1, h2, h3⟩ := this
+  obtain ⟨h1, h2, h3, h4⟩ := this
   cases c; cases c'
-  simp only at h1 h2 h3
-  subst h1 h2
+  simp only at h1 h2 h3 h4
+  subst h1 h2 h4
   rw [encThreshold_inj h3]
 
 theorem encMutation_inj {m m' : Mutation} (h : encMutation m = encMutation m') : m = m' := by
@@ -221,7 +221,7 @@ def stepAt (s : State) (a : Action) : State := step C 1 yes s (.admit a.time a)
 def s1 : State := step C 1 yes (step C 1 yes State.empty (.host icpA)) (.host icpB)
 
 def gen0 : Action :=
-  ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2⟩, none, 0, alice⟩
+  ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, none, 0, alice⟩
 def gen : Action := { gen0 with gid := alice }
 def g : GroupId := gen.gid
 def s2 : State := stepAt s1 gen
@@ -272,7 +272,7 @@ def hostAt (s : State) (e : Inception) : State := step C 1 yes s (.host e)
 def s6 : State := hostAt (hostAt s4 ⟨carol, some 9, none, 30⟩) ⟨dave, none, none, 40⟩
 def adds (x : Ident) : Action := ⟨alice, g, tipOf s6 alice, .add x, headOf s6 g, 2, alice⟩
 def founds (x : Ident) (gid : GroupId) : Action :=
-  ⟨x, gid, tipOf s6 x, .genesis ⟨3, 2, .atLeast 1 2⟩, none, 2, x⟩
+  ⟨x, gid, tipOf s6 x, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, none, 2, x⟩
 
 -- Alice can add neither, nor somebody the server never heard of.
 #guard (admitAt s6 (adds carol)).isNone
@@ -288,7 +288,7 @@ def founds (x : Ident) (gid : GroupId) : Action :=
 -- not even with an action that goes on from his last one, alone or after the group's.
 def s7 : State := stepAt s6 (founds dave dave)
 def again (prev : Option Digest) : Action :=
-  ⟨dave, dave, tipOf s7 dave, .genesis ⟨3, 2, .atLeast 1 2⟩, prev, 2, dave⟩
+  ⟨dave, dave, tipOf s7 dave, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, prev, 2, dave⟩
 #guard (s7.chain dave).length == 1
 #guard (admitAt s7 (again none)).isNone
 #guard (admitAt s7 (again (headOf s7 dave))).isNone
@@ -316,7 +316,7 @@ def frank : Ident := 6
 def gina : Ident := 7
 def hank : Ident := 8
 
-def cfg (silence wait : Nat) : Config := ⟨silence, wait, .moreThan 1 2⟩
+def cfg (silence wait : Nat) : Config := ⟨silence, wait, .moreThan 1 2, 1⟩
 
 def act (t : Nat) (s : Ident) (pl : Payload) : Action := ⟨s, 0, 0, pl, none, t, s⟩
 def create (t : Nat) (s : Ident) (c : Config) := act t s (.genesis c)
@@ -477,7 +477,7 @@ def silently : Option Group :=
 -- Invalid parameters are refused, at creation and by vote.
 #guard refused 1 (some Group.none) (create 0 alice (cfg 30 1))
 #guard refused 1 (some Group.none) (create 0 alice (cfg 1 7))
-#guard refused 1 (some Group.none) (create 0 alice ⟨30, 7, .atLeast 0 1⟩)
+#guard refused 1 (some Group.none) (create 0 alice ⟨30, 7, .atLeast 0 1, 1⟩)
 #guard refused 1 trio (propose 1 alice 5 (.configure (cfg 1 7)))
 
 /-! ### The application's refusal, the last admin, and fresh times -/
@@ -605,12 +605,21 @@ def lengthened : Option Group :=
 def twice : Option Group :=
   run 0 (founded 0 (two (cfg 10 10)))
     [propose 11 alice 5 (.configure (cfg 10 1)), approve 12 alice 5,
-     propose 13 alice 6 (.configure ⟨10, 1, .atLeast 2 3⟩), approve 14 alice 6]
+     propose 13 alice 6 (.configure ⟨10, 1, .atLeast 2 3, 1⟩), approve 14 alice 6]
 #guard dues twice == some [some 22, some 24]
 #guard dues (run 0 twice [sign 22 alice]) == some [some 24]
 #guard config (run 0 twice [sign 22 alice, sign 23 alice]) == some (cfg 10 1)
 #guard config (run 0 twice [sign 22 alice, sign 23 alice, sign 24 alice])
-  == some ⟨10, 1, .atLeast 2 3⟩
+  == some ⟨10, 1, .atLeast 2 3, 1⟩
+
+/-! ### The version of the rules is voted, and does not go back -/
+
+def newer : Option Group :=
+  run 0 (founded 0 [create 0 alice (cfg 10 10)])
+    [propose 1 alice 5 (.configure { cfg 10 10 with rules := 2 }), approve 2 alice 5]
+#guard (config newer).map (·.rules) == some 2
+#guard refused 0 newer (propose 3 alice 6 (.configure (cfg 10 1)))
+#guard !refused 0 newer (propose 3 alice 6 (.configure { cfg 10 1 with rules := 2 }))
 
 /-! ### The application decides at the instant, whoever signs next -/
 
@@ -636,7 +645,7 @@ def all₄ : List Ident := [dave, carol, bob, alice]
 
 -- A change of the threshold is told to the application when it takes effect,
 -- although nobody joined, left or changed role.
-def lower : Config := ⟨600, 301, .atLeast 1 2⟩
+def lower : Config := ⟨600, 301, .atLeast 1 2, 1⟩
 
 def retuned : Option Group :=
   run 300 (founded 300 (three (cfg 600 301)))

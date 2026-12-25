@@ -284,6 +284,7 @@ on, and removing them, or their leaving, stops them from that action on.
 | anybody | the client's own pages | |
 | an identity, in any group or none | its own history, whole | `notYourHistory`, the same whether that identity is hosted or not |
 | a current member of a group | the group, its head, and the whole history of every identity that is or was in it, key replacements made after leaving included | `notAMember`, the same whether the group exists or not; an identity never in the group is `notInThisGroup`, the same whether it is hosted or not |
+| a current admin of a group | also the history of an identity made to join it and not let in yet: who adds them needs their key | as above |
 | anybody else | nothing of a group | `notSignedIn` without a session, `notAMember` with one |
 
 An action submitted by somebody who is no member is answered `notAMember`
@@ -321,6 +322,12 @@ What the members of two groups, or the server, can tell about one person:
 The members of a group you left, or were removed from, keep seeing your history
 in it as long as they are members, later entries included: your key
 replacements among them.
+
+### What the server reads
+
+In a group without a key the server reads everything its members do. In a group that has one it reads who
+is a member, who signed and when, and nothing of what the application is given:
+[Groups only their members can read](locked-groups.md).
 
 ## Signing in to read
 
@@ -402,6 +409,8 @@ the line and used until it ends.
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
 | When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
 | Moving to another server | voted by the admins, and signed in the history | copying the files out of band | without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see [Moving a group](moving-a-group.md) |
+| Who judges what is locked | every member's program, and what is wrong counts for nothing | the server, or stopping at the first wrong action | the server cannot read it, and no member may be able to stop the others |
+| Copies of a group's key | made by a fixed recipe from the key alone | ordinary encryption with something random in each copy | every member can make all the copies again and see that each is right |
 | Identity across groups | a separate identity in each group | one identity for all of a person's groups | members read a whole history, so it holds one group only; a group moves with everything about its identities, and a replaced key has one history to reach |
 
 ## Open

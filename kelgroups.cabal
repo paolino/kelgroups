@@ -45,6 +45,8 @@ library pure
     KelGroups.GroupView
     KelGroups.Kel
     KelGroups.Kel.Codec
+    KelGroups.Locked
+    KelGroups.Reading
     KelGroups.ReadProof
     KelGroups.Replay
     KelGroups.Vote.Event
@@ -52,14 +54,23 @@ library pure
     KelGroups.Vote.State
     KelGroups.Vote.Types
     KelGroups.Vote.Validate
+    KelGroups.X25519
 
   build-depends:
     , aeson       >=2.1  && <2.3
     , base        >=4.18 && <5
     , bytestring  >=0.11 && <0.13
     , containers  >=0.6  && <0.8
+    , crypton     >=0.34 && <2
     , keri-hs
     , text        >=2.0  && <2.2
+
+  -- as in keri-hs: memory does not build for WebAssembly
+  if arch(wasm32)
+    build-depends: ram >=0.20 && <1
+
+  else
+    build-depends: memory >=0.16 && <1
 
 library
   import:          language, opts-lib
@@ -118,6 +129,8 @@ test-suite invariants
     GroupSpec
     GroupStoreSpec
     GroupWorld
+    LockedGroupSpec
+    LockedSpec
     MemberKelFixtures
     MemberKelServerSpec
     MemberKelSpec

@@ -50,7 +50,7 @@ structure Group where
 /-- The state before a genesis. Its parameters are placeholders: no action but
     a genesis is admitted on it, and a genesis brings its own. -/
 def Group.none : Group :=
-  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0⟩, [], 0, Option.none⟩
+  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0, 0⟩, [], 0, Option.none⟩
 
 /-- Members and admins of a group. -/
 def Group.roster (g : Group) : Roster := ⟨g.members, g.admins⟩
@@ -181,7 +181,7 @@ def Mutation.validAt (g : Group) (m : Mutation) : Bool :=
     | .remove x => g.members.contains x
     | .grant x => g.members.contains x && !g.admins.contains x
     | .revoke x => g.admins.contains x
-    | .configure _ => true
+    | .configure c => decide (g.config.rules ≤ c.rules)
     | .elect x =>
       g.members.contains x && !g.admins.contains x && g.here x &&
         g.presentAdmins.isEmpty

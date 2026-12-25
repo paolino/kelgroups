@@ -26,6 +26,7 @@ nav:
   - Home: index.md
   - Group Rules: group-rules.md
   - Moving a Group: moving-a-group.md
+  - Groups Only Members Read: locked-groups.md
   - Security Design: security-design.md
   - Implementation: implementation.md
   - Key Export: key-export.md

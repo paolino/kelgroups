@@ -11,7 +11,8 @@
 -- |
 -- | a `<config>` being
 -- | `{"silence": n, "threshold": {"den": n, "num": n, "t": "atLeast"}, "wait": n}`
--- | (or `"moreThan"`), and a non-genesis payload one of
+-- | (or `"moreThan"`), with `"rules": n` when the version of the
+-- | application's rules is not the first, and a non-genesis payload one of
 -- | `{"member": <prefix>, "t": "add"}`,
 -- | `{"mutation": <mutation>, "t": "propose"}`,
 -- | `{"proposal": <digest>, "t": "approve"}`, `{"t": "leave"}`,
@@ -21,6 +22,16 @@
 -- | `{"t": "move", "to": <address>}`. A genesis names
 -- | no group: its group id is its signer's identifier, whose inception
 -- | says that it founds one. Every other member's inception names it.
+-- |
+-- | In a group that has a key an anchor may also hold `"locked"`, what the
+-- | members alone read, and `"key"`, a new key of the group:
+-- |
+-- |     {"back": null | {"at": <digest>, "key": <locked>},
+-- |      "copies": [{"copy": <locked>, "for": <prefix>, "with": <key>}],
+-- |      "print": <fingerprint>}
+-- |
+-- | bytes being base64url. `replayGroup` asks what the server asks: that
+-- | the last key was made for those who should read, and for nobody else.
 -- |
 -- | `replayGroup` walks `prev` from a head back to the genesis by local
 -- | lookup (Lean `ChainLine`), follows the actions that extend that head
@@ -35,6 +46,12 @@ module KelGroups.Client.Group
   ( GroupId
   , module Rules
   , Action
+  , Locking
+  , KeyChange
+  , KeyCopy
+  , KeyBack
+  , Holder
+  , noLocking
   , GroupView
   , viewRecord
   , Signer
@@ -43,19 +60,23 @@ module KelGroups.Client.Group
   , replayGroup
   , closedFor
   , signAction
+  , signLocked
   ) where
 
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core (Json, fromObject, fromString)
+import Data.Argonaut.Core (Json, fromArray, fromObject, fromString, jsonNull)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
-import Data.Foldable (minimum)
+import Data.Foldable (all, minimum)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Int.Bits ((.&.))
+import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
+import Data.String.CodeUnits as CU
+import Data.String.Pattern (Pattern(..))
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
@@ -65,11 +86,14 @@ import FFI.Uint8Array as U8
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import JS.BigInt (BigInt)
+import JS.BigInt as BigInt
 import KelGroups.Client.Address (Address, address, addressText)
 import KelGroups.Client.Exact
   ( Exact
+  , exactArray
   , exactInteger
   , exactObject
+  , exactRaw
   , exactString
   , parseExact
   , valueExact
@@ -78,10 +102,11 @@ import KelGroups.Client.Rules
   ( Config
   , Mutation(..)
   , Payload(..)
-  , Roster
+  , Roster(..)
   , State
   , ThresholdRule(..)
   , admit
+  , advance
   , clockSkew
   , emptyState
   )
@@ -95,6 +120,7 @@ import KelGroups.Client.Kel
   , anchorText
   , eventText
   , interaction
+  , kelEveryKey
   , kelEvents
   , kelHome
   , kelKeys
@@ -115,16 +141,36 @@ type Action =
   , gid :: GroupId
   , p :: Digest
   , payload :: Payload
+  , locking :: Locking
   , prev :: Maybe Digest
   , time :: BigInt
   , digest :: Digest
   , sn :: Int
   }
 
+-- | What an action carries for the members alone.
+type Locking = { keyChange :: Maybe KeyChange, content :: Maybe String }
+
+noLocking :: Locking
+noLocking = { keyChange: Nothing, content: Nothing }
+
+-- | Lean `Change`: a new key of the group, by its fingerprint, with a copy
+-- | for each member in the order of the identifiers, and the key before.
+type KeyChange = { print :: String, copies :: Array KeyCopy, back :: Maybe KeyBack }
+
+-- | The key, locked for one member and the public key they sign with.
+type KeyCopy = { member :: Prefix, with :: String, locked :: String }
+
+-- | The key before, by the action that brought it, locked with the new one.
+type KeyBack = { at :: Digest, locked :: String }
+
+-- | Lean `Holder`: a member, and the key they sign with.
+type Holder = { member :: Prefix, key :: String }
+
 -- | A group as replayed from a refusal-free sync: its head, its chain
 -- | (genesis first), its roster and the rest of its state as of the last
--- | action (parameters, open proposals, who is present), and the validated
--- | KELs it came from. `movedTo` is where the group went when the server it
+-- | action (parameters, open proposals, who is present), the validated KELs it
+-- | came from, and for whom its key was last made, none when it has no key. `movedTo` is where the group went when the server it
 -- | was read from no longer records anything of it.
 newtype GroupView = GroupView
   { group :: GroupId
@@ -133,6 +179,7 @@ newtype GroupView = GroupView
   , roster :: Roster
   , state :: State
   , kels :: Map Prefix ValidatedKel
+  , locked :: Maybe (Array Holder)
   , movedTo :: Maybe Address
   }
 
@@ -146,7 +193,7 @@ instance showGroupView :: Show GroupView where
 -- | `replayGroup`.
 viewRecord
   :: GroupView
-  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, movedTo :: Maybe Address }
+  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, locked :: Maybe (Array Holder), movedTo :: Maybe Address }
 viewRecord (GroupView v) = v
 
 -- | The view of a group that its server says has moved to this address. Its
@@ -164,12 +211,13 @@ decodeAction :: SignedEvent -> Either String Action
 decodeAction se = case se.event of
   Interaction d -> case d.anchors of
     [ held ] -> do
-      { gid, payload, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.prefix
+      { gid, payload, locking, prev, time } <- parseExact (anchorText held) >>= parseAnchor d.prefix
       pure
         { signer: d.prefix
         , gid
         , p: d.priorDigest
         , payload
+        , locking
         , prev
         , time
         , digest: d.digest
@@ -181,20 +229,74 @@ decodeAction se = case se.event of
 parseAnchor
   :: Digest
   -> Exact
-  -> Either String { gid :: GroupId, payload :: Payload, prev :: Maybe Digest, time :: BigInt }
+  -> Either String { gid :: GroupId, payload :: Payload, locking :: Locking, prev :: Maybe Digest, time :: BigInt }
 parseAnchor founder json = do
   o <- object "group anchor" json
   payload <- field o "payload" >>= parsePayload
   time <- natural o "time"
+  keyChange <- traverse parseChange (Object.lookup "key" o)
+  content <- traverse (base64Of (const true)) (Object.lookup "locked" o)
+  let
+    locking = { keyChange, content }
+    carried = [ "key" ] `onlyIf` isJust keyChange <> [ "locked" ] `onlyIf` isJust content
   case payload of
     Genesis _ -> do
-      exactKeys "genesis anchor" [ "payload", "time" ] o
-      pure { gid: founder, payload, prev: Nothing, time }
+      exactKeys "genesis anchor" ([ "payload", "time" ] <> carried) o
+      pure { gid: founder, payload, locking, prev: Nothing, time }
     _ -> do
-      exactKeys "group anchor" [ "group", "prev", "payload", "time" ] o
+      exactKeys "group anchor" ([ "group", "prev", "payload", "time" ] <> carried) o
       gid <- field o "group" >>= string "group"
       prev <- field o "prev" >>= string "prev"
-      pure { gid, payload, prev: Just prev, time }
+      pure { gid, payload, locking, prev: Just prev, time }
+  where
+  onlyIf xs yes = if yes then xs else []
+
+parseChange :: Exact -> Either String KeyChange
+parseChange json = do
+  o <- object "key" json
+  exactKeys "key" [ "print", "copies", "back" ] o
+  print <- field o "print" >>= base64Of (_ == 32)
+  copies <- field o "copies" >>= exactArray >>> note "copies: not an array" >>= traverse copy
+  back <- field o "back" >>= \b -> if exactRaw b == "null" then pure Nothing else Just <$> before b
+  let who = map _.member copies
+  unless (all identity (Array.zipWith (<) who (Array.drop 1 who)))
+    $ Left "copies: not in the order of the members, each once"
+  pure { print, copies, back }
+  where
+  copy j = do
+    o <- object "copy" j
+    exactKeys "copy" [ "for", "with", "copy" ] o
+    member <- field o "for" >>= string "for"
+    with <- field o "with" >>= string "with"
+    locked <- field o "copy" >>= base64Of (_ == 80)
+    pure { member, with, locked }
+  before j = do
+    o <- object "back" j
+    exactKeys "back" [ "at", "key" ] o
+    at <- field o "at" >>= string "at"
+    locked <- field o "key" >>= base64Of (_ == 48)
+    pure { at, locked }
+
+-- | So many bytes in base64url without padding, in the one way there is to
+-- | write them.
+base64Of :: (Int -> Boolean) -> Exact -> Either String String
+base64Of size json = do
+  s <- string "base64url" json
+  digits <- note wrong (traverse digit (CU.toCharArray s))
+  let
+    rest = CU.length s `mod` 4
+    end = maybe 0 identity (Array.last digits)
+    canonical = case rest of
+      0 -> true
+      2 -> end .&. 15 == 0
+      3 -> end .&. 3 == 0
+      _ -> false
+  if canonical && size (CU.length s / 4 * 3 + max 0 (rest - 1)) then pure s
+  else Left wrong
+  where
+  wrong = "not base64url of the right length"
+  digit c = CU.indexOf (Pattern (CU.singleton c))
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 parsePayload :: Exact -> Either String Payload
 parsePayload json = do
@@ -244,11 +346,17 @@ parseMutation json = do
 parseConfig :: Exact -> Either String Config
 parseConfig json = do
   o <- object "config" json
-  exactKeys "config" [ "silence", "wait", "threshold" ] o
+  let versioned = Object.member "rules" o
+  exactKeys "config"
+    ([ "silence", "wait", "threshold" ] <> if versioned then [ "rules" ] else [])
+    o
   silence <- natural o "silence"
   wait <- natural o "wait"
   threshold <- field o "threshold" >>= parseRule
-  pure { silence, wait, threshold }
+  rulesVersion <- if versioned then natural o "rules" else pure one
+  when (versioned && rulesVersion < BigInt.fromInt 2)
+    $ Left "rules: the first version is left out"
+  pure { silence, wait, threshold, rulesVersion }
   where
   parseRule j = do
     o <- object "threshold" j
@@ -269,18 +377,36 @@ natural o k = field o k >>= note (k <> ": not a natural number") <<< exactIntege
 -- | `time`, written as the server writes it: keys in code point order,
 -- | application data included, and whole numbers in full. A genesis names
 -- | no group and no head.
-encodeAnchor :: GroupId -> Digest -> BigInt -> Payload -> Json
-encodeAnchor g h time payload = anchor case payload of
-  Genesis _ -> obj
+encodeAnchor :: GroupId -> Digest -> BigInt -> Payload -> Locking -> Json
+encodeAnchor g h time payload locking = anchor case payload of
+  Genesis _ -> obj $ carried <>
     [ Tuple "payload" (payloadJson payload)
     , Tuple "time" (whole time)
     ]
-  _ -> obj
+  _ -> obj $ carried <>
     [ Tuple "group" (fromString g)
     , Tuple "payload" (payloadJson payload)
     , Tuple "prev" (fromString h)
     , Tuple "time" (whole time)
     ]
+
+  where
+  carried = given "key" changeJson locking.keyChange <> given "locked" fromString locking.content
+
+  given :: forall a. String -> (a -> Json) -> Maybe a -> Array (Tuple String Json)
+  given k f = maybe [] \x -> [ Tuple k (f x) ]
+
+  changeJson c = obj
+    [ Tuple "back" (maybe jsonNull backJson c.back)
+    , Tuple "copies" (fromArray (map copyJson c.copies))
+    , Tuple "print" (fromString c.print)
+    ]
+  copyJson c = obj
+    [ Tuple "copy" (fromString c.locked)
+    , Tuple "for" (fromString c.member)
+    , Tuple "with" (fromString c.with)
+    ]
+  backJson b = obj [ Tuple "at" (fromString b.at), Tuple "key" (fromString b.locked) ]
 
 -- | A whole number of any size among JavaScript values: only `canonical`
 -- | reads it.
@@ -308,12 +434,15 @@ mutationJson = case _ of
   member t x = obj [ Tuple "member" (fromString x), tag t ]
 
 configJson :: Config -> Json
-configJson c = obj
+configJson c = obj $ versioned <>
   [ Tuple "silence" (whole c.silence)
   , Tuple "threshold" (ruleJson c.threshold)
   , Tuple "wait" (whole c.wait)
   ]
   where
+  versioned
+    | c.rulesVersion == one = []
+    | otherwise = [ Tuple "rules" (whole c.rulesVersion) ]
   ruleJson = case _ of
     AtLeast n d -> ruled "atLeast" n d
     MoreThan n d -> ruled "moreThan" n d
@@ -354,7 +483,7 @@ replayGroup g h kels = do
   case minimum (map _.digest off) of
     Just d -> Left (NotOnLine { digest: d })
     Nothing -> pure unit
-  state <- fold line
+  { s: state, made } <- fold line
   pure $ GroupView
     { group: g
     , head: maybe' h (map _.digest (Array.last line))
@@ -362,6 +491,7 @@ replayGroup g h kels = do
     , roster: state.roster
     , state
     , kels
+    , locked: made
     , movedTo: Nothing
     }
   where
@@ -411,15 +541,56 @@ replayGroup g h kels = do
 
   fold line
     | Array.null line = Left (Gap { missing: h })
-    | otherwise = tailRec go { s: emptyState, i: 0 }
+    | otherwise = tailRec go { s: emptyState, made: Nothing, i: 0 }
         where
-        go { s, i } = case Array.index line i of
-          Nothing -> Done (Right s)
-          Just a -> case admit clockSkew home g s (moveOf a) of
+        go { s, made, i } = case Array.index line i of
+          Nothing -> Done (Right { s, made })
+          Just a -> case stepped s made a of
             Left cls -> Done (Left (RuleViolation { digest: a.digest, class: cls }))
-            Right s' -> Loop { s: s', i: i + 1 }
+            Right next -> Loop { s: next.s, made: next.made, i: i + 1 }
+
+  stepped s made a = do
+    s' <- admit clockSkew home g s (moveOf a)
+    made' <- case a.payload of
+      Genesis _ -> keyKept kels a ([] <$ a.locking.keyChange) [ a.signer ]
+      Add x -> keyKept kels a made (membersAt a s <> [ x ])
+      _ -> keyKept kels a made (membersAt a s)
+    pure { s: s', made: made' }
+
+  membersAt a s = case (advance a.time s).roster of
+    Roster r -> r.members
 
   moveOf a = { id: a.digest, signer: a.signer, time: a.time, payload: a.payload }
+
+-- | Lean `Locked.takes`, as who replays checks it: for whom the group's key
+-- | is made after this action, given for whom it was before and who should
+-- | read the action. The key a copy is for has to have been its member's
+-- | once: when it was replaced is not on the group's line.
+keyKept
+  :: Map Prefix ValidatedKel
+  -> Action
+  -> Maybe (Array Holder)
+  -> Array Prefix
+  -> Either String (Maybe (Array Holder))
+keyKept kels a before readers = case before of
+  Nothing -> do
+    unless (isNothing a.locking.keyChange && isNothing a.locking.content) $ Left "notLocked"
+    pure Nothing
+  Just old -> do
+    case a.payload of
+      App _ -> Left "inClear"
+      _ -> pure unit
+    case a.locking.keyChange of
+      Nothing -> do
+        unless (fits old) $ Left "keyNeeded"
+        pure (Just old)
+      Just c -> do
+        let new = map (\x -> { member: x.member, key: x.with }) c.copies
+        unless (fits new) $ Left "keyNotForThem"
+        pure (Just new)
+  where
+  fits hs = map _.member hs == Set.toUnfoldable (Set.fromFoldable readers) && all theirs hs
+  theirs h = maybe false (Array.elem h.key <<< kelEveryKey) (Map.lookup h.member kels)
 
 isInteraction :: SignedEvent -> Boolean
 isInteraction se = case se.event of
@@ -440,7 +611,12 @@ snOf se = case se.event of
 -- | is before it. A signer whose KEL is not in the view, or whose key is not a
 -- | current key, signs nothing (`NotSigner`).
 signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
-signAction s now (GroupView v) payload = do
+signAction s now v payload = signLocked s now v payload noLocking
+
+-- | The same with what the members alone read, made for this view.
+signLocked
+  :: Signer -> BigInt -> GroupView -> Payload -> Locking -> Either SyncRefusal SignedEvent
+signLocked s now (GroupView v) payload locking = do
   let notSigner = NotSigner { prefix: s.prefix }
   kel <- note notSigner (Map.lookup s.prefix v.kels)
   let key = Cesr.encode { code: Ed25519PubKey, raw: U8.slice 32 64 s.secretKey }
@@ -450,7 +626,7 @@ signAction s now (GroupView v) payload = do
       { prefix: s.prefix
       , sequenceNumber: kelSn kel + 1
       , priorDigest: kelTip kel
-      , anchors: [ encodeAnchor v.group v.head (max now v.state.lastTime) payload ]
+      , anchors: [ encodeAnchor v.group v.head (max now v.state.lastTime) payload locking ]
       }
     signature = Cesr.encode
       { code: Ed25519Sig

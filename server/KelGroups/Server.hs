@@ -50,6 +50,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -242,12 +243,13 @@ groupFields
         , "time" .= lastTime
         ]
       where
-        settings Config{silence, wait, threshold} =
-            object
+        settings Config{silence, wait, threshold, rulesVersion} =
+            object $
                 [ "silence" .= silence
                 , "wait" .= wait
                 , "threshold" .= rule threshold
                 ]
+                    <> ["rules" .= rulesVersion | rulesVersion /= 1]
         rule = \case
             AtLeast n d -> ruled "atLeast" n d
             MoreThan n d -> ruled "moreThan" n d
@@ -342,6 +344,11 @@ groupRefusalStatus = \case
     AdminPresent -> status409
     CandidateSilent -> status409
     AlreadyThere -> status409
+    OlderRules -> status409
+    NotLocked -> status422
+    InClear -> status422
+    KeyNeeded -> status409
+    KeyNotForThem -> status409
     MovedAway _ -> status410
     ApplicationRefused _ -> status422
 
@@ -375,6 +382,11 @@ groupRefusalName = \case
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
     AlreadyThere -> "alreadyThere"
+    OlderRules -> "olderRules"
+    NotLocked -> "notLocked"
+    InClear -> "inClear"
+    KeyNeeded -> "keyNeeded"
+    KeyNotForThem -> "keyNotForThem"
     MovedAway _ -> "movedAway"
     ApplicationRefused r -> refusalClass r
 
@@ -630,10 +642,11 @@ handleGetGroup access kels g req respond =
                                     <> groupFields (chainGroup chain)
 
 {- | The history of an identity of the group as a current member reads
-it, with @?after=<sn>@ as for one's own. 403 @notAMember@ for anybody
-else, whether the group exists or not; 404 @notInThisGroup@ for an
-identifier that never signed in the group nor was added to it, hosted
-or not.
+it, with @?after=<sn>@ as for one's own. An admin also reads the one of
+somebody made to join this group and not let in yet: whoever adds them needs
+their key, to lock the group's for them. 403 @notAMember@ for anybody else,
+whether the group exists or not; 404 @notInThisGroup@ for any other
+identifier, hosted or not.
 -}
 handleGetHistory
     :: Access -> MemberKels s -> Text -> Text -> Application
@@ -643,7 +656,7 @@ handleGetHistory access kels g pfx req respond =
             case memberOf hosted reader g of
                 Nothing -> notAMember
                 Just chain ->
-                    case involvedKel (hostedKels hosted) chain of
+                    case involvedKel (hostedKels hosted) reader chain of
                         Just kel ->
                             events after (historyShown chain reader kel)
                         Nothing ->
@@ -652,9 +665,14 @@ handleGetHistory access kels g pfx req respond =
                                 "notInThisGroup"
                                 "that identity was never in this group"
   where
-    involvedKel kels' chain = do
-        _ <- lookup pfx (indexKels (groupIndex kels' chain))
-        Map.lookup pfx kels'
+    involvedKel kels' reader chain = do
+        kel <- Map.lookup pfx kels'
+        guard $
+            isJust (lookup pfx (indexKels (groupIndex kels' chain)))
+                || ( Kel.kelHome kel == g
+                        && reader `elem` admins (groupRoster (chainGroup chain))
+                   )
+        pure kel
 
 -- --------------------------------------------------------
 -- Moving: GET /groups/<gid>/copy, POST /groups

@@ -44,6 +44,7 @@ module KelGroups.Client.Kel
   , kelTip
   , kelSn
   , kelKeys
+  , kelEveryKey
   , kelThreshold
   , validateKel
   , extendKel
@@ -178,6 +179,15 @@ kelSn (ValidatedKel k) = k.sn
 -- | The controlling keys.
 kelKeys :: ValidatedKel -> Array String
 kelKeys (ValidatedKel k) = k.keys
+
+-- | Every controlling key the identity has had.
+kelEveryKey :: ValidatedKel -> Array String
+kelEveryKey (ValidatedKel k) = Array.concatMap (revealed <<< _.event) k.events
+  where
+  revealed = case _ of
+    Inception d -> d.keys
+    Rotation d -> d.keys
+    _ -> []
 
 -- | The signing threshold of the controlling keys.
 kelThreshold :: ValidatedKel -> Int
