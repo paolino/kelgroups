@@ -534,9 +534,10 @@ signatures that satisfy the stated assumptions.
 | What a member can count on | Theorems |
 |---|---|
 | **The group never stalls**, moving aside. In the model of the group's rules, which has no other server to go to, from every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
-| **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
+| **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline, after a majority of those present had approved it when the wait started and at every recorded action since | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
 | **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |
-| **No surprise.** A deadline is at least `wait` after the action that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
+| **No surprise.** A deadline is at least `wait` after the instant that set it, and while the proposal stays open and approved no action moves it, a change of `wait` included | `no_surprise`, `waited`, `deadline_kept` |
+| **The group decides by itself.** A proposal that passes among those present has a deadline at every instant, also between actions. Running a group to a time in one step or in two gives the same group. An admin's signature still cancels every election | `passing_has_deadline`, `passing_has_deadline_at`, `wait_starts_at_the_instant`, `in_one_step_or_two_reachable`, `admin_stops_election` |
 | **One history, one group.** Two chains with the same head are the same chain | `chain_of_head`, `one_answer` |
 | **One identity, one group.** Nobody is a member of two groups or acts in two; no identity is added to a group other than the one it was made for or founds; a group has the identifier of its founder | `one_group`, `acts_in_one_group`, `made_for_another_refused`, `founder_is_the_group` |
 | **A return is counted.** A silent admin who signs is among the admins present, if they are still an admin after that action | `return_restores` |
@@ -547,10 +548,12 @@ signatures that satisfy the stated assumptions.
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
 
-Becoming a present admin takes at most until the latest instant the group has recorded, plus the
-longest silence period and the longest wait in force or proposed, plus the clock skew and two
-seconds. From there, with that admin the only member present and no other proposal under way, one
-further change takes at most the clock skew plus `wait`.
+Becoming a present admin takes at most until the latest instant the group has recorded, plus
+twice the longest silence period and once the longest wait in force or proposed, plus the clock
+skew and four seconds. The silence period counts twice because a silence can start a wait that
+gives the group a present admin, who then has to fall silent too. From there, with that admin the
+only member present and no other proposal under way, one further change takes at most the clock
+skew plus `wait`.
 
 ### What no longer holds, and what is not proved
 
@@ -560,7 +563,10 @@ further change takes at most the clock skew plus `wait`.
 - Who is an admin is judged when the action arrives, after what was due by then has happened.
 - A member with a removal of them open is not promised anything by the first theorem: that removal
   can pass while they act.
-- Approvers may fall silent between the last recorded action and a deadline; the deadline stands.
+- A wait that has started stands until an action judges it: its approvers may fall silent before
+  the deadline, and it still takes effect.
+- A wait can start with nobody acting. The time to object runs from its start, not from the next
+  time an admin looks at the group.
 - That the Haskell server and the PureScript client follow the model is checked by tests, not proved.
 
 ## Tests

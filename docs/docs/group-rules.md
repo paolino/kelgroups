@@ -42,9 +42,13 @@ Every action carries the time it was signed, in seconds. The server accepts it
 only if it is not before the group's last action, not after the server's clock,
 and at most 300 seconds old.
 
-The group is computed only when an action is recorded. Before the action counts,
-every silence and every deadline that fell up to its time is applied, in order,
-silence first when both fall at once. Nothing is decided while nobody acts.
+Time passes in a group whether or not anybody acts. Every silence and every
+deadline is applied at its instant, in order, silence first when both fall at
+once, and each of them starts the wait of any proposal it lets pass. An action
+is judged after all that fell due up to its time. Whoever reads the group
+between actions runs it forward the same way and finds the same members, the
+same deadlines and the same decisions; they are written down with the next
+action.
 
 ## Present and silent
 
@@ -122,8 +126,10 @@ The admins counted below are those with a say.
 
 - With the approvals of a majority of **all** admins, the change takes effect at
   once.
-- With the approvals of a majority of the admins **present**, it waits. Its
-  deadline is the action's time plus 300 seconds plus `wait`.
+- With the approvals of a majority of the admins **present**, it waits. The wait
+  starts at the first instant the proposal has that majority: an action, or a
+  silence or deadline between actions, such as another admin falling silent. Its
+  deadline is that instant plus 300 seconds plus `wait`.
 - The deadline is fixed when the wait starts. If a later action finds that the
   majority of those present is gone, the wait is cancelled.
 
