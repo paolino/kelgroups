@@ -4,7 +4,8 @@ Description : What a server keeps of identities that are in no group
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-Strangers fill the room there is for them, and only that.
+Strangers fill the room there is for them, and only that; who was
+removed adds only so much more to their own history.
 -}
 module WaitingSpec (spec) where
 
@@ -41,7 +42,7 @@ import MemberKelFixtures
     , startIn
     )
 import MemberKelStoreSpec (dumpTables, withDb)
-import Test.Hspec (Spec, describe, it, shouldBe, shouldReturn)
+import Test.Hspec (Spec, describe, it, shouldReturn)
 import Test.QuickCheck (generate)
 
 data Bench = Bench
@@ -53,9 +54,11 @@ data Bench = Bench
     , bAlice :: Chain
     }
 
--- | Room for three events for a group and two elsewhere, for ten seconds.
+{- | Room for three events for a group and two elsewhere, for ten
+seconds, and two events more of who was removed.
+-}
 small :: Waiting
-small = Waiting 3 2 10
+small = Waiting 3 2 10 2
 
 -- | Alice's group on a server with little room, at time 1000.
 withGroup :: (Bench -> IO a) -> IO a
@@ -96,32 +99,40 @@ here b c = isJust <$> lookupMemberKel (bKels b) (chPrefix c)
 
 spec :: Spec
 spec = describe "identities that are in no group" $ do
-    it "are taken up to a number for each group, and stored no further" $
+    it
+        "are kept up to a number for each group, the longest waiting giving way" $
         withGroup $ \b -> do
             js <- joiners (bGroup b) 4
             forM_ (take 3 js) $ \j -> host (bKels b) j `shouldReturn` Nothing
-            before <- withConnection (bPath b) dumpTables
-            host (bKels b) (js !! 3) `shouldReturn` Just TooManyWaiting
-            withConnection (bPath b) dumpTables `shouldReturn` before
+            host (bKels b) (js !! 3) `shouldReturn` Nothing
+            mapM (here b) js `shouldReturn` [False, True, True, True]
+            rowsOf b (js !! 0) `shouldReturn` 0
+            -- Who gave way comes again, and the next one gives way
+            host (bKels b) (js !! 0) `shouldReturn` Nothing
+            mapM (here b) js `shouldReturn` [True, False, True, True]
 
     it "cannot use the room of a group for another, nor grow by rotations" $
         withGroup $ \b -> do
             fs <- founders 2
             nowhere <- joiners (chPrefix (fs !! 1)) 1
-            forM_ (nowhere <> take 1 fs) $ \j ->
+            js <- joiners (bGroup b) 3
+            forM_ (js <> nowhere <> take 1 fs) $ \j ->
                 host (bKels b) j `shouldReturn` Nothing
-            host (bKels b) (fs !! 1) `shouldReturn` Just TooManyWaiting
+            host (bKels b) (fs !! 1) `shouldReturn` Nothing
+            mapM (here b) (nowhere <> fs) `shouldReturn` [False, True, True]
+            mapM (here b) js `shouldReturn` [True, True, True]
+            -- A rotation takes nobody's place
             keys <- generate genKeySet
+            before <- withConnection (bPath b) dumpTables
             submit (bKels b) (fst (rotateChain keys (fs !! 0)))
                 `shouldReturn` Just TooManyWaiting
-            js <- joiners (bGroup b) 1
-            forM_ js $ \j -> host (bKels b) j `shouldReturn` Nothing
+            withConnection (bPath b) dumpTables `shouldReturn` before
 
     it "never take the room of members, who go on replacing their keys" $
         withGroup $ \b -> do
-            js <- joiners (bGroup b) 4
+            js <- joiners (bGroup b) 5
             forM_ (take 3 js) $ \j -> host (bKels b) j `shouldReturn` Nothing
-            -- Added, one of them no longer waits, and leaves room
+            -- Added, the longest waiting no longer waits, and leaves room
             let (add, alice) =
                     says
                         (Just (bGroup b, bHead b))
@@ -129,14 +140,54 @@ spec = describe "identities that are in no group" $ do
                         (bAlice b)
             Right _ <- admitAction (bKels b) add
             host (bKels b) (js !! 3) `shouldReturn` Nothing
+            mapM (here b) (take 4 js) `shouldReturn` [True, True, True, True]
+            host (bKels b) (js !! 4) `shouldReturn` Nothing
+            mapM (here b) js `shouldReturn` [True, False, True, True, True]
             forM_ [alice, js !! 0] $ \c -> do
                 keys <- generate genKeySet
                 submit (bKels b) (fst (rotateChain keys c))
                     `shouldReturn` Nothing
 
+    it "of who was removed add only so much more, until added again" $
+        withGroup $ \b -> do
+            j <- head' <$> joiners (bGroup b) 1
+            host (bKels b) j `shouldReturn` Nothing
+            let at d = Just (bGroup b, d)
+                (add, alice) = says (at (bHead b)) (Add (chPrefix j)) (bAlice b)
+            Right added <- admitAction (bKels b) add
+            -- What a member adds is not counted
+            member <- rotations b 3 j
+            let (leave, gone) = says (at (admittedHead added)) Leave member
+            Right left <- admitAction (bKels b) leave
+            former <- rotations b 2 gone
+            keys <- generate genKeySet
+            let third = fst (rotateChain keys former)
+            before <- withConnection (bPath b) dumpTables
+            submit (bKels b) third `shouldReturn` Just TooManyAfterRemoval
+            withConnection (bPath b) dumpTables `shouldReturn` before
+            -- The same after a restart
+            again <-
+                openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
+            submit again third `shouldReturn` Just TooManyAfterRemoval
+            closeMemberKels again
+            -- Members go on as before
+            alice' <- rotations b 4 alice
+            -- Added again, the count starts over at the next removal
+            let (readd, _) =
+                    says (at (admittedHead left)) (Add (chPrefix j)) alice'
+            Right readded <- admitAction (bKels b) readd
+            back <- rotations b 3 former
+            let (leaveAgain, goneAgain) =
+                    says (at (admittedHead readded)) Leave back
+            Right _ <- admitAction (bKels b) leaveAgain
+            last' <- rotations b 2 goneAgain
+            keys' <- generate genKeySet
+            submit (bKels b) (fst (rotateChain keys' last'))
+                `shouldReturn` Just TooManyAfterRemoval
+
     it "are forgotten after some time" $
         withGroup $ \b -> do
-            js <- joiners (bGroup b) 5
+            js <- joiners (bGroup b) 4
             forM_ (take 2 js) $ \j -> host (bKels b) j `shouldReturn` Nothing
             let (add, _) =
                     says
@@ -144,27 +195,19 @@ spec = describe "identities that are in no group" $ do
                         (Add (chPrefix (js !! 0)))
                         (bAlice b)
             Right _ <- admitAction (bKels b) add
-            modifyIORef' (bClock b) (+ 8)
-            forM_ (take 2 (drop 2 js)) $ \j ->
-                host (bKels b) j `shouldReturn` Nothing
-            modifyIORef' (bClock b) (+ 2)
-            host (bKels b) (js !! 4) `shouldReturn` Just TooManyWaiting
+            modifyIORef' (bClock b) (+ 10)
+            host (bKels b) (js !! 2) `shouldReturn` Nothing
+            here b (js !! 1) `shouldReturn` True
             modifyIORef' (bClock b) (+ 1)
-            host (bKels b) (js !! 4) `shouldReturn` Nothing
+            host (bKels b) (js !! 3) `shouldReturn` Nothing
             -- Not who was added as long ago, nor who came later
-            mapM (here b) js `shouldReturn` [True, False, True, True, True]
-            withConnection (bPath b) $ \c -> do
-                rows <-
-                    query
-                        c
-                        "SELECT count(*) FROM member_kel_events WHERE prefix = ?"
-                        (Only (chPrefix (js !! 1)))
-                rows `shouldBe` [Only (0 :: Int)]
-            -- The same after a restart, and there is room again for them
+            mapM (here b) js `shouldReturn` [True, False, True, True]
+            rowsOf b (js !! 1) `shouldReturn` 0
+            -- The same after a restart
             again <-
                 openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
             mapM (fmap isJust . lookupMemberKel again . chPrefix) js
-                `shouldReturn` [True, False, True, True, True]
+                `shouldReturn` [True, False, True, True]
             modifyIORef' (bClock b) (+ 100)
             host again (js !! 1) `shouldReturn` Nothing
             closeMemberKels again
@@ -217,19 +260,32 @@ spec = describe "identities that are in no group" $ do
         withDb $ \path -> do
             clock <- newIORef 1000
             kels <-
-                openMemberKelsWith (Waiting 2 9 10) noApp (readIORef clock) path
+                openMemberKelsWith (Waiting 2 9 10 2) noApp (readIORef clock) path
             alice <- head' <$> founders 1
             js <- joiners (chPrefix alice) 4
             forM_ (alice : take 3 js) $ \c -> host kels c `shouldReturn` Nothing
             let (g, _) =
                     says Nothing (Genesis (Config 1000 600 (MoreThan 1 2) 1)) alice
             isRight <$> admitAction kels g `shouldReturn` True
-            -- One too many came before the group: they stay, no more is taken
-            host kels (js !! 3) `shouldReturn` Just TooManyWaiting
-            modifyIORef' clock (+ 11)
+            -- One too many came before the group: they stay until the next
+            -- one comes, who takes the place of the two longest waiting
             host kels (js !! 3) `shouldReturn` Nothing
             mapM (fmap isJust . lookupMemberKel kels . chPrefix) js
-                `shouldReturn` [False, False, False, True]
+                `shouldReturn` [False, False, True, True]
             closeMemberKels kels
   where
     head' = (!! 0)
+    rowsOf b c = withConnection (bPath b) $ \conn -> do
+        rows <-
+            query
+                conn
+                "SELECT count(*) FROM member_kel_events WHERE prefix = ?"
+                (Only (chPrefix c))
+        pure (sum (map fromOnly rows) :: Int)
+    rotations b n c
+        | n == (0 :: Int) = pure c
+        | otherwise = do
+            keys <- generate genKeySet
+            let (se, c') = rotateChain keys c
+            submit (bKels b) se `shouldReturn` Nothing
+            rotations b (n - 1) c'

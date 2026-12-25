@@ -138,7 +138,9 @@ withOpened path act =
 memberTable :: FilePath -> IO Text
 memberTable path =
     withKels path $ \_ ->
-        withConnection path tableNames >>= \ts -> case filter (`notElem` ["group_since", "waiting_since"]) ts of
+        withConnection path tableNames >>= \ts -> case filter
+            (`notElem` ["group_since", "removed_history", "waiting_since"])
+            ts of
             [t] -> pure t
             _ -> error ("expected one member KEL table, got " <> show ts)
 
@@ -583,6 +585,7 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                 fresh
                     `shouldBe` [ ("group_since", [])
                                , ("member_kel_events", [])
+                               , ("removed_history", [])
                                , ("waiting_since", [])
                                ]
                 withDb $ \old -> do
@@ -591,7 +594,13 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                     opened <- withKels old $ \_ -> withConnection old dumpTables
                     after <- withConnection old dumpTables
                     filter
-                        ( (`notElem` ["group_since", "member_kel_events", "waiting_since"])
+                        ( ( `notElem`
+                                [ "group_since"
+                                , "member_kel_events"
+                                , "removed_history"
+                                , "waiting_since"
+                                ]
+                          )
                             . fst
                         )
                         opened

@@ -9,6 +9,10 @@ by majority, and when admins stop answering, those present can still decide afte
 server holds no key: every action is signed by a member. The rules follow the Lean 4 model in
 `lean/KelGroups/Sovereign`.
 
+What a group's members write can be locked with a key that only they have: the server
+sees who is a member and who signed when, not what was written. See
+[Groups only their members can read](locked-groups.md).
+
 ## Who this is for
 
 | You are | You want | Start with |

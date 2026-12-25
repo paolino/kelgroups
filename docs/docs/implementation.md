@@ -85,12 +85,15 @@ a next-key commitment. A rotation changes no group state. Beside the KERI rule i
 the identity's group has [moved](moving-a-group.md) away, or when the identity was never in a
 group and there is no room for it or it has waited too long.
 
-**Identities in no group.** `publicWaiting` takes no more events of those who wait for one group
-that is here once they hold 200, nor of all others once they hold 2000. Those who came before
-their group was founded may make it more than 200. After 30 days an identity that never joined
-counts as gone when an inception or a rotation is decided, so its own rotation is answered
-`unhosted`; it is deleted when the next one is accepted. `openMemberKelsWith` takes other limits.
-Who is or was in a group is not limited. See
+**Identities in no group.** `publicWaiting` keeps 200 events of those who wait for one group
+that is here, and 2000 of all others. When that room is full an inception takes it from who has
+waited there longest, whose history is deleted; a rotation by one who waits is refused. Who was
+deleted sends the same inception again. Those who came before their group was founded may make it
+more than 200, until the next one comes. After 30 days an identity that never joined counts as
+gone when an inception or a rotation is decided, so its own rotation is answered `unhosted`; it is
+deleted when the next one is accepted. A member is not limited. One removed from the group adds at
+most 100 events to their own history, until added again. `openMemberKelsWith` takes other limits.
+See
 [Security design](security-design.md#signing-in-to-read).
 
 ```haskell
@@ -133,8 +136,10 @@ a next-key commitment.
 `KelGroups.Kel.Store` opens the database file itself and keeps three tables: `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
-server the address its admins had last moved it to; and `waiting_since`, when an identity that
-may still be forgotten arrived. It neither reads nor drops any other table the file holds. A
+server the address its admins had last moved it to; `waiting_since`, when an identity that
+may still be forgotten arrived; and `removed_history`, how long the history of one removed from
+a group was at their first rotation after that. It neither reads nor drops any other table the
+file holds. A
 submission is decided under an append lock: a refusal writes nothing; an acceptance is one
 transaction, which also forgets who has waited too long, and memory is updated after it commits.
 Opening the database replays every stored KEL through the rule and refuses to open on a violation.
@@ -179,7 +184,8 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |
 | rotation of an identity made for a group that has moved; the detail is the new address | 410 | `movedAway` |
-| no room for one more event of an identity that was never in a group | 429 | `tooManyWaiting` |
+| no room for a rotation by an identity that was never in a group | 429 | `tooManyWaiting` |
+| rotation by one removed from the group who has added all they may | 409 | `tooManyAfterRemoval` |
 | inception of a hosted prefix; `p`/`s` not the tip's successor | 409 | `alreadyHosted`, `notTipSuccessor` |
 
 Refusal bodies are `{"error": <class>, "detail": <text>}`.

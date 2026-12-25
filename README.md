@@ -6,6 +6,10 @@ event in the signer's own KEL, and a group's chain is the `prev` links
 between its actions. The group never stalls: what silent admins would block
 can be decided by those present after a wait. The rules follow a Lean 4 model.
 
+What a group's members write can be locked with a key that only they have: the
+server sees who is a member and who signed when, not what was written
+([groups only their members can read](https://paolino.github.io/kelgroups/locked-groups/)).
+
 ## Features
 
 - **Member KELs** — inception and rotation with mandatory pre-rotation,

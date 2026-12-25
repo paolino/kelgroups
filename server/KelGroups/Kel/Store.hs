@@ -10,7 +10,7 @@ The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
 store opens and closes itself; it creates only that table and
 neither reads nor drops any other table the file holds, but
-@group_since@: prefix, sequence
+@group_since@, @waiting_since@ and @removed_history@: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
 rows of those KELs; the group chains, their groups and the state of
@@ -37,9 +37,10 @@ an earlier version did not keep since when an identity waits.
 
 Anybody can make identities and have them hosted, so what is kept of
 those in no group is limited ('Waiting'): they are forgotten after some
-time, when the next event comes, and over a number of events no more is taken. Members do not
-notice: their identities, and those of who was ever in a group, are kept
-and take rotations as before.
+time, when the next event comes, and over a number of events the one
+who has waited longest gives way to a newcomer. Who was removed from a
+group adds only so many events to their own history. Members do not
+notice: their identities are kept and take rotations as before.
 -}
 module KelGroups.Kel.Store
     ( MemberKels
@@ -78,6 +79,7 @@ import Data.Function (on)
 import Data.List (groupBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -103,16 +105,21 @@ import KelGroups.Copy
     , startGroup
     )
 import KelGroups.Group
-    ( Admission (..)
+    ( Action (..)
+    , Admission (..)
     , Admitted (..)
     , Chain
-    , Group
     , GroupIndex
+    , Group (groupRoster)
     , GroupRefusal (..)
     , Hosted (..)
+    , Payload (..)
+    , Roster (..)
     , admit
+    , advance
     , chainGroup
     , chainPeople
+    , decodeAction
     , groupIndex
     , movedAway
     , rebuildChains
@@ -183,15 +190,22 @@ data Waiting = Waiting
     -}
     , waitingSeconds :: Integer
     -- ^ After this long an identity is forgotten
+    , waitingAfterRemoval :: Int
+    {- ^ Events one removed from a group may still add to their own
+    history
+    -}
     }
 
--- | 200 events for each group, 2000 for all others, 30 days.
+{- | 200 events for each group, 2000 for all others, 30 days, and 100
+events of one removed.
+-}
 publicWaiting :: Waiting
 publicWaiting =
     Waiting
         { waitingForGroup = 200
         , waitingElsewhere = 2000
         , waitingSeconds = 30 * 24 * 60 * 60
+        , waitingAfterRemoval = 100
         }
 
 -- | The same, with other limits.
@@ -218,6 +232,12 @@ openMemberKelsWith waiting rules clock path =
             "CREATE TABLE IF NOT EXISTS group_since \
             \( group_id TEXT PRIMARY KEY \
             \, address TEXT NOT NULL \
+            \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS removed_history \
+            \( prefix TEXT PRIMARY KEY \
+            \, events INTEGER NOT NULL \
             \)"
         execute_
             conn
@@ -295,9 +315,10 @@ closeMemberKels MemberKels{mksConn} = close mksConn
 {- | Submit an inception (hosted iff its prefix is not) or a
 rotation (appended iff its prefix is hosted); any other event is
 refused, and so is a rotation of an identity whose group is no longer
-here. A refusal stores nothing. No chain changes. An identity that is
-in no group finds room only within 'Waiting', and those who have waited too
-long are forgotten.
+here. A refusal stores nothing. No chain changes. A newcomer to a full
+'Waiting' room takes the place of who has waited there longest, and
+those who have waited too long are forgotten. Who was removed from a
+group adds only so much more.
 -}
 submitMemberEvent
     :: MemberKels s
@@ -317,23 +338,67 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                 Map.keysSet
                     (Map.filter (waits before) (hostedKels before `Map.restrictKeys` old))
             hosted = before{hostedKels = hostedKels before `Map.withoutKeys` gone}
+            -- Store it, forgetting who is too old and who gives way
+            accept kel gives more = do
+                let others =
+                        hostedKels hosted `Map.withoutKeys` Set.fromList gives
+                    state =
+                        hosted{hostedKels = Map.insert (kelPrefix kel) kel others}
+                    also conn = do
+                        forM_ (Set.toList gone <> gives) $ forget conn
+                        forM_ old $
+                            execute conn "DELETE FROM waiting_since WHERE prefix = ?" . Only
+                        when (isInception (event se)) $
+                            arrived conn now (kelPrefix kel)
+                        more conn
+                commitWith also kels se (state, apps)
+                pure (Right kel)
+            plainly kel gives = accept kel gives (const (pure ()))
         case decide hosted se of
             Left r -> pure (Left r)
-            Right kel
-                | hasRoom mksWaiting hosted kel -> do
-                    let state =
-                            hosted
-                                { hostedKels = Map.insert (kelPrefix kel) kel (hostedKels hosted)
-                                }
-                    commitWith (times now kel gone old) kels se (state, apps)
-                    pure (Right kel)
-                | otherwise -> pure (Left TooManyWaiting)
+            Right kel -> case groupOfPerson hosted kel of
+                Nothing -> do
+                    order <-
+                        map fromOnly
+                            <$> query_
+                                mksConn
+                                "SELECT prefix FROM waiting_since ORDER BY time, rowid"
+                    let longest = mapMaybe (`Map.lookup` hostedKels hosted) order
+                        newcomer = isInception (event se)
+                    case roomFor mksWaiting hosted longest newcomer kel of
+                        Just gives -> plainly kel gives
+                        Nothing -> pure (Left TooManyWaiting)
+                Just group
+                    | kelPrefix kel `elem` memberNow now group ->
+                        plainly kel []
+                    | otherwise -> do
+                        kept <-
+                            query
+                                mksConn
+                                "SELECT events FROM removed_history WHERE prefix = ?"
+                                (Only (kelPrefix kel))
+                        -- The first rotation after the removal says how long
+                        -- the history was then
+                        let held = length (kelEvents kel)
+                            atRemoval = maybe (held - 1) fromOnly (listToMaybe kept)
+                        if held - atRemoval > waitingAfterRemoval mksWaiting
+                            then pure (Left TooManyAfterRemoval)
+                            else accept kel [] $ \conn ->
+                                execute
+                                    conn
+                                    "INSERT OR IGNORE INTO removed_history \
+                                    \(prefix, events) VALUES (?, ?)"
+                                    (kelPrefix kel, atRemoval)
   where
-    times now kel gone old conn = do
-        forM_ gone $ forget conn
-        forM_ old $
-            execute conn "DELETE FROM waiting_since WHERE prefix = ?" . Only
-        when (isInception (event se)) $ arrived conn now (kelPrefix kel)
+    memberNow now = members . groupRoster . fst . advance now
+
+-- | The group of an identity, if it is or was in it.
+groupOfPerson :: Hosted -> MemberKel -> Maybe Group
+groupOfPerson Hosted{hostedChains} kel = do
+    chain <- Map.lookup (kelHome kel) hostedChains
+    if Set.member (kelPrefix kel) (chainPeople chain)
+        then Just (chainGroup chain)
+        else Nothing
 
 -- | Since when an identity waits.
 arrived :: Connection -> Integer -> Text -> IO ()
@@ -343,6 +408,11 @@ arrived conn now pfx =
         "INSERT OR REPLACE INTO waiting_since (prefix, time) VALUES (?, ?)"
         (pfx, now)
 
+-- | Start over the count of what one removed has added.
+counted :: Connection -> Text -> IO ()
+counted conn =
+    execute conn "DELETE FROM removed_history WHERE prefix = ?" . Only
+
 -- | Delete the history of an identity.
 forget :: Connection -> Text -> IO ()
 forget conn pfx = do
@@ -351,6 +421,7 @@ forget conn pfx = do
         "DELETE FROM member_kel_events WHERE prefix = ?"
         (Only pfx)
     execute conn "DELETE FROM waiting_since WHERE prefix = ?" (Only pfx)
+    counted conn pfx
 
 -- | Whether an identity never was in its group, if there is one here.
 waits :: Hosted -> MemberKel -> Bool
@@ -367,28 +438,49 @@ isInception = \case
     Inception{} -> True
     _ -> False
 
-{- | Whether there is room for one event more of this identity. There
-always is for who is or was in a group.
+{- | Who gives way so that there is room for one event more of this
+identity, which never was in a group; 'Nothing' if there is none. A
+newcomer takes the place of those who have waited longest in the same
+room; who is there already takes nobody's.
 -}
-hasRoom :: Waiting -> Hosted -> MemberKel -> Bool
-hasRoom Waiting{waitingForGroup, waitingElsewhere} hosted kel =
-    case Map.lookup (kelHome kel) (hostedChains hosted) of
+roomFor
+    :: Waiting
+    -> Hosted
+    -> [MemberKel]
+    -- ^ Those who wait, the longest first
+    -> Bool
+    -- ^ Whether this identity is new here
+    -> MemberKel
+    -> Maybe [Text]
+roomFor Waiting{waitingForGroup, waitingElsewhere} hosted longest newcomer kel
+    | over <= 0 = Just []
+    | newcomer = givingWay over (filter inRoom longest)
+    | otherwise = Nothing
+  where
+    chains = hostedChains hosted
+    (limit, inRoom) = case Map.lookup (kelHome kel) chains of
         Just chain ->
             let people = chainPeople chain
-                waiting k =
+            in  ( waitingForGroup
+                , \k ->
                     kelHome k == kelHome kel && Set.notMember (kelPrefix k) people
-            in  Set.member (kelPrefix kel) people
-                    || events waiting < waitingForGroup
+                )
         Nothing ->
-            events (\k -> Map.notMember (kelHome k) (hostedChains hosted))
-                < waitingElsewhere
-  where
-    events which =
-        sum
-            [ length (kelEvents k)
-            | k <- Map.elems (hostedKels hosted)
-            , which k
-            ]
+            (waitingElsewhere, \k -> Map.notMember (kelHome k) chains)
+    over =
+        1 - limit
+            + sum
+                [ length (kelEvents k)
+                | k <- Map.elems (hostedKels hosted)
+                , inRoom k
+                ]
+    givingWay need waiting
+        | need <= (0 :: Int) = Just []
+        | otherwise = case waiting of
+            [] -> Nothing
+            k : more ->
+                (kelPrefix k :)
+                    <$> givingWay (need - length (kelEvents k)) more
 
 {- | Admit a group action at the current time: appended to its signer's
 KEL and to its group's chain, or refused with nothing stored. The
@@ -412,9 +504,15 @@ admitAction
                     case judged hosted apps now of
                         Left r -> pure (Left r)
                         Right (state, answered) -> do
-                            commit kels se state
+                            commitWith addedAgain kels se state
                             pure (Right answered)
       where
+        -- Who is added again adds to their history as any member does
+        addedAgain conn =
+            forM_ (decodeAction se) $ \a ->
+                case payload a of
+                    Add x -> counted conn x
+                    _ -> pure ()
         judged hosted apps now = do
             Admitted
                 { admittedState
@@ -455,6 +553,7 @@ startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how co
                     uninterruptibleMask_ $ do
                         withImmediateTransaction mksConn $ do
                             forM_ startedDrops (forget mksConn)
+                            forM_ (chainPeople startedChain) (counted mksConn)
                             forM_ startedAdds (insertEvent mksConn)
                             execute
                                 mksConn
@@ -526,14 +625,10 @@ lookupApplication MemberKels{mksState} g = do
     let group = chainGroup <$> Map.lookup g hostedChains
     pure $ (,) <$> group <*> Map.lookup g apps
 
-{- | Store an accepted event and publish the state it leads to.
-Called under the lock with a state decided from the published one.
+{- | Store an accepted event, and whatever else goes with it, and
+publish the state it leads to. Called under the lock with a state
+decided from the published one.
 -}
-commit
-    :: MemberKels s -> SignedEvent -> (Hosted, Map Text s) -> IO ()
-commit = commitWith (const (pure ()))
-
--- | The same, with something else to store in the same transaction.
 commitWith
     :: (Connection -> IO ())
     -> MemberKels s

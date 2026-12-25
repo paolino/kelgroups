@@ -690,6 +690,7 @@ removedSpec = do
             fresh
                 `shouldBe` [ ("group_since", [])
                            , ("member_kel_events", [])
+                           , ("removed_history", [])
                            , ("waiting_since", [])
                            ]
             withDb $ \db -> do
@@ -701,7 +702,13 @@ removedSpec = do
                 after <- withConnection db dumpTables
                 served `shouldBe` 200
                 filter
-                    ( (`notElem` ["group_since", "member_kel_events", "waiting_since"])
+                    ( ( `notElem`
+                            [ "group_since"
+                            , "member_kel_events"
+                            , "removed_history"
+                            , "waiting_since"
+                            ]
+                      )
                         . fst
                     )
                     after

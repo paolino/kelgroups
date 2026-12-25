@@ -175,9 +175,10 @@ flowchart TD
 ## Identity
 
 - **Rotations live only in member KELs.** The server admits a rotation on KERI
-  validity alone, unless the identity's group has moved to another server, or the
-  identity was never in a group and the server has no room for it or has kept it
-  waiting too long; it has no position in the group chain. An action signed before
+  validity alone, unless the identity's group has moved to another server, the
+  identity was never in a group and the server has no room for the rotation or has
+  kept it waiting too long, or it was removed from the group and has added all it
+  may; it has no position in the group chain. An action signed before
   a rotation and still in flight is stale, because its `p` is no longer the
   member's tip: it is refused, and the member signs it again.
 - **Pre-rotation is mandatory.** Every inception and rotation commits to the
@@ -378,14 +379,22 @@ lasts can push out a challenge before it is answered.
 
 Anybody can make identities, and a server keeps them before anybody adds them to
 a group. It keeps at most 200 events of identities that wait to be added to one
-group, and 2000 of all others that are in none; over that it answers
-`tooManyWaiting`. Those who have waited for more than 30 days count as gone when
-the next identity event is decided, their own rotation included (`unhosted`),
-and are deleted when one is accepted. Who is or was in a group is never counted
-nor forgotten. Those who came before their group was founded count among its 200 from
-then on: they may be more, and no others are taken until there is room. A copy of a
-group brings only who is or was in it. While somebody keeps the room of a group
-full, nobody new can present themselves to that group; its members notice nothing.
+group, and 2000 of all others that are in none. A new identity that finds the room
+full takes the place of the one that has waited there longest, whose history is
+deleted; whoever holds that first event, the identity itself or the admin it asked,
+can send it again. A rotation that finds no room is answered `tooManyWaiting`.
+Those who have waited for more than 30 days count as gone when the next identity
+event is decided, their own rotation included (`unhosted`), and are deleted when
+one is accepted. Who is or was in a group is never counted among them nor
+forgotten. Those who came before their group was founded count among its 200 from
+then on. A copy of a group brings only who is or was in it. Somebody who keeps
+filling the room of a group can push a newcomer out before the admin adds them;
+the admin's program then sends the newcomer's first event again. Its members
+notice nothing.
+
+One who was removed from a group can still rotate their own keys: the server
+takes 100 more events from them and then answers `tooManyAfterRemoval`, until
+they are added again. A member's history is not limited.
 
 **What this does not protect.** Whoever runs the server reads everything.
 Whatever a member has read, they keep. Without TLS, a session can be taken from
