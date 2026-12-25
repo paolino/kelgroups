@@ -109,8 +109,8 @@ import KelGroups.Group
     , Admission (..)
     , Admitted (..)
     , Chain
-    , GroupIndex
     , Group (groupRoster)
+    , GroupIndex
     , GroupRefusal (..)
     , Hosted (..)
     , Payload (..)
@@ -217,6 +217,9 @@ openMemberKelsWith
     -> IO (MemberKels s)
 openMemberKelsWith waiting rules clock path =
     bracketOnError (open path) close $ \conn -> do
+        -- Somebody may be reading the file while it is served, as who
+        -- copies it: a write waits for them instead of failing
+        execute_ conn "PRAGMA busy_timeout = 30000"
         execute_
             conn
             "CREATE TABLE IF NOT EXISTS member_kel_events \
@@ -468,7 +471,8 @@ roomFor Waiting{waitingForGroup, waitingElsewhere} hosted longest newcomer kel
         Nothing ->
             (waitingElsewhere, \k -> Map.notMember (kelHome k) chains)
     over =
-        1 - limit
+        1
+            - limit
             + sum
                 [ length (kelEvents k)
                 | k <- Map.elems (hostedKels hosted)
