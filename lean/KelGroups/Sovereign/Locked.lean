@@ -187,6 +187,140 @@ theorem newcomer_finds_all {as : Nat → Holder} :
       simp only [walk, if_neg this]
       exact ih hp.2 h
 
+/-! ### Somebody who was told wrong
+
+  Whoever writes the change of key that lets somebody in can leave out keys
+  that the others have. So nobody keeps to what they were told first: a member
+  gathers every key they can find, from each copy of theirs back from link to
+  link, and with these judges the whole history again from its start. -/
+
+/-- The key in this member's copy, whatever the rest of the change is. -/
+def mine (h : Holder) (e : Entry) : Option Key :=
+  e.change.bind fun c => (c.copies.lookup h).bind (L.openCopy h)
+
+/-- Every key a member finds, right or not. -/
+def gathered (as : Nat → Holder) : List Entry → List Held
+  | [] => []
+  | e :: past =>
+    (match mine L (as past.length) e with
+      | some k => walk L (e :: past) (past.length, k)
+      | none => []) ++ gathered as past
+
+/-- The keys in force of a history, judged from its start with those one has. -/
+def judged (found : List Held) : List Entry → List Held
+  | [] => []
+  | e :: past =>
+    match e.change.bind fun c => found.find? fun x =>
+        x.1 == past.length && brings L (judged found past).head? e.holders c x.2 with
+    | some x => x :: judged found past
+    | none => judged found past
+
+/-- Whoever has found all the keys the members have comes to the same: other
+    keys, found along with them, do no harm. -/
+theorem judged_same {as : Nat → Holder} {found : List Held} :
+    ∀ {hist : List Entry}, Present as hist → (∀ x ∈ trail L as hist, x ∈ found) →
+      judged L found hist = trail L as hist := by
+  intro hist
+  induction hist with
+  | nil => intros; rfl
+  | cons e past ih =>
+    intro hp hf
+    have sub : ∀ x ∈ trail L as past, x ∈ found := by
+      intro x hx
+      apply hf
+      simp only [trail]
+      split
+      · exact List.mem_cons_of_mem _ hx
+      · exact hx
+    have h := ih hp.2 sub
+    simp only [judged, h]
+    cases hc : e.change with
+    | none => simp [trail, hc]
+    | some c =>
+      simp only [Option.bind_some]
+      cases hx : found.find? fun x =>
+          x.1 == past.length && brings L (trail L as past).head? e.holders c x.2 with
+      | some x =>
+        obtain ⟨n, j⟩ := x
+        have hb := List.find?_some hx
+        simp only [Bool.and_eq_true, beq_iff_eq] at hb
+        obtain ⟨rfl, hb⟩ := hb
+        have ha := (accepts_iff L hp.1 j).mpr hb
+        simp only [trail, hc, Option.bind_some, ha]
+      | none =>
+        cases ha : accepts L (trail L as past).head? e.holders c (as past.length) with
+        | none => simp only [trail, hc, Option.bind_some, ha]
+        | some k =>
+          have hm : (past.length, k) ∈ found := by
+            apply hf
+            simp only [trail, hc, Option.bind_some, ha]
+            exact List.mem_cons_self ..
+          have := List.find?_eq_none.mp hx _ hm
+          simp [(accepts_iff L hp.1 k).mp ha] at this
+
+/-- Present at every entry since a point of the history. -/
+def Since (as : Nat → Holder) (early : Nat) : List Entry → Prop
+  | [] => True
+  | e :: since => as (early + since.length) ∈ e.holders ∧ Since as early since
+
+theorem mine_of_accepts {before : Option Held} {e : Entry} {c : Change} {h h' : Holder} {k : Key}
+    (hc : e.change = some c) (hm : h ∈ e.holders) (hm' : h' ∈ e.holders)
+    (ha : accepts L before e.holders c h = some k) : mine L h' e = some k := by
+  rw [same_verdict L hm hm'] at ha
+  simp only [mine, hc, Option.bind_some]
+  exact (Option.filter_eq_some_iff.mp ha).1
+
+/-- One right change of key with a copy for somebody, by anybody, and from then
+    on they have the keys of those who were there from the beginning, whatever
+    they were told before. -/
+theorem one_right_change {as bs : Nat → Holder} {e : Entry} {early : List Entry} {k : Key}
+    {older : List Held} (hk : trail L as (e :: early) = (early.length, k) :: older) :
+    ∀ {since : List Entry}, Present as (since ++ e :: early) →
+      Since bs early.length (since ++ [e]) →
+      judged L (gathered L bs (since ++ e :: early)) (since ++ e :: early)
+        = trail L as (since ++ e :: early) := by
+  intro since hp hb
+  refine judged_same L hp ?_
+  induction since with
+  | nil =>
+    intro x hx
+    simp only [List.nil_append] at hp hx ⊢
+    have ha : ∃ c, e.change = some c ∧
+        accepts L (trail L as early).head? e.holders c (as early.length) = some k := by
+      simp only [trail] at hk
+      split at hk
+      · rename_i j hj
+        obtain ⟨c, hc, ha⟩ := Option.bind_eq_some_iff.mp hj
+        obtain ⟨h1, _⟩ := List.cons.inj hk
+        obtain ⟨_, rfl⟩ := Prod.mk.inj h1
+        exact ⟨c, hc, ha⟩
+      · have := trail_before L as early (early.length, k) (by rw [hk]; exact List.mem_cons_self ..)
+        exact absurd this (Nat.lt_irrefl _)
+    obtain ⟨c, hc, ha⟩ := ha
+    have hm : mine L (bs early.length) e = some k :=
+      mine_of_accepts L hc hp.1 (by simpa [Since] using hb) ha
+    simp only [gathered, hm]
+    refine List.mem_append_left _ ?_
+    rw [newcomer_finds_all L hp hk, ← hk]
+    exact hx
+  | cons e' since ih =>
+    intro x hx
+    have rest := ih hp.2 hb.2
+    have hl : (since ++ e :: early).length = early.length + (since ++ [e]).length := by
+      simp only [List.length_append, List.length_cons, List.length_nil]; omega
+    simp only [List.cons_append, trail] at hx
+    simp only [List.cons_append, gathered]
+    split at hx
+    · rename_i j hj
+      obtain ⟨c, hc, ha⟩ := Option.bind_eq_some_iff.mp hj
+      rcases List.mem_cons.mp hx with rfl | hx
+      · have hm : mine L (bs (since ++ e :: early).length) e' = some j :=
+          mine_of_accepts L hc hp.1 (hl ▸ hb.1) ha
+        simp only [hm, walk, if_true]
+        exact List.mem_append_left _ (List.mem_cons_self ..)
+      · exact List.mem_append_right _ (rest x hx)
+    · exact List.mem_append_right _ (rest x hx)
+
 /-! ## Who cannot read -/
 
 /-- What a copy and a link do not tell to who has not the key for them. -/
@@ -297,10 +431,17 @@ def deceit : List Entry :=
 #guard trail toy (fun _ => anna) deceit == [(1, 2), (0, 1)]
 -- Nina, whom Bruno adds and to whom he gives his key, does, and nothing in what
 -- she can open tells her.
-#guard walk toy deceit (2, 3) == [(2, 3), (0, 1)]
--- The next change of key made by another member puts her right.
-#guard walk toy (⟨[anna, bruno, nina],
-    some (.make toy (some (1, 2)) [anna, bruno, nina] 4)⟩ :: deceit) (3, 4)
-  == [(3, 4), (1, 2), (0, 1)]
+def withNina : List Entry :=
+  ⟨[anna, bruno, nina], some (.make toy (some (0, 1)) [anna, bruno, nina] 3)⟩ :: deceit.tail
+def keysOf (h : Holder) (hist : List Entry) : List Held := judged toy (gathered toy (fun _ => h) hist) hist
+#guard keysOf anna withNina == [(1, 2), (0, 1)] && keysOf nina withNina == [(2, 3), (0, 1)]
+-- The next right change of key puts her right, for good.
+def righted : List Entry :=
+  ⟨[anna, bruno, nina], some (.make toy (some (1, 2)) [anna, bruno, nina] 4)⟩ :: withNina
+#guard keysOf nina righted == [(3, 4), (1, 2), (0, 1)] && keysOf anna righted == keysOf nina righted
+-- Told right by Anna, she is not misled by Bruno after.
+def misled : List Entry :=
+  ⟨[anna, bruno, nina], some (.make toy (some (0, 1)) [anna, bruno, nina] 5)⟩ :: righted
+#guard keysOf nina misled == keysOf anna righted
 
 end KelGroups.Sovereign.Locked

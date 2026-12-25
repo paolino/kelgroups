@@ -189,6 +189,12 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.Locked.newcomer_finds_all' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Locked.newcomer_finds_all
 
+/-- info: 'KelGroups.Sovereign.Locked.judged_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.judged_same
+
+/-- info: 'KelGroups.Sovereign.Locked.one_right_change' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.one_right_change
+
 /-- info: 'KelGroups.Sovereign.Locked.gone_find_nothing_new' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Locked.gone_find_nothing_new
 
