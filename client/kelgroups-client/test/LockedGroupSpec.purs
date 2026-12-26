@@ -21,7 +21,7 @@ import JS.BigInt as BigInt
 import KelGroups.Client.Group (GroupView, Payload(..), noLocking, replayGroup, signLocked, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), validateKel)
 import Test.Check (check, property)
-import Test.Fixtures (actionAnchor, addP, appP, approveP, configJ, configureM, digestOf, genKeys, genesisAnchorAt, interact, presentP, proposeP, pubKey, testTime)
+import Test.Fixtures (actionAnchor, addP, appP, approveP, configJ, configureM, digestOf, genKeys, genesisAnchorAt, interact, presentP, proposeP, pubKey, testKey, testTime)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen)
 import Test.World (Team, World, genTeam, ident, kels, rotateIn)
@@ -84,7 +84,7 @@ blank t = t.world { ids = map first t.world.ids, log = [], head = "" }
     Nothing -> i
 
 founded :: Team -> World
-founded t = signs t.a (genesisAnchorAt testTime) [ keyFrom Nothing [ copy (Tuple t.a (keyOf w t.a)) ] ] w
+founded t = signs t.a (genesisAnchorAt testKey testTime) [ keyFrom Nothing [ copy (Tuple t.a (keyOf w t.a)) ] ] w
   where
   w = blank t
 

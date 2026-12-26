@@ -21,7 +21,13 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Database.SQLite.Simple (withConnection)
-import GroupFixtures (actWith, genMemberOf, groupOf)
+import GroupFixtures
+    ( actWith
+    , genMemberOf
+    , groupOf
+    , openTestKels
+    , testKey
+    )
 import GroupStoreSpec (insertRow, memberTable)
 import KelGroups.App
     ( AppRefusal (..)
@@ -47,7 +53,6 @@ import KelGroups.Kel.Store
     , closeMemberKels
     , lookupApplication
     , lookupMemberKel
-    , openMemberKels
     , submitMemberEvent
     )
 import KelGroups.Replay
@@ -63,7 +68,7 @@ import MemberKelServerSpec (Srv (..), request)
 import MemberKelStoreSpec (dumpTables, withDb)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
-import ServerFixtures (testAccess)
+import ServerFixtures (testAccess, withoutSaid)
 import Test.Hspec
     ( Spec
     , describe
@@ -117,7 +122,7 @@ data Cast = Cast
 withBench :: (Bench -> Cast -> IO a) -> IO a
 withBench k = withDb $ \path -> do
     clock <- newIORef 1000
-    kels <- openMemberKels rules (readIORef clock) path
+    kels <- openTestKels rules (readIORef clock) path
     founder <- generate genRotChain
     cast <-
         Cast
@@ -154,7 +159,7 @@ id, its head, and the KELs after it.
 -}
 founded :: Bench -> Cast -> IO (Text, Text, Cast)
 founded b cast = do
-    let (g, a1) = signing 1000 Nothing (Genesis config) (alice cast)
+    let (g, a1) = signing 1000 Nothing (Genesis config testKey) (alice cast)
         gid = groupOf g
         (add, a2) =
             signing
@@ -191,11 +196,15 @@ spec = describe "server rules" $ do
             let at t =
                     fst $
                         signing t (Just (gid, hd)) Present (alice cast')
-            before <- withConnection (bPath b) dumpTables
+            -- but the time of the answer, which is signed
+            let stored =
+                    filter ((/= "last_answer") . fst)
+                        <$> withConnection (bPath b) dumpTables
+            before <- stored
             refusal b (at 999) >>= (`shouldBe` Just TimeBeforeLast)
             refusal b (at 1699) >>= (`shouldBe` Just TimeTooOld)
             refusal b (at 2001) >>= (`shouldBe` Just TimeAhead)
-            after <- withConnection (bPath b) dumpTables
+            after <- stored
             after `shouldBe` before
             refusal b (at 1700) >>= (`shouldBe` Nothing)
 
@@ -220,7 +229,7 @@ spec = describe "server rules" $ do
                                     encodeSignedEvent no
                             )
             fst answer `shouldBe` 422
-            snd answer
+            withoutSaid (snd answer)
                 `shouldBe` object
                     [ "error" .= ("unwelcome" :: Text)
                     , "detail" .= ("no is no" :: Text)
@@ -236,7 +245,7 @@ spec = describe "server rules" $ do
         withBench $ \b cast -> do
             (gid, _, _) <- founded b cast
             live <- lookupApplication (bKels b) gid
-            again <- openMemberKels rules (pure 1000000) (bPath b)
+            again <- openTestKels rules (pure 1000000) (bPath b)
             reopened <- lookupApplication again gid
             closeMemberKels again
             fmap snd reopened `shouldBe` fmap snd live
@@ -273,7 +282,7 @@ spec = describe "server rules" $ do
         "neither opens a database nor replays fetched KELs holding what the \
         \rules refuse:"
         $ do
-            let founds = Genesis config
+            let founds = Genesis config testKey
                 stored name word choose = it name $ withBench $ \b cast -> do
                     (gid, hd, cast') <- founded b cast
                     dave <- generate (genMemberOf (chPrefix (carol cast)))
@@ -315,7 +324,7 @@ spec = describe "server rules" $ do
             (gid, hd, cast') <- founded b cast
             -- a group of Carol's own, in KELs that are fetched too
             let (other, _) =
-                    signing 1000 Nothing (Genesis config) (carol cast')
+                    signing 1000 Nothing (Genesis config testKey) (carol cast')
             _ <- admitOk b other
             kels <- kelsOf b [alice cast', bob cast', carol cast']
             live <- lookupApplication (bKels b) gid
@@ -329,7 +338,7 @@ spec = describe "server rules" $ do
     opened :: AppRules s -> Bench -> IO (Either SomeException ())
     opened r b =
         try $
-            openMemberKels r (pure 1000) (bPath b)
+            openTestKels r (pure 1000) (bPath b)
                 >>= closeMemberKels
     shouldFailWith result word =
         either (Just . show) (const Nothing) result

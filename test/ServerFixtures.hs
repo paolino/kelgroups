@@ -27,6 +27,7 @@ module ServerFixtures
     , getAs
     , getSigned
     , storedKel
+    , withoutSaid
     ) where
 
 import Data.Aeson (Value (..), decode, encode, object, (.=))
@@ -112,6 +113,12 @@ requestWith srv headers method path body = do
         ( statusCode (HC.responseStatus resp)
         , fromMaybe Null (decode (HC.responseBody resp))
         )
+
+-- | An answer but for what the server signs of it.
+withoutSaid :: Value -> Value
+withoutSaid = \case
+    Object o -> Object (KM.delete "said" o)
+    v -> v
 
 -- | A request of nobody in particular.
 request

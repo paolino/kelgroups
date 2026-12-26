@@ -56,6 +56,8 @@ module KelGroups.Kel
     , currentKeys
     , everyKey
     , signedByCurrentKey
+    , signaturesMeet
+    , canonical
     ) where
 
 import Control.Monad (foldM, unless, when)

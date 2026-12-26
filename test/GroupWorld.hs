@@ -84,6 +84,7 @@ import GroupFixtures
     , genesisPayload
     , leavePayload
     , memberPayload
+    , testKey
     )
 import KelGroups.Address (Address)
 import KelGroups.Group
@@ -132,7 +133,7 @@ intentPayload = \case
     IRemove x -> memberPayload "remove" x
     IGrant x -> memberPayload "grant" x
     IRevoke x -> memberPayload "revoke" x
-    IMoveTo a -> encodePayload (Propose (MoveTo a))
+    IMoveTo a -> encodePayload (Propose (MoveTo a testKey))
     ILeave -> leavePayload
     IApprove i -> approvePayload i
     IApp d -> appPayload d
@@ -286,7 +287,8 @@ openOf g w =
         Revoke x -> IRevoke x
         Elect x -> IGrant x
         Configure _ -> error "openOf: no test configures"
-        MoveTo a -> IMoveTo a
+        MoveTo a _ -> IMoveTo a
+        Accept _ -> error "openOf: no test accepts a key"
 
 -- | A genesis by @s@ and the group id it founds.
 found :: Text -> World -> (Text, World)

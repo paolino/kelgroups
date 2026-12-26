@@ -213,5 +213,7 @@ silent, who came back and when the settings changed. It cannot refuse any of
 those. It judges only the actions that carry its own data, and an action it
 refuses is not stored.
 
-In the built-in vote state, the ballots of silent admins are not counted until
-they return.
+In the built-in vote state, a ballot cast keeps counting when whoever cast it
+goes silent. A silent admin who has not voted is not counted in the number a
+question needs. A permission asked of one admin waits while that admin is
+silent.

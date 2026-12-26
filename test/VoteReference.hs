@@ -4,8 +4,8 @@ Description : A second, independent transcription of the Lean vote machine
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-Written from @lean/KelGroups/Vote/{State,Validate,Fold}.lean@ on
-reactivegas master, with explicit recursion and none of the library's
+Written from @lean/GroupContract/Vote/{State,Validate,Fold}.lean@ of
+reactivegas, with explicit recursion and none of the library's
 list helpers, so that a reordering or a first-versus-all slip in the
 library shows up as a difference. The view is read only through
 'KelGroups.GroupView'.
@@ -83,17 +83,28 @@ len (_ : xs) = 1 + len xs
 refVerdict :: Threshold -> GroupView -> Question -> Verdict
 refVerdict th view q = case questionKind q of
     Collective ->
-        let required = toInteger (th (GV.adminCount view))
-        in  if len (questionAssents q) >= required
-                then Positive
+        let counted = GV.adminCount view + voted (GV.silentAdmins view)
+            required = toInteger (th counted)
+        in  if GV.adminCount view == 0 && len (GV.silentAdmins view) > 0
+                then Open
                 else
-                    if len (questionDissents q) >= required
-                        then Negative
-                        else Open
+                    if len (questionAssents q) >= required
+                        then Positive
+                        else
+                            if len (questionDissents q) >= required
+                                then Negative
+                                else Open
     Permission d
+        | has d (GV.silentAdmins view) -> Open
         | has d (questionAssents q) -> Positive
         | has d (questionDissents q) -> Negative
         | otherwise -> Open
+  where
+    voted [] = 0
+    voted (k : ks)
+        | has k (questionAssents q) || has k (questionDissents q) =
+            1 + voted ks
+        | otherwise = voted ks
 
 refCause :: GroupView -> Question -> Verdict -> ClosureCause
 refCause view q = \case
@@ -102,7 +113,7 @@ refCause view q = \case
     Open -> Tally
   where
     allIn [] = True
-    allIn (k : ks) = GV.isAdmin k view && allIn ks
+    allIn (k : ks) = GV.hasAdmin k view && allIn ks
 
 refValidate
     :: GroupView

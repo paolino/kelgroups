@@ -9,6 +9,7 @@ import KelGroups.Sovereign.Replay
 import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
+import KelGroups.Sovereign.Answers
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Reading
@@ -255,5 +256,29 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.TwoLocks.gone' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms TwoLocks.gone
+
+/-- info: 'KelGroups.Sovereign.said_stays' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms said_stays
+
+/-- info: 'KelGroups.Sovereign.honest_never_clashes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms honest_never_clashes
+
+/-- info: 'KelGroups.Sovereign.recorded_is_kept' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms recorded_is_kept
+
+/-- info: 'KelGroups.Sovereign.refusal_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms refusal_checked
+
+/-- info: 'KelGroups.Sovereign.refused_by_the_rules' depends on axioms: [propext] -/
+#guard_msgs in #print axioms refused_by_the_rules
+
+/-- info: 'KelGroups.Sovereign.founded_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms founded_with
+
+/-- info: 'KelGroups.Sovereign.clash_is_proof' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms clash_is_proof
+
+/-- info: 'KelGroups.Sovereign.accepted_by_vote' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms accepted_by_vote
 
 end KelGroups.Sovereign

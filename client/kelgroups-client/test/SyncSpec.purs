@@ -193,7 +193,7 @@ checks =
                   ix <- indexCalls calls
                   pure $ Tuple (show status <> " " <> err)
                     ( Tuple r (Tuple (Array.length ps) ix)
-                        === Tuple (Right (Refused { status, error: err })) (Tuple 1 0)
+                        === Tuple (Right (Refused { status, error: err, said: Nothing })) (Tuple 1 0)
                     )
               in
                 traverse refusing

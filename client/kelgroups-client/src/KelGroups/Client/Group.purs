@@ -59,6 +59,8 @@ module KelGroups.Client.Group
   , encodeAnchor
   , replayGroup
   , closedFor
+  , Word(..)
+  , wordOf
   , signAction
   , signLocked
   ) where
@@ -127,6 +129,8 @@ import KelGroups.Client.Kel
   , kelSn
   , kelTip
   )
+import KelGroups.Client.Said (Answer(..), Said, contradicts, holds)
+import KelGroups.Client.ServerKey (serverKey, serverKeyText)
 import Keri.Cesr.DerivationCode (DerivationCode(..))
 import Keri.Cesr.Encode as Cesr
 import Keri.Event (Event(..))
@@ -203,6 +207,40 @@ closedFor to (GroupView v) = case v.state.place of
   Just a | addressText a == to -> Just (GroupView v { movedTo = Just a })
   _ -> Nothing
 
+-- | What a server's signed answer is worth beside the group it showed.
+data Word
+  -- | nothing signed, or not by the key it names, or about another group
+  = Unsigned
+  -- | signed by another key than the one the group accepts
+  | OtherKey Said
+  -- | signed by the accepted key, and the history shown denies it
+  | Denied Said
+  -- | signed by the accepted key, and so
+  | Agreed Said
+
+derive instance eqWord :: Eq Word
+
+instance showWord :: Show Word where
+  show = case _ of
+    Unsigned -> "Unsigned"
+    OtherKey s -> "OtherKey " <> show s
+    Denied s -> "Denied " <> show s
+    Agreed s -> "Agreed " <> show s
+
+-- | Judge what came with a group. Keep what is `Agreed`: it is what a later
+-- | answer is held against, with `wordOf` on a later view and with
+-- | `KelGroups.Client.Said.clash`.
+wordOf :: GroupView -> Maybe Said -> Word
+wordOf (GroupView v) = case _ of
+  Nothing -> Unsigned
+  Just said -> case holds said of
+    Just answer@(Last a)
+      | a.group /= v.group -> Unsigned
+      | said.key /= v.state.acceptedKey -> OtherKey said
+      | contradicts v.group (map _.digest v.chain) answer -> Denied said
+      | otherwise -> Agreed said
+    _ -> Unsigned
+
 -- | Who signs: an identifier and its Ed25519 secret key (tweetnacl form).
 type Signer = { prefix :: Prefix, secretKey :: Uint8Array }
 
@@ -240,7 +278,7 @@ parseAnchor founder json = do
     locking = { keyChange, content }
     carried = [ "key" ] `onlyIf` isJust keyChange <> [ "locked" ] `onlyIf` isJust content
   case payload of
-    Genesis _ -> do
+    Genesis _ _ -> do
       exactKeys "genesis anchor" ([ "payload", "time" ] <> carried) o
       pure { gid: founder, payload, locking, prev: Nothing, time }
     _ -> do
@@ -304,8 +342,8 @@ parsePayload json = do
   t <- field o "t" >>= string "t"
   case t of
     "genesis" -> do
-      exactKeys "genesis payload" [ "t", "config" ] o
-      Genesis <$> (field o "config" >>= parseConfig)
+      exactKeys "genesis payload" [ "t", "config", "server" ] o
+      Genesis <$> (field o "config" >>= parseConfig) <*> (field o "server" >>= string "server" >>= serverKey)
     "add" -> do
       exactKeys "add payload" [ "t", "member" ] o
       Add <$> (field o "member" >>= string "member")
@@ -339,8 +377,11 @@ parseMutation json = do
       exactKeys "mutation" [ "t", "config" ] o
       Configure <$> (field o "config" >>= parseConfig)
     "move" -> do
-      exactKeys "mutation" [ "t", "to" ] o
-      MoveTo <$> (field o "to" >>= string "to" >>= address)
+      exactKeys "mutation" [ "t", "to", "key" ] o
+      MoveTo <$> (field o "to" >>= string "to" >>= address) <*> (field o "key" >>= string "key" >>= serverKey)
+    "accept" -> do
+      exactKeys "mutation" [ "t", "key" ] o
+      Accept <$> (field o "key" >>= string "key" >>= serverKey)
     other -> Left ("unknown mutation " <> show other)
 
 parseConfig :: Exact -> Either String Config
@@ -379,7 +420,7 @@ natural o k = field o k >>= note (k <> ": not a natural number") <<< exactIntege
 -- | no group and no head.
 encodeAnchor :: GroupId -> Digest -> BigInt -> Payload -> Locking -> Json
 encodeAnchor g h time payload locking = anchor case payload of
-  Genesis _ -> obj $ carried <>
+  Genesis _ _ -> obj $ carried <>
     [ Tuple "payload" (payloadJson payload)
     , Tuple "time" (whole time)
     ]
@@ -414,7 +455,7 @@ foreign import whole :: BigInt -> Json
 
 payloadJson :: Payload -> Json
 payloadJson = case _ of
-  Genesis c -> obj [ Tuple "config" (configJson c), tag "genesis" ]
+  Genesis c k -> obj [ Tuple "config" (configJson c), Tuple "server" (fromString (serverKeyText k)), tag "genesis" ]
   Add x -> obj [ Tuple "member" (fromString x), tag "add" ]
   Propose m -> obj [ Tuple "mutation" (mutationJson m), tag "propose" ]
   Approve i -> obj [ Tuple "proposal" (fromString i), tag "approve" ]
@@ -429,7 +470,8 @@ mutationJson = case _ of
   Revoke x -> member "revoke" x
   Elect x -> member "elect" x
   Configure c -> obj [ Tuple "config" (configJson c), tag "configure" ]
-  MoveTo a -> obj [ tag "move", Tuple "to" (fromString (addressText a)) ]
+  MoveTo a k -> obj [ Tuple "key" (fromString (serverKeyText k)), tag "move", Tuple "to" (fromString (addressText a)) ]
+  Accept k -> obj [ Tuple "key" (fromString (serverKeyText k)), tag "accept" ]
   where
   member t x = obj [ Tuple "member" (fromString x), tag t ]
 
@@ -552,7 +594,7 @@ replayGroup g h kels = do
   stepped s made a = do
     s' <- admit clockSkew home g s (moveOf a)
     made' <- case a.payload of
-      Genesis _ -> keyKept kels a ([] <$ a.locking.keyChange) [ a.signer ]
+      Genesis _ _ -> keyKept kels a ([] <$ a.locking.keyChange) [ a.signer ]
       Add x -> keyKept kels a made (membersAt a s <> [ x ])
       _ -> keyKept kels a made (membersAt a s)
     pure { s: s', made: made' }

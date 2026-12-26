@@ -65,6 +65,7 @@ import Test.Fixtures
   , removeM
   , revokeM
   , rotate
+  , testKey
   , testTime
   )
 import Test.QuickCheck.Gen (Gen, chooseInt, elements)
@@ -97,13 +98,13 @@ ident pfx w = Map.lookup pfx w.ids
 
 -- | A group founded by the first identity; every identity hosted.
 found :: Ident -> Array Ident -> World
-found = foundAt testTime
+found = foundAt testKey testTime
 
 -- | The same, signing at this time.
-foundAt :: BigInt -> Ident -> Array Ident -> World
-foundAt time founder others =
+foundAt :: String -> BigInt -> Ident -> Array Ident -> World
+foundAt key time founder others =
   let
-    Tuple se founder' = interact [ genesisAnchorAt time ] founder
+    Tuple se founder' = interact [ genesisAnchorAt key time ] founder
     g = founder.prefix
   in
     { ids: Map.fromFoldable
@@ -218,16 +219,16 @@ kelsWithout ps w = Array.filter (\(Tuple p _) -> not (Array.elem p ps)) (kels w)
 type Team = { world :: World, a :: String, b :: String, c :: String, u :: String }
 
 genTeam :: Gen Team
-genTeam = genTeamAt testTime
+genTeam = genTeamAt testKey testTime
 
 -- | The same team, signing at this time.
-genTeamAt :: BigInt -> Gen Team
-genTeamAt time = do
+genTeamAt :: String -> BigInt -> Gen Team
+genTeamAt key time = do
   a <- incept <$> genKeys <*> genKeys
   b <- joining a.prefix <$> genKeys <*> genKeys
   c <- joining a.prefix <$> genKeys <*> genKeys
   u <- joining a.prefix <$> genKeys <*> genKeys
-  let w = act a.prefix (IAdd b.prefix) (foundAt time a [ b, c, u ])
+  let w = act a.prefix (IAdd b.prefix) (foundAt key time a [ b, c, u ])
   pure { world: w, a: a.prefix, b: b.prefix, c: c.prefix, u: u.prefix }
 
 -- | `n` legal steps: actions by members that the rule admits, and

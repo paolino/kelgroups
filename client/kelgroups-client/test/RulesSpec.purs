@@ -7,13 +7,14 @@ module Test.RulesSpec (checks) where
 import Prelude hiding (add)
 
 import Data.Argonaut.Core (fromString)
-import Data.Either (Either(..))
+import Data.Either (Either(..), fromRight)
 import Data.Foldable (foldM)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
 import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
+import KelGroups.Client.Address (address)
 import KelGroups.Client.Rules
   ( Config
   , Move
@@ -27,7 +28,9 @@ import KelGroups.Client.Rules
   , emptyState
   , presentAdmins
   )
+import KelGroups.Client.ServerKey (ServerKey, noServerKey, serverKey)
 import Test.Check (check, examples)
+import Test.Fixtures (otherKey, testKey)
 import Test.QuickCheck ((===))
 
 big :: Int -> BigInt
@@ -60,7 +63,11 @@ move :: Int -> String -> Payload -> Move
 move time signer payload = { id: "", signer, time: big time, payload }
 
 create :: Int -> String -> Config -> Move
-create t s c = move t s (Genesis c)
+create t s c = move t s (Genesis c (keyed testKey))
+
+-- | The key with this text.
+keyed :: String -> ServerKey
+keyed = fromRight noServerKey <<< serverKey
 
 add :: Int -> String -> String -> Move
 add t s x = move t s (Add x)
@@ -367,6 +374,25 @@ checks =
                 , Tuple "their presence is no approval" (dues present === Right [ Nothing ])
                 ]
           )
+      ]
+  , check "said/key"
+      "the group accepts the key of its first action, then the one it votes, or the one it moves to"
+      [ examples
+          let
+            trio = founded (three month)
+            voted m = run trio [ propose 1 alice "5" m, approve 1 bob "5", approve 1 carol "5" ]
+            keyOf = map _.acceptedKey
+            there = address "groups.example.org"
+          in
+            [ Tuple "at the start" (keyOf trio === Right (keyed testKey))
+            , Tuple "not by one admin alone"
+                (keyOf (run trio [ propose 1 alice "5" (Accept (keyed otherKey)) ]) === Right (keyed testKey))
+            , Tuple "by a vote" (keyOf (voted (Accept (keyed otherKey))) === Right (keyed otherKey))
+            , Tuple "with a move"
+                (map (\a -> keyOf (voted (MoveTo a (keyed otherKey)))) there === Right (Right (keyed otherKey)))
+            , Tuple "not the one accepted already"
+                (refusal trio (propose 1 alice "5" (Accept (keyed testKey))) === Just "alreadyAccepted")
+            ]
       ]
   , check "never-stalls/settings"
       "settings change by vote, under the old wait, and invalid ones are refused"

@@ -20,7 +20,7 @@ import Database.SQLite.Simple
     , query
     , withConnection
     )
-import GroupFixtures (actWith, groupOf)
+import GroupFixtures (actWith, groupOf, testKey, testSigner)
 import KelGroups.App (noApp)
 import KelGroups.Copy (Copy (..), How (..), StartRefusal (..), copyOf)
 import KelGroups.Group
@@ -64,10 +64,20 @@ small = Waiting 3 2 10 2
 withGroup :: (Bench -> IO a) -> IO a
 withGroup act = withDb $ \path -> do
     clock <- newIORef 1000
-    kels <- openMemberKelsWith small noApp (readIORef clock) path
+    kels <-
+        openMemberKelsWith
+            (pure testSigner)
+            small
+            noApp
+            (readIORef clock)
+            path
     alice <- generate (startChain <$> genKeySet <*> genKeySet)
     host kels alice `shouldReturn` Nothing
-    let (g, alice') = says Nothing (Genesis (Config 1000 600 (MoreThan 1 2) 1)) alice
+    let (g, alice') =
+            says
+                Nothing
+                (Genesis (Config 1000 600 (MoreThan 1 2) 1) testKey)
+                alice
     Right founded <- admitAction kels g
     r <-
         act (Bench kels clock path (groupOf g) (admittedHead founded) alice')
@@ -100,8 +110,9 @@ here b c = isJust <$> lookupMemberKel (bKels b) (chPrefix c)
 spec :: Spec
 spec = describe "identities that are in no group" $ do
     it
-        "are kept up to a number for each group, the longest waiting giving way" $
-        withGroup $ \b -> do
+        "are kept up to a number for each group, the longest waiting giving way"
+        $ withGroup
+        $ \b -> do
             js <- joiners (bGroup b) 4
             forM_ (take 3 js) $ \j -> host (bKels b) j `shouldReturn` Nothing
             host (bKels b) (js !! 3) `shouldReturn` Nothing
@@ -167,7 +178,12 @@ spec = describe "identities that are in no group" $ do
             withConnection (bPath b) dumpTables `shouldReturn` before
             -- The same after a restart
             again <-
-                openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
+                openMemberKelsWith
+                    (pure testSigner)
+                    small
+                    noApp
+                    (readIORef (bClock b))
+                    (bPath b)
             submit again third `shouldReturn` Just TooManyAfterRemoval
             closeMemberKels again
             -- Members go on as before
@@ -205,7 +221,12 @@ spec = describe "identities that are in no group" $ do
             rowsOf b (js !! 1) `shouldReturn` 0
             -- The same after a restart
             again <-
-                openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
+                openMemberKelsWith
+                    (pure testSigner)
+                    small
+                    noApp
+                    (readIORef (bClock b))
+                    (bPath b)
             mapM (fmap isJust . lookupMemberKel again . chPrefix) js
                 `shouldReturn` [True, False, True, True]
             modifyIORef' (bClock b) (+ 100)
@@ -228,7 +249,12 @@ spec = describe "identities that are in no group" $ do
                 execute_ c "DELETE FROM waiting_since"
             modifyIORef' (bClock b) (+ 100)
             again <-
-                openMemberKelsWith small noApp (readIORef (bClock b)) (bPath b)
+                openMemberKelsWith
+                    (pure testSigner)
+                    small
+                    noApp
+                    (readIORef (bClock b))
+                    (bPath b)
             modifyIORef' (bClock b) (+ 10)
             host again (js !! 1) `shouldReturn` Nothing
             modifyIORef' (bClock b) (+ 1)
@@ -245,7 +271,12 @@ spec = describe "identities that are in no group" $ do
             whole <- fromJust . (`copyOf` bGroup b) <$> hostedNow (bKels b)
             withDb $ \path -> do
                 there <-
-                    openMemberKelsWith small noApp (readIORef (bClock b)) path
+                    openMemberKelsWith
+                        (pure testSigner)
+                        small
+                        noApp
+                        (readIORef (bClock b))
+                        path
                 host there j `shouldReturn` Nothing
                 let start = fmap void . startFrom there Nothing Recover
                 start whole{copyKels = chEvents j : copyKels whole}
@@ -260,12 +291,20 @@ spec = describe "identities that are in no group" $ do
         withDb $ \path -> do
             clock <- newIORef 1000
             kels <-
-                openMemberKelsWith (Waiting 2 9 10 2) noApp (readIORef clock) path
+                openMemberKelsWith
+                    (pure testSigner)
+                    (Waiting 2 9 10 2)
+                    noApp
+                    (readIORef clock)
+                    path
             alice <- head' <$> founders 1
             js <- joiners (chPrefix alice) 4
             forM_ (alice : take 3 js) $ \c -> host kels c `shouldReturn` Nothing
             let (g, _) =
-                    says Nothing (Genesis (Config 1000 600 (MoreThan 1 2) 1)) alice
+                    says
+                        Nothing
+                        (Genesis (Config 1000 600 (MoreThan 1 2) 1) testKey)
+                        alice
             isRight <$> admitAction kels g `shouldReturn` True
             -- One too many came before the group: they stay until the next
             -- one comes, who takes the place of the two longest waiting

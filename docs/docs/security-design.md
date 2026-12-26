@@ -23,13 +23,46 @@ place in the group when a key is stolen or lost.
 | A member whose current key is stolen | stop the thief | you rotate with your separately backed-up next key | the thief's actions admitted before your rotation stay in history |
 | A member who lost both keys | come back | an admin adds your new identity | the old identity is gone; the server cannot recover it |
 | An admin | manage who belongs | add members; remove members and grant or revoke admin by majority | a change that would leave members and no admin is refused |
-| Someone running a host | run the server | store member KELs and admit actions one at a time | the server has no identity of its own and signs nothing |
+| A member | prove what the server did with an action | an answer signed by the server: the action is the last of the group, at this place, or it is refused on this history | an answer without the signature of the server the group accepted is no answer |
+| Someone running a host | run the server | store member KELs and admit actions one at a time | the server has a key to sign its answers, and no say in the group |
 
 ## Trust
 
 The server hosts every member's KEL and enforces single-line admission: it
-orders group actions by admitting them one at a time. It has no KERI identity
-and makes no signatures. The only evidence is what members sign.
+orders group actions by admitting them one at a time. It decides nothing: what
+is in a group is what members signed, and the server's signature is no evidence
+of that.
+
+A server can still keep something back: an action it was given, or the end of a
+history. So it signs what it says, with a key the group accepted when it was
+created, and what it signs is evidence of what it did:
+
+| The server signed | What anybody can show with it |
+|---|---|
+| this action is the last of the group, the third at this time | a history without it at the third place, which the server showed after that time: it kept the action back or has two histories |
+| the group has five actions, and this is the last | another answer with another fifth action, or one for a later time with fewer than five: two histories |
+| this action is refused, on this history of the group and of its signer | whether the rules refuse it there, by applying them again |
+
+- **Two answers prove something only when they do not go together.** One with
+  five actions and a later one with seven may still be of two histories: that is
+  seen by looking at the fifth action of the seven.
+- **When a history was shown matters.** An older one is shorter without anybody
+  having kept anything back, so what proves it is the server's own answer for the
+  later time, or its answer to a reading done then.
+- **A refusal can also be about the server**: that it does not have the identity
+  of somebody to add, or that the group has moved from it. No history shows
+  either, so there the answer says what the server claims, and no more.
+- **The proof is about the key.** A server started again with its key but less
+  than it had recorded, or whose clock went back, gives answers that do not go
+  together, whatever the reason was.
+- **The key** is in the group's first action, and the server records that action
+  only when the key is its own. It changes only when a decision of the admins
+  takes effect: with a move to another server, or for the server the group is on.
+  An answer counts when it is signed with the key accepted in the history the
+  reader has. After a start from a copy that the group did not vote, the key is
+  not the accepted one until the admins accept it, and the page says so.
+- **A server that does not answer signs nothing**, and no signature proves that.
+- The model is in `lean/KelGroups/Sovereign/Answers.lean`.
 
 ```mermaid
 flowchart LR
@@ -37,7 +70,7 @@ flowchart LR
         K["current key<br/>(next key backed up elsewhere)"]
         L["local copy of every group KEL,<br/>validated"]
     end
-    subgraph host["Server (holds no identity, signs nothing)"]
+    subgraph host["Server (decides nothing, signs its answers)"]
         H["hosted member KELs"]
         I["head index<br/>(not evidence)"]
     end
@@ -51,8 +84,8 @@ What members assume, detect, and leave to the deployment:
 
 | Category | What it covers |
 |---|---|
-| **Assumed, not detected** | The server may show different members different chains (a fork), or withhold the latest events. These are written trust assumptions. |
-| **Detectable later without a format change** | Later detection of a fork or withholding, by members comparing head digests through any channel, must need no change to the signed format. |
+| **Assumed, not detected** | The server may answer nobody, or withhold the latest events from one who asks nobody else. |
+| **Detected when members compare** | The server showed two of them different chains (a fork), or fewer actions than it had signed for before: its two signed answers prove it, or one of them with the history of the other. |
 | **Detected from member-signed evidence** | Forgery, reordering, and interior omission. |
 | **Outside the protocol** | Transport security: see [Rulings after the design](#rulings-after-the-design). |
 
@@ -414,10 +447,10 @@ until it ends.
 |---|---|---|---|
 | What `prev` covers | the whole group head | a per-resource state | any two concurrent actions conflict; the one refused re-reads the head and signs again, so the group has one line of history |
 | How `prev` refers to an action | a digest only | a member, KEL position and digest triple | every member holds the full validated KEL set, so the lookup is local |
-| Forks and withheld events | written trust assumptions | a detection mechanism in the initial design | detection is left for later; comparing head digests must then need no change to the signed format |
+| Forks and withheld events | the server signs what it says, with a key the group accepts | only written trust assumptions | without it, "I sent it and it was not recorded" is one person's word; with it, a member shows the server's own signature |
 | Where membership lives | in the core | left to applications | the server admits, and replay counts, only actions from current members |
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
-| When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
+| When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server's signature is no evidence of what is in a group, so every outcome is replayed from member signatures and their times |
 | Moving to another server | voted by the admins, and signed in the history | copying the files out of band | without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see [Moving a group](moving-a-group.md) |
 | Who judges what is locked | every member's program, and what is wrong counts for nothing | the server, or stopping at the first wrong action | the server cannot read it, and no member may be able to stop the others |
 | Copies of a group's key | made by a fixed recipe from the key alone | ordinary encryption with something random in each copy | every member can make all the copies again and see that each is right |
@@ -427,5 +460,7 @@ until it ends.
 
 These are not decided and nothing on this page should be read as deciding them.
 
-- **Fork and withholding detection**: how members compare head digests. Only the
-  constraint is decided, that doing so needs no format change.
+- **Comparing what the server said**: how members pass its signed answers to
+  each other.
+- **An action carried by another**: how one that a member has signed, and an
+  admin delivers later, finds its place after others have been signed.

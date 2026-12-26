@@ -28,7 +28,7 @@ import KelGroups.Client.Group (GroupView, Mutation(..), Payload(..), Roster(..),
 import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
 import Test.Check (check, effectful)
 import Test.FakeServer (fakeCalls, fakeTransport, newFake)
-import Test.Fixtures (digestOf, genKeys, incept, interactText, joining)
+import Test.Fixtures (digestOf, genKeys, incept, interactText, joining, testKey)
 import Test.QuickCheck ((===))
 import Test.QuickCheck.Gen (randomSampleOne)
 
@@ -44,14 +44,14 @@ beyond =
   }
 
 -- | The anchor of a genesis signed at `time`, as text.
-genesisText :: BigInt -> Settings -> String
-genesisText time s =
+genesisText :: String -> BigInt -> Settings -> String
+genesisText key time s =
   "{\"payload\":{\"config\":{\"silence\":600,\"threshold\":{\"den\":" <> s.den
     <> ",\"num\":"
     <> s.num
     <> ",\"t\":\"moreThan\"},\"wait\":"
     <> s.wait
-    <> "},\"t\":\"genesis\"},\"time\":"
+    <> "},\"server\":\"" <> key <> "\",\"t\":\"genesis\"},\"time\":"
     <> BigInt.toString time
     <> "}"
 
@@ -87,7 +87,7 @@ founded time settings = do
     Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
     Nothing -> fail "no key"
   let
-    Tuple genesis a' = interactText [ genesisText time settings ] a
+    Tuple genesis a' = interactText [ genesisText testKey time settings ] a
     g = a.prefix
   f <- liftEffect
     (newFake g (digestOf genesis) [ Tuple a.prefix a'.events, Tuple b.prefix b.events ])

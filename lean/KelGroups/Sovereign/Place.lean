@@ -23,14 +23,20 @@ open KERI.Crypto
 structure Server where
   state : State
   since : GroupId → Option Address
+  /-- What it signs its answers with. -/
+  key : ServerKey
 
-def Server.empty : Server := ⟨State.empty, fun _ => none⟩
+def Server.empty (key : ServerKey) : Server := ⟨State.empty, fun _ => none, key⟩
 
 variable (C : Assumptions)
 
 /-- The last address the recorded history of a group moves it to. -/
 def place (skew : Nat) (s : State) (gid : GroupId) : Option Address :=
-  (group C skew (s.chain gid)).place
+  (group C skew (s.chain gid)).place.address
+
+/-- The key of the server the group accepts, as its recorded history says. -/
+def accepted (skew : Nat) (s : State) (gid : GroupId) : ServerKey :=
+  (group C skew (s.chain gid)).place.key
 
 /-- Whether the server serves the group: no recorded move since it came. -/
 def Server.serves (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
@@ -38,11 +44,15 @@ def Server.serves (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
 
 /-- Whether the server takes an action. When a move that was waiting has come
     to its instant by the time of the action, only a bare sign of presence is
-    taken, for the move to be recorded. -/
+    taken, for the move to be recorded. A group is created only with the key
+    this server has. -/
 def Server.takes (skew : Nat) (w : Server) (a : Action) : Bool :=
   w.serves C skew a.gid &&
-    ((advance (group C skew (w.state.chain a.gid)) a.time).1.place == w.since a.gid ||
-      a.payload == .present)
+    ((advance (group C skew (w.state.chain a.gid)) a.time).1.place.address == w.since a.gid ||
+      a.payload == .present) &&
+    (match a.payload with
+      | .genesis _ k => k == w.key
+      | _ => true)
 
 /-- Whether the server serves the only group an identity can take part in. -/
 def Server.servesOwner (skew : Nat) (w : Server) (x : Ident) : Bool :=
@@ -87,8 +97,8 @@ def State.without (s : State) (gid : GroupId) : State :=
 
 /-- Start a group from a copy, on the server reached at `here`. Refused while
     the group is here. Without `recover` its recorded history must end up at
-    this address; with it, somebody asked for it knowing that another server
-    may be serving the group. Identities made for a group that was never here
+    this address and accept this server's key; with it, somebody asked for it
+    knowing that another server may be serving the group. Identities made for a group that was never here
     are taken from the copy alone, so that nobody hosted beforehand can stop
     it. -/
 def Server.start (skew : Nat) (judge : Judge) (w : Server) (now : Nat) (here : Address)
@@ -99,8 +109,8 @@ def Server.start (skew : Nat) (judge : Judge) (w : Server) (now : Nat) (here : A
     (perform_copy C skew judge gid copy (if absent then w.state.without gid else w.state)).bind
       fun t =>
         if !(t.chain gid).isEmpty && decide ((group C skew (t.chain gid)).last ≤ now) &&
-            (recover || place C skew t gid == some here) then
-          some ⟨t, upd w.since gid (place C skew t gid)⟩
+            (recover || (place C skew t gid == some here && accepted C skew t gid == w.key)) then
+          some ⟨t, upd w.since gid (place C skew t gid), w.key⟩
         else none
 
 /-- What can be asked of a server. -/
@@ -126,7 +136,7 @@ def Server.step (skew : Nat) (judge : Judge) (w : Server) : Request → Server
 
 /-- The servers reachable from an empty one. -/
 inductive Lives (skew : Nat) (judge : Judge) : Server → Prop
-  | empty : Lives skew judge Server.empty
+  | empty (key : ServerKey) : Lives skew judge (Server.empty key)
   | step {w : Server} (r : Request) : Lives skew judge w → Lives skew judge (w.step C skew judge r)
 
 /-! ## A started group is a group like any other -/
@@ -361,8 +371,9 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
     perform_copy C skew judge gid copy
       (if w.state.chain gid = [] then w.state.without gid else w.state) = some w'.state ∧
     w'.state.chain gid ≠ [] ∧ (group C skew (w'.state.chain gid)).last ≤ now ∧
-    (recover = true ∨ place C skew w'.state gid = some here) ∧
-    w'.since = upd w.since gid (place C skew w'.state gid) := by
+    (recover = true ∨ place C skew w'.state gid = some here ∧
+      accepted C skew w'.state gid = w.key) ∧
+    w'.since = upd w.since gid (place C skew w'.state gid) ∧ w'.key = w.key := by
   unfold Server.start at h
   simp only at h
   split at h
@@ -375,7 +386,7 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
       subst hs
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
         decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at hok
-      refine ⟨?_, ?_, hok.1.1, hok.1.2, hok.2, rfl⟩
+      refine ⟨?_, ?_, hok.1.1, hok.1.2, hok.2, rfl, rfl⟩
       · by_cases e : w.state.chain gid = []
         · exact .inl e
         · refine .inr ?_
@@ -388,7 +399,7 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
 theorem lives_reachable {skew : Nat} {judge : Judge} {w : Server} (h : Lives C skew judge w) :
     Reachable C skew judge w.state := by
   induction h with
-  | empty => exact .refl _
+  | empty _ => exact .refl _
   | @step w r _ ih =>
     cases r with
     | host e => exact Steps.tail (.host e) ih
@@ -478,7 +489,7 @@ theorem nothing_after_move {skew : Nat} {judge : Judge} {w : Server}
     cases hs : w.start C skew judge now here g copy recover with
     | none => exact ⟨rfl, fun _ _ => rfl, moved⟩
     | some w' =>
-      obtain ⟨_, ht, _, _, _, since⟩ := start_some C hs
+      obtain ⟨_, ht, _, _, _, since, _⟩ := start_some C hs
       have other : gid ≠ g := fun e => hg e.symm
       have keep : w'.state.chain gid = w.state.chain gid ∧
           ∀ x, home (w.state.kel x) = some gid → w'.state.kel x = w.state.kel x := by
@@ -498,10 +509,10 @@ theorem nothing_after_move {skew : Nat} {judge : Judge} {w : Server}
 /-- When a move that was waiting has come to its instant, the server takes only
     a bare sign of presence, by which it is recorded. -/
 theorem only_presence_when_due {skew : Nat} {w : Server} {a : Action}
-    (due : (advance (group C skew (w.state.chain a.gid)) a.time).1.place ≠ w.since a.gid)
+    (due : (advance (group C skew (w.state.chain a.gid)) a.time).1.place.address ≠ w.since a.gid)
     (h : w.takes C skew a = true) : a.payload = .present := by
   simp only [Server.takes, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-  exact h.2.resolve_left due
+  exact h.1.2.resolve_left due
 
 /-! ## The new server -/
 
@@ -511,7 +522,7 @@ theorem started {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {here :
     {gid : GroupId} {copy : List Op} {recover : Bool}
     (h : w.start C skew judge now here gid copy recover = some w') :
     w'.serves C skew gid = true ∧ w.state.chain gid <+: w'.state.chain gid := by
-  obtain ⟨_, ht, _, _, _, hs⟩ := start_some C h
+  obtain ⟨_, ht, _, _, _, hs, _⟩ := start_some C h
   refine ⟨by simp [Server.serves, hs], ?_⟩
   have := (steps_prefix C (perform_copy_steps C _ _ _ ht)).2 gid
   split at this
@@ -656,7 +667,7 @@ theorem no_quiet_second {skew : Nat} {judge : Judge} {w v v' : Server}
     have := Lives.step (C := C) (.start now there gid copy recover) hv
     simpa [Server.step, h] using this
   obtain ⟨_, _, _, _, ok, _⟩ := start_some C h
-  refine ok.resolve_right fun e => elsewhere ?_
+  refine ok.resolve_right fun ⟨e, _⟩ => elsewhere ?_
   have : place C skew v'.state gid = place C skew w.state gid := by
     unfold place; rw [same_after_move C hv' hw same]
   rw [← e, this]

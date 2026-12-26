@@ -36,7 +36,10 @@ import GroupFixtures
     , genMultiKeyMember
     , groupOf
     , memberPayload
+    , openTestKels
+    , testKey
     , testTime
+    , withTestKey
     )
 import GroupWorld
     ( Intent (..)
@@ -54,9 +57,9 @@ import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( closeMemberKels
     , lookupMemberKel
-    , openMemberKels
     )
 import KelGroups.Server (kelApp)
+import KelGroups.ServerKey (serverKeyText)
 import Keri.Crypto.Ed25519 qualified as Ed25519
 import Keri.Event (Event (..), eventDigest)
 import Keri.Kel (SignedEvent (..))
@@ -293,7 +296,7 @@ groupSpec = describe "a group" $ do
             made <- getAs srv "made-up-session" (groupPath g)
             pure $
                 refused 401 "notSignedIn" there
-                    .&&. absent === there
+                    .&&. fmap withoutSaid absent === fmap withoutSaid there
                     .&&. made === there
 
     prop "a member reads the group, its head and its index" $
@@ -311,7 +314,9 @@ groupSpec = describe "a group" $ do
             s <- signIn srv (now w u)
             there <- getAs srv s (groupPath g)
             absent <- getAs srv s (groupPath nowhere)
-            pure $ refused 403 "notAMember" there .&&. absent === there
+            pure $
+                refused 403 "notAMember" there
+                    .&&. fmap withoutSaid absent === fmap withoutSaid there
 
     prop "somebody added reads from the add on" $
         party $ \srv _ p@Party{..} -> do
@@ -375,7 +380,7 @@ groupSpec = describe "a group" $ do
 silentReads :: Chain -> Chain -> IO ()
 silentReads c d = withDb $ \path -> do
     ref <- newIORef testTime
-    bracket (openMemberKels noApp (readIORef ref) path) closeMemberKels $
+    bracket (openTestKels noApp (readIORef ref) path) closeMemberKels $
         \kels -> do
             mgr <- HC.newManager HC.defaultManagerSettings
             access <- newAccess defaultLimits serverName (readIORef ref)
@@ -399,6 +404,7 @@ silentReads c d = withDb $ \path -> do
                                 object
                                     [ "t" .= ("genesis" :: Text)
                                     , "config" .= config
+                                    , "server" .= serverKeyText testKey
                                     ]
                         (se, c1) = actWith [genesis] c
                         g = groupOf se
@@ -471,8 +477,9 @@ historySpec = describe "a history" $ do
                         === Just (String (digestOf (last (eventsIn w2 b))))
 
     prop
-        "an admin reads whoever asks to join, and a member once they are in" $
-        party $ \srv _ p@Party{..} -> do
+        "an admin reads whoever asks to join, and a member once they are in"
+        $ party
+        $ \srv _ p@Party{..} -> do
             (g, w) <- staged srv p
             (w1, n') <- rekey srv w n
             s <- signIn srv (now w1 a)
@@ -527,7 +534,7 @@ historySpec = describe "a history" $ do
             pure $
                 refused 401 "notSignedIn" unsigned
                     .&&. refused 403 "notAMember" there
-                    .&&. absent === there
+                    .&&. fmap withoutSaid absent === fmap withoutSaid there
 
 signInSpec :: Spec
 signInSpec = describe "signing in" $ do
@@ -744,7 +751,9 @@ actionSpec = describe "an action of somebody who is no member" $ do
                         w
             there <- postAction srv (by g)
             absent <- postAction srv (by nowhere)
-            pure $ refused 403 "notAMember" there .&&. absent === there
+            pure $
+                refused 403 "notAMember" there
+                    .&&. fmap withoutSaid absent === fmap withoutSaid there
 
 executableSpec :: Spec
 executableSpec = describe "kelgroups-server" $ modifyMaxSuccess (const 1) $ do
@@ -797,6 +806,7 @@ signedFor srv c host = do
 -- | The built executable with these arguments after port and database.
 served :: [String] -> (Srv -> IO a) -> IO a
 served extra run = withDb $ \db -> do
+    withTestKey db
     port <- freePort
     let cp =
             (proc "kelgroups-server" ([show port, db] <> extra))

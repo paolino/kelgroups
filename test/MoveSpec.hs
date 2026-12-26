@@ -26,7 +26,7 @@ import Data.Maybe (fromJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (execute_, withConnection)
-import GroupFixtures (actWith, testTime)
+import GroupFixtures (actWith, openTestKels, testKey, testTime)
 import KelGroups.Address (Address, address, addressText)
 import KelGroups.App (noApp)
 import KelGroups.Copy
@@ -67,7 +67,6 @@ import KelGroups.Kel.Store
     , admitAction
     , closeMemberKels
     , hostedNow
-    , openMemberKels
     , startFrom
     , submitMemberEvent
     )
@@ -88,6 +87,7 @@ import ServerFixtures
     , request
     , requestWith
     , withServer
+    , withoutSaid
     )
 import Test.Hspec
     ( Spec
@@ -157,7 +157,7 @@ castAt t = generate $ do
                 , people = Map.fromList [(alice, a), (bob, b)]
                 }
         world =
-            ok (does t alice (Genesis settings) w0)
+            ok (does t alice (Genesis settings testKey) w0)
                 `andThen` does t alice (Add bob)
     pure Cast{..}
 
@@ -177,7 +177,7 @@ signed t who pl World{server, people} =
     actWith [actionAnchor t place pl noLocking] (people Map.! who)
   where
     place = case (pl, Map.lookupMin (hostedChains server)) of
-        (Genesis _, _) -> Nothing
+        (Genesis{}, _) -> Nothing
         (_, Just (g, chain)) -> Just (g, Group.head chain)
         _ -> Nothing
 
@@ -185,7 +185,7 @@ does
     :: Integer -> Text -> Payload -> World -> Either GroupRefusal World
 does t who pl w = do
     let (se, c) = signed t who pl w
-    Admitted{admittedState} <- admit t (server w) se
+    Admitted{admittedState} <- admit testKey t (server w) se
     pure w{server = admittedState, people = Map.insert who c (people w)}
 
 {- | The world with the group moved here, and every event of it in an order
@@ -200,7 +200,7 @@ movedTo to t Cast{alice, world} =
         hostedChains (server gone) Map.! theGroup gone
     )
   where
-    gone = alone t alice (MoveTo to) world
+    gone = alone t alice (MoveTo to testKey) world
 
 -- | Only what the server answers.
 answer
@@ -234,7 +234,7 @@ copied w = fromJust (copyOf (server w) (theGroup w))
 starting
     :: Hosted -> Address -> How -> Copy -> Either StartRefusal Hosted
 starting h here how c =
-    startedHosted <$> startGroup 9000 (Just here) how h c
+    startedHosted <$> startGroup testKey 9000 (Just here) how h c
 
 -- --------------------------------------------------------
 -- Checks
@@ -246,14 +246,14 @@ spec = describe "Moving a group" $ do
         it "closes with the vote: nothing more is recorded, not even presence" $ do
             Cast{..} <- cast
             leftFor world `shouldBe` Nothing
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
             leftFor gone `shouldBe` Just there
             forM_ [App "x", Present, Leave] $ \pl ->
                 answer 2 bob pl gone `shouldBe` Left (MovedAway there)
 
         it "tells a stranger nothing" $ do
             Cast{..} <- cast
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
             c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
             let w =
                     gone
@@ -268,7 +268,7 @@ spec = describe "Moving a group" $ do
                 Cast{..} <- cast
                 let two = alone 0 alice (Grant bob) world
                     -- Bob is silent from 401; decided at 500, due at 500+300+400
-                    waiting = alone 500 alice (MoveTo there) two
+                    waiting = alone 500 alice (MoveTo there testKey) two
                 admins
                     ( groupRoster
                         (chainGroup (hostedChains (server two) Map.! theGroup two))
@@ -288,7 +288,7 @@ spec = describe "Moving a group" $ do
             Cast{..} <- cast
             let two = alone 0 alice (Grant bob) world
                 back =
-                    alone 500 alice (MoveTo there) two
+                    alone 500 alice (MoveTo there testKey) two
                         `andThen` does 600 bob Present
                         `andThen` does 900 bob Present
                         `andThen` does 900 alice Present
@@ -297,14 +297,18 @@ spec = describe "Moving a group" $ do
         it "refuses a move to where the group already is" $ do
             Cast{..} <- cast
             let new = ok (starting none there Continue (copied moved'))
-                moved' = alone 1 alice (MoveTo there) world
-            answer 9000 alice (Propose (MoveTo there)) moved'{server = new}
+                moved' = alone 1 alice (MoveTo there testKey) world
+            answer
+                9000
+                alice
+                (Propose (MoveTo there testKey))
+                moved'{server = new}
                 `shouldBe` Left AlreadyThere
 
     describe "starting" $ do
         it "goes on at the voted address with the same head" $ do
             Cast{..} <- cast
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
                 new = ok (starting none there Continue (copied gone))
             Group.head (hostedChains new Map.! theGroup gone)
                 `shouldBe` Group.head
@@ -313,7 +317,7 @@ spec = describe "Moving a group" $ do
 
         it "starts anywhere else only as a recovery" $ do
             Cast{..} <- cast
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
             void (starting none elsewhere Continue (copied gone))
                 `shouldBe` Left (NotMovedHere (Just there))
             void (starting none there Continue (copied world))
@@ -325,12 +329,12 @@ spec = describe "Moving a group" $ do
 
         it "does not continue a server without an address" $ do
             Cast{..} <- cast
-            void (startGroup 9000 Nothing Continue none (copied world))
+            void (startGroup testKey 9000 Nothing Continue none (copied world))
                 `shouldBe` Left (NotMovedHere Nothing)
 
         it "refuses a copy with something missing or changed" $ do
             Cast{..} <- cast
-            let c@Copy{copyKels} = copied (alone 1 alice (MoveTo there) world)
+            let c@Copy{copyKels} = copied (alone 1 alice (MoveTo there testKey) world)
                 refused c' =
                     void (starting none there Recover c')
                         `shouldSatisfy` isLeft
@@ -352,13 +356,13 @@ spec = describe "Moving a group" $ do
             "refuses a group that is served here, a second start and a copy of the future"
             $ do
                 Cast{..} <- cast
-                let gone = alone 1 alice (MoveTo there) world
+                let gone = alone 1 alice (MoveTo there testKey) world
                     new = ok (starting none there Continue (copied gone))
                 void (starting (server world) there Continue (copied gone))
                     `shouldBe` Left StillServed
                 void (starting new there Recover (copied gone))
                     `shouldBe` Left StillServed
-                void (startGroup 0 (Just there) Continue none (copied gone))
+                void (startGroup testKey 0 (Just there) Continue none (copied gone))
                     `shouldBe` Left CopyAhead
 
         it
@@ -366,7 +370,7 @@ spec = describe "Moving a group" $ do
             $ do
                 Cast{..} <- cast
                 next <- generate genKeySet
-                let gone = alone 1 alice (MoveTo there) world
+                let gone = alone 1 alice (MoveTo there testKey) world
                     fresh = (people world Map.! bob)
                     first' = fresh{chEvents = take 1 (chEvents fresh)}
                     squatted =
@@ -376,9 +380,9 @@ spec = describe "Moving a group" $ do
 
         it "comes back to the first server and goes on from what that had" $ do
             Cast{..} <- cast
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
                 new = gone{server = ok (starting none there Continue (copied gone))}
-                again = alone 9000 alice (MoveTo elsewhere) new
+                again = alone 9000 alice (MoveTo elsewhere testKey) new
                 home' = ok (starting (server gone) elsewhere Continue (copied again))
             recorded again{server = home'} `shouldBe` recorded again
             answer 9000 bob Present again{server = home'} `shouldBe` Right ()
@@ -386,13 +390,13 @@ spec = describe "Moving a group" $ do
             void (starting (server gone) elsewhere Continue (copied world))
                 `shouldBe` Left (NotMovedHere (Just there))
             let parted = ok (does 1 bob (App "other") world)
-                parted' = alone 1 alice (MoveTo elsewhere) parted
+                parted' = alone 1 alice (MoveTo elsewhere testKey) parted
             void (starting (server gone) elsewhere Continue (copied parted'))
                 `shouldSatisfy` isLeft
 
         it "tells nothing of this server to somebody without the history" $ do
             Cast{..} <- cast
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
                 nothing = Copy (theGroup gone) []
             -- made for the group by somebody it never knew
             c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
@@ -405,7 +409,7 @@ spec = describe "Moving a group" $ do
 
         it "is written and read back the same" $ do
             Cast{..} <- cast
-            let c = copied (alone 1 alice (MoveTo there) world)
+            let c = copied (alone 1 alice (MoveTo there testKey) world)
             (fmap decodeCopy . decode . encodingToLazyByteString . encodeCopy) c
                 `shouldBe` Just (Right c)
 
@@ -413,7 +417,7 @@ spec = describe "Moving a group" $ do
         it "keeps a started group over a restart, with its other groups" $ do
             one <- cast
             other <- cast
-            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            let gone = alone 1 (alice one) (MoveTo there testKey) (world one)
             withDb $ \path -> do
                 before <- withStore path $ \kels -> do
                     replay kels (world other)
@@ -430,7 +434,7 @@ spec = describe "Moving a group" $ do
         it "keeps a closed group closed over a restart, new keys included" $ do
             Cast{..} <- cast
             next <- generate genKeySet
-            let gone = alone 1 alice (MoveTo there) world
+            let gone = alone 1 alice (MoveTo there testKey) world
                 (turned, _) = rotateChain next (people gone Map.! bob)
             withDb $ \path -> do
                 withStore path $ \kels -> do
@@ -440,8 +444,8 @@ spec = describe "Moving a group" $ do
                 rows <- withConnection path dumpTables
                 -- the vote reaches this server, which then lets go
                 withStoreAt 1 path $ \kels -> do
-                    let (p, c) = signed 1 alice (Propose (MoveTo there)) world
-                        w = ok (does 1 alice (Propose (MoveTo there)) world)
+                    let (p, c) = signed 1 alice (Propose (MoveTo there testKey)) world
+                        w = ok (does 1 alice (Propose (MoveTo there testKey)) world)
                         (a, _) = signed 1 alice (Approve (opened w)) w
                     void (admitAction kels p) >> void (admitAction kels a)
                     chSn c `shouldBe` chSn (people w Map.! alice)
@@ -454,7 +458,7 @@ spec = describe "Moving a group" $ do
         it "stores nothing of a refused copy" $ do
             one <- cast
             other <- cast
-            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            let gone = alone 1 (alice one) (MoveTo there testKey) (world one)
             withDb $ \path -> withStore path $ \kels -> do
                 replay kels (world other)
                 rows <- withConnection path dumpTables
@@ -466,7 +470,7 @@ spec = describe "Moving a group" $ do
 
         it "stores all of a copy or nothing" $ do
             one <- cast
-            let gone = alone 1 (alice one) (MoveTo there) (world one)
+            let gone = alone 1 (alice one) (MoveTo there testKey) (world one)
             withDb $ \path -> withStore path $ \kels -> do
                 -- Alice's inception goes in, and later a row is refused
                 withConnection path $ \c ->
@@ -502,7 +506,8 @@ spec = describe "Moving a group" $ do
                     act srv e =
                         request srv "POST" "/actions" . Just $
                             encodingToLazyByteString (encodeSignedEvent e)
-                act old late >>= (`shouldBe` refusal 410 "movedAway" (hostName new))
+                act old late
+                    >>= (`shouldBe` refusal 410 "movedAway" (hostName new)) . fmap withoutSaid
                 request new "POST" "/groups" (Just (encode copy))
                     `shouldReturn` (200, object ["group" .= g])
                 opened' <- getSigned new b path
@@ -602,7 +607,7 @@ withStore = withStoreAt 9000
 
 withStoreAt :: Integer -> FilePath -> (MemberKels () -> IO a) -> IO a
 withStoreAt now path k = do
-    kels <- openMemberKels noApp (pure now) path
+    kels <- openTestKels noApp (pure now) path
     r <- k kels
     closeMemberKels kels
     pure r

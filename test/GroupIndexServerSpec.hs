@@ -29,7 +29,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
-import GroupFixtures (genMember, genesisConfig, testTime)
+import GroupFixtures (genMember, genesisConfig, testKey, testTime)
 import GroupWorld
     ( Intent (..)
     , Op (..)
@@ -48,6 +48,7 @@ import KelGroups.Group (Roster (..), roster)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store (lookupMemberKel)
 import KelGroups.Server (kelApp)
+import KelGroups.ServerKey (serverKeyText)
 import Keri.Event
     ( Event (..)
     , eventDigest
@@ -65,7 +66,13 @@ import MemberKelServerSpec
 import MemberKelStoreSpec (withDb, withKels)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
-import ServerFixtures (getAs, getSigned, signIn, testAccess)
+import ServerFixtures
+    ( getAs
+    , getSigned
+    , signIn
+    , testAccess
+    , withoutSaid
+    )
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -218,6 +225,7 @@ indexBody tips Seen{..} w g =
         , "admins" .= maybe [] admins ros
         , "silent" .= ([] :: [Text])
         , "settings" .= genesisConfig
+        , "server" .= serverKeyText testKey
         , "proposals" .= map proposal (openOf g w)
         , "time" .= testTime
         , "movedTo" .= Null
@@ -291,7 +299,8 @@ indexAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do
                 getSigned srv (identityOf sc m) ("/groups/" <> T.unpack g)
             pure $
                 counterexample ("group " <> T.unpack g <> " read by " <> T.unpack m) $
-                    r === (200, indexBody (expectedTips sc) seen (scFinal sc) g)
+                    fmap withoutSaid r
+                        === (200, indexBody (expectedTips sc) seen (scFinal sc) g)
     pure $
         counterexample ("removed members: " <> show formers) $
             conjoin (concat answers)

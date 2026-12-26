@@ -41,6 +41,13 @@ and a leave or any other action is refused. After that no action of the group is
 recorded here. A new identity naming the group can still be hosted; it adds
 nobody.
 
+**The key of the new server is in the vote.** A server signs what it answers, and the group
+says which key it accepts. Read the key at `https://<new address>/server`, or have it from
+whoever runs that server, and propose the move with it. If the server there has another key when
+the group arrives, it does not take the group. After a recovery the group still accepts the old
+server's key: an admin proposes the new one, and once it is accepted the answers of the new
+server count.
+
 A closed group stays readable where it was, for its members, for as long as that
 server runs.
 
@@ -59,7 +66,7 @@ after it. So a server tells two requests apart:
 
 | The copy | Its server | What it can be |
 |---|---|---|
-| reaches a vote for this address | closed the group | going on |
+| reaches a vote for this address, with this server's key | closed the group | going on |
 | reaches a vote for another address | closed the group | a recovery |
 | reaches no vote | may still be recording | a recovery |
 

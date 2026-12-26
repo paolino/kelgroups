@@ -16,6 +16,8 @@ a session; reads send it back as @Authorization: Bearer <session>@.
 
 * @GET /kel/<prefix>[?after=<sn>]@: an identity's own KEL, whole or
   the events after a sequence number, for that identity.
+* @GET /server@: the key this server signs with, for anybody, also for a
+  page of another server.
 * @GET /groups/<gid>@: the group index (its head and the KEL tips of
   everyone who signed an action of the group or was added to it) and the
   group as of its last action, for a current member.
@@ -28,6 +30,10 @@ Every refusal answers its status and
 @{"error": <class>, "detail": <text>}@ and stores nothing. Somebody who
 may not read a group, or act in it, gets the same answer whether it
 exists or not.
+
+What the server says of a group, as the answer to an action and to a reading
+of @GET /groups/<gid>@, it also signs ("KelGroups.Said"):
+@"said": {"key": <key>, "text": <text>, "signature": <signature>}@.
 -}
 module KelGroups.Server
     ( kelApp
@@ -105,12 +111,16 @@ import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , StoreRefusal (..)
-    , admitAction
+    , deliverAction
     , hostedNow
+    , ownKey
+    , sayNow
     , startFrom
     , submitMemberEvent
     )
 import KelGroups.ReadProof (readProof)
+import KelGroups.Said (Said (..))
+import KelGroups.ServerKey (ServerKey, serverKeyText)
 import Keri.Event (eventDigest, eventSequenceNumber)
 import Keri.Kel (SignedEvent (..))
 import Network.HTTP.Types
@@ -158,6 +168,7 @@ kelApp access kels mFallback req respond =
         ("POST", ["kel"]) -> handlePostKel kels req respond
         ("GET", ["kel", pfx]) ->
             handleGetKel access kels pfx req respond
+        ("GET", ["server"]) -> respond (serverResponse (ownKey kels))
         ("GET", ["groups", g]) ->
             handleGetGroup access kels g req respond
         ("GET", ["groups", g, "kel", pfx]) ->
@@ -229,16 +240,42 @@ canonicalSn mv = do
         _ -> Nothing
 
 -- --------------------------------------------------------
+-- The key of the server, and what it signs
+-- --------------------------------------------------------
+
+{- | The key, for whoever founds a group here or moves one here: that is
+asked from the page of the server the group is on.
+-}
+serverResponse :: ServerKey -> Response
+serverResponse key =
+    responseLBS
+        status200
+        (("Access-Control-Allow-Origin", "*") : jsonHeaders)
+        (encode (object ["key" .= serverKeyText key]))
+
+saidField :: Maybe Said -> [Pair]
+saidField said =
+    [ "said"
+        .= object
+            [ "key" .= serverKeyText saidKey
+            , "text" .= saidText
+            , "signature" .= saidSignature
+            ]
+    | Just Said{saidKey, saidText, saidSignature} <- [said]
+    ]
+
+-- --------------------------------------------------------
 -- The group as of its last action
 -- --------------------------------------------------------
 
 groupFields :: Group -> [Pair]
 groupFields
-    group@Group{groupRoster, config, proposals, lastTime} =
+    group@Group{groupRoster, config, proposals, lastTime, acceptedKey} =
         [ "members" .= members groupRoster
         , "admins" .= admins groupRoster
         , "silent" .= silentMembers group
         , "settings" .= settings config
+        , "server" .= serverKeyText acceptedKey
         , "proposals" .= map proposal proposals
         , "time" .= lastTime
         ]
@@ -281,7 +318,8 @@ mutationOf m = case encodePayload (Propose m) of
 {- | Admit a group action: a signed interaction in the wire form of
 @POST /kel@. 200 with the group, its new head, the signer and the
 event's sequence number, also for an identical retry; otherwise the
-refusal status of 'groupRefusalStatus', nothing stored.
+refusal status of 'groupRefusalStatus', nothing stored. With what the server
+signs of it, but for an event that is no action signed by its signer.
 -}
 handlePostAction :: MemberKels s -> Application
 handlePostAction kels req respond = do
@@ -290,23 +328,29 @@ handlePostAction kels req respond = do
         Left err ->
             respond $ refusalResponse status400 "notDecodable" (T.pack err)
         Right se -> do
-            r <- admitAction kels se
+            (r, said) <- deliverAction kels se
             respond $ case r of
                 Left refused ->
                     let refusal = withoutExistence refused
-                    in  refusalResponse
+                    in  refusalWith
+                            (saidField said)
                             (groupRefusalStatus refusal)
                             (groupRefusalName refusal)
-                            (groupRefusalDetail refusal)
+                            ( case refusal of
+                                -- whoever founds a group learns the key to name
+                                KeyOfAnotherServer -> serverKeyText (ownKey kels)
+                                _ -> groupRefusalDetail refusal
+                            )
                 Right adm ->
                     responseLBS status200 jsonHeaders $
                         encode $
-                            object
+                            object $
                                 [ "group" .= admittedGroup adm
                                 , "head" .= admittedHead adm
                                 , "prefix" .= admittedPrefix adm
                                 , "sn" .= admittedSn adm
                                 ]
+                                    <> saidField said
 
 {- | What a refused action answers: a group that does not exist is
 answered as one the signer is no member of.
@@ -344,6 +388,8 @@ groupRefusalStatus = \case
     AdminPresent -> status409
     CandidateSilent -> status409
     AlreadyThere -> status409
+    AlreadyAccepted -> status409
+    KeyOfAnotherServer -> status409
     OlderRules -> status409
     NotLocked -> status422
     InClear -> status422
@@ -382,6 +428,8 @@ groupRefusalName = \case
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
     AlreadyThere -> "alreadyThere"
+    AlreadyAccepted -> "alreadyAccepted"
+    KeyOfAnotherServer -> "keyOfAnotherServer"
     OlderRules -> "olderRules"
     NotLocked -> "notLocked"
     InClear -> "inClear"
@@ -452,10 +500,14 @@ kelRefusalDetail = \case
 
 -- | @{"error": <class>, "detail": <text>}@.
 refusalResponse :: Status -> Text -> Text -> Response
-refusalResponse status cls detail =
+refusalResponse = refusalWith []
+
+-- | The same, with something more.
+refusalWith :: [Pair] -> Status -> Text -> Text -> Response
+refusalWith more status cls detail =
     responseLBS status jsonHeaders $
         encode $
-            object ["error" .= cls, "detail" .= detail]
+            object (["error" .= cls, "detail" .= detail] <> more)
 
 -- --------------------------------------------------------
 -- Signing in: POST /challenges, POST /sessions
@@ -562,13 +614,25 @@ reading
     -> (Response -> IO b)
     -> (Hosted -> Text -> Response)
     -> IO b
-reading access kels req respond answer = do
+reading access kels req respond answer =
+    readingWith access ((,()) <$> hostedNow kels) req respond $
+        \hosted () -> answer hosted
+
+-- | The same, from a state read with something more.
+readingWith
+    :: Access
+    -> IO (Hosted, a)
+    -> Request
+    -> (Response -> IO b)
+    -> (Hosted -> a -> Text -> Response)
+    -> IO b
+readingWith access now req respond answer = do
     held <- maybe (pure Nothing) (sessionReader access) (bearer req)
-    hosted <- hostedNow kels
+    (hosted, more) <- now
     respond . noStore $ case held of
         Just Reader{readerPrefix, readerKeys}
             | stillKeys hosted readerPrefix == Just readerKeys ->
-                answer hosted readerPrefix
+                answer hosted more readerPrefix
         _ ->
             refusalResponse
                 status401
@@ -613,13 +677,13 @@ with the head; sorted by prefix, every signer of an action of the
 group and every identity added to it with the tip of its history as the
 reader is shown it; and the group as of its last action: members,
 admins, who is silent, the settings, the open proposals with their
-deadlines and the time of that action; and the address the group has
-moved to, null while it is served here.
+deadlines and the time of that action; the address the group has
+moved to, null while it is served here; and the head, signed.
 -}
 handleGetGroup
     :: Access -> MemberKels s -> Text -> Application
 handleGetGroup access kels g req respond =
-    reading access kels req respond $ \hosted reader ->
+    readingWith access (sayNow kels g) req respond $ \hosted said reader ->
         case memberOf hosted reader g of
             Nothing -> notAMember
             Just chain ->
@@ -642,6 +706,7 @@ handleGetGroup access kels g req respond =
                                     .= (addressText <$> movedAway hosted g)
                                 ]
                                     <> groupFields (chainGroup chain)
+                                    <> saidField said
 
 {- | The history of an identity of the group as a current member reads
 it, with @?after=<sn>@ as for one's own. An admin also reads the one of
@@ -740,6 +805,7 @@ startRefusalStatus = \case
     BadLine _ -> status422
     CopyAhead -> status422
     NotMovedHere _ -> status403
+    MovedToAnotherKey _ -> status403
 
 -- | Stable machine-readable name of the refusal of a copy.
 startRefusalName :: StartRefusal -> Text
@@ -751,6 +817,7 @@ startRefusalName = \case
     BadLine _ -> "badLine"
     CopyAhead -> "copyAhead"
     NotMovedHere _ -> "notMovedHere"
+    MovedToAnotherKey _ -> "movedToAnotherKey"
 
 {- | What the refusal is about: an identity, the reason, or the address the
 history moves the group to, empty when it moves it nowhere.
@@ -764,6 +831,7 @@ startRefusalDetail = \case
     BadLine why -> T.pack why
     CopyAhead -> "its last action is ahead of the server's clock"
     NotMovedHere to -> maybe "" addressText to
+    MovedToAnotherKey key -> serverKeyText key
 
 -- | The chain of a group, to a current member of it.
 memberOf :: Hosted -> Text -> Text -> Maybe Chain

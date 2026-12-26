@@ -53,19 +53,27 @@ theorem Kept.trans {p q r : Proposal} (h : Kept p q) (k : Kept q r) : Kept p r :
   ⟨k.id.trans h.id, k.proposer.trans h.proposer, k.mutation.trans h.mutation,
     k.due.trans h.due, fun x hx => h.approvals x (k.approvals x hx)⟩
 
+/-- A change that gives the members this key to check the server with. -/
+def Mutation.accepts (k : ServerKey) : Mutation → Prop
+  | .accept k' => k' = k
+  | .move _ k' => k' = k
+  | _ => False
+
 /-- What holds between a group and the group after anything that is not an
     action's own effect or the judging of new waits. -/
 structure Later (g g' : Group) : Prop where
   members : ∀ x ∈ g'.members, x ∈ g.members
   proposals : ∀ q ∈ g'.proposals, ∃ p ∈ g.proposals, Kept p q
   config : g'.config = g.config ∨ ∃ p ∈ g.proposals, p.mutation = .configure g'.config
+  /-- Another key of the server comes only from an open proposal for it. -/
+  key : g'.place.key = g.place.key ∨ ∃ p ∈ g.proposals, p.mutation.accepts g'.place.key
   last : g'.last = g.last
   sound : Sound g → Sound g'
   /-- Proposals are only closed, never opened or given another id. -/
   ids : (g'.proposals.map Proposal.id).Sublist (g.proposals.map Proposal.id)
 
 theorem Later.refl (g : Group) : Later g g :=
-  ⟨fun _ h => h, fun q h => ⟨q, h, .refl q⟩, .inl rfl, rfl, id, .refl _⟩
+  ⟨fun _ h => h, fun q h => ⟨q, h, .refl q⟩, .inl rfl, .inl rfl, rfl, id, .refl _⟩
 
 theorem Later.trans {g g' g'' : Group} (h : Later g g') (k : Later g' g'') :
     Later g g'' where
@@ -77,6 +85,11 @@ theorem Later.trans {g g' g'' : Group} (h : Later g g') (k : Later g' g'') :
   config := by
     rcases k.config with e | ⟨q, hq, hm⟩
     · rw [e]; exact h.config
+    · obtain ⟨p, hp, hpq⟩ := h.proposals q hq
+      exact .inr ⟨p, hp, by rw [← hpq.mutation]; exact hm⟩
+  key := by
+    rcases k.key with e | ⟨q, hq, hm⟩
+    · rw [e]; exact h.key
     · obtain ⟨p, hp, hpq⟩ := h.proposals q hq
       exact .inr ⟨p, hp, by rw [← hpq.mutation]; exact hm⟩
   last := k.last.trans h.last
@@ -92,6 +105,7 @@ theorem later_proposals (g : Group) (ps : List Proposal)
   members _ hx := hx
   proposals := h
   config := .inl rfl
+  key := .inl rfl
   last := rfl
   sound s :=
     { admins_members := s.admins_members
@@ -111,6 +125,7 @@ theorem later_see (g : Group) (x : Ident) (t : Nat) : Later g (g.see x t) where
   members _ h := h
   proposals q h := ⟨q, h, .refl q⟩
   config := .inl rfl
+  key := .inl rfl
   last := rfl
   sound s :=
     { admins_members := s.admins_members
@@ -148,6 +163,7 @@ theorem later_hush (g : Group) (t : Nat) (who : List Ident) :
       { members := fun _ h => h
         proposals := fun q hq => let ⟨p, hp, k, _⟩ := kept q hq; ⟨p, hp, k⟩
         config := .inl rfl
+        key := .inl rfl
         last := rfl
         sound := fun s => ?_
         ids := by rw [List.map_map]; exact List.Sublist.refl _ }
@@ -187,7 +203,8 @@ theorem apply_members (g : Group) (t : Nat) (m : Mutation) :
   | grant y => exact hx
   | revoke y => exact hx
   | configure c => exact hx
-  | move a => exact hx
+  | move a k => exact hx
+  | accept k => exact hx
   | elect y => exact hx
 
 theorem guardOk_spec {r : Roster} (h : guardOk r = true) :
@@ -253,7 +270,16 @@ theorem apply_sound {g : Group} {t : Nat} {m : Mutation} (s : Sound g)
         approvals_here := s.approvals_here
         timed := fun _ => hc c rfl
         configs := s.configs }
-  | move a =>
+  | move a k =>
+    exact
+      { admins_members := s.admins_members
+        guard := s.guard
+        members_nodup := s.members_nodup
+        admins_nodup := s.admins_nodup
+        approvals_here := s.approvals_here
+        timed := s.timed
+        configs := s.configs }
+  | accept k =>
     exact
       { admins_members := s.admins_members
         guard := s.guard
@@ -282,6 +308,7 @@ theorem later_enact {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals
       { members := apply_members _ t _
         proposals := fun q hq => ?_
         config := ?_
+        key := ?_
         last := apply_last _ t _
         sound := fun s => apply_sound (h₀.sound s) hv fun c e => s.configs p hp c e
         ids := by rw [apply_proposals]; exact List.filter_sublist.map _ }
@@ -289,7 +316,16 @@ theorem later_enact {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals
       exact ⟨q, (List.mem_filter.mp hq).1, .refl q⟩
     · cases hm : p.mutation with
       | configure c => exact .inr ⟨p, hp, hm⟩
-      | move a => exact .inl rfl
+      | move a k => exact .inl rfl
+      | accept k => exact .inl rfl
+      | remove x => exact .inl rfl
+      | grant x => exact .inl rfl
+      | revoke x => exact .inl rfl
+      | elect x => exact .inl rfl
+    · cases hm : p.mutation with
+      | accept k => exact .inr ⟨p, hp, by simp [hm, Mutation.accepts, Mutation.apply]⟩
+      | move a k => exact .inr ⟨p, hp, by simp [hm, Mutation.accepts, Mutation.apply]⟩
+      | configure c => exact .inl rfl
       | remove x => exact .inl rfl
       | grant x => exact .inl rfl
       | revoke x => exact .inl rfl
@@ -548,7 +584,7 @@ theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Actio
   unfold membershipOk at hm
   unfold direct
   cases hp : a.payload with
-  | genesis c =>
+  | genesis c k =>
     simp only [hp] at hm
     have hc : 0 < c.silence ∧ 0 < c.wait := by
       simp [Config.valid] at hm; omega
@@ -665,16 +701,16 @@ theorem step_sound {idOf : Action → Digest} {skew : Nat} {ours : Ident → Boo
 theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Action}
     {x : Ident} (h : x ∈ (g.step idOf skew a).group.members) :
     x ∈ g.members ∨ a.payload = .add x ∨
-      ((∃ c, a.payload = .genesis c) ∧ a.signer = x) := by
+      ((∃ c k, a.payload = .genesis c k) ∧ a.signer = x) := by
   rw [step_group] at h
   have hd := judge_members skew _ a.time x h
   have old : x ∈ (g.ready a).members → x ∈ g.members := (later_ready g a).members x
   unfold direct at hd
   cases hp : a.payload with
-  | genesis c =>
+  | genesis c k =>
     simp only [hp] at hd
     simp at hd
-    exact .inr (.inr ⟨⟨c, rfl⟩, hd.symm⟩)
+    exact .inr (.inr ⟨⟨c, k, rfl⟩, hd.symm⟩)
   | add y =>
     simp only [hp] at hd
     rcases List.mem_cons.mp hd with rfl | hd
@@ -733,7 +769,7 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
       fun x hx => .inl (k.approvals x (happ x hx))⟩
   unfold direct at hd
   cases hp : a.payload with
-  | genesis c => simp only [hp] at hd; exact .inl (hp ▸ same hd)
+  | genesis c k => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | add y => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | leave => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | present => simp only [hp] at hd; exact .inl (hp ▸ same hd)

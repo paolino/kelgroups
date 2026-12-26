@@ -1,11 +1,13 @@
 {- |
 Module      : ServerIdentitySpec
-Description : The server holds no key
+Description : The one key a server holds
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-The server has no identity of its own: a fresh database holds
-no key table and no row, and the executable has no key commands.
+The server has no identity of its own, and no event of a member's or of a
+group's is signed by it. The one key it holds is the one it signs its answers
+with: made at its first start, and neither taken in nor given out by the
+executable.
 -}
 module ServerIdentitySpec (spec) where
 
@@ -51,15 +53,15 @@ server args = do
 spec :: Spec
 spec = describe "no server identity" $ do
     it
-        "INV-38-NO-SERVER-KEY/store: a freshly opened database has no \
-        \key table and no row"
+        "INV-38-NO-SERVER-KEY/store: a freshly opened database has no key \
+        \and no row but the one the server signs its answers with"
         $ withDb
         $ \path -> withKels path $ \_ -> SQL.withConnection path $ \conn -> do
             names <- tableNames conn
             rows <- dumpTables conn
-            names `shouldSatisfy` (not . null)
-            filter keyish names `shouldBe` []
-            [(n, length rs) | (n, rs) <- rows, not (null rs)] `shouldBe` []
+            filter keyish names `shouldBe` ["server_key"]
+            [(n, length rs) | (n, rs) <- rows, not (null rs)]
+                `shouldBe` [("server_key", 1)]
 
     it
         "INV-38-NO-SERVER-KEY/cli: the executable has no key export or \

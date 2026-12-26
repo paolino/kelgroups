@@ -21,13 +21,15 @@ import KelGroups.GroupView (groupView)
 import KelGroups.GroupView qualified as GV
 import KelGroups.Vote.State
     ( Question (..)
+    , closureCauseOf
     , franchise
     , franchiseSize
     , isResponsabile
     , verdictOf
     )
 import KelGroups.Vote.Types
-    ( QuestionKind (..)
+    ( ClosureCause (..)
+    , QuestionKind (..)
     , Verdict (..)
     )
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -150,19 +152,39 @@ spec = describe "Vote group view" $ do
             GV.present silentB `shouldBe` ["a", "c"]
 
         it
-            "is one of the members who can be present, as those who are no admin" $ do
-            let v = groupView ["a", "b", "c"] ["a"] ["c", "gone", "a"]
-            GV.present v `shouldBe` ["a", "c"]
+            "is one of the members who can be present, as those who are no admin"
+            $ do
+                let v = groupView ["a", "b", "c"] ["a"] ["c", "gone", "a"]
+                GV.present v `shouldBe` ["a", "c"]
 
-        it "has a ballot that is not read, on either side" $ do
-            verdict silentB (question ["a", "b"] []) `shouldBe` Open
-            verdict silentB (question [] ["a", "b"]) `shouldBe` Open
-            verdict silentB (Question (Permission "b") "a" ["b"] [])
+        it "keeps counting a ballot it cast on a collective question" $ do
+            verdict silentB (question ["a", "b"] []) `shouldBe` Positive
+            verdict silentB (question [] ["a", "b"]) `shouldBe` Negative
+
+        it "does not let a question pass because a no went silent" $ do
+            let two = ["a", "b"]
+                bSilent = groupView two two ["a"]
+                allOfThem n = n
+            verdictOf allOfThem bSilent (question ["a"] ["b"])
+                `shouldBe` Open
+            verdictOf allOfThem bSilent (question ["b"] ["a"])
                 `shouldBe` Open
 
-        it "has a ballot that counts again when it returns" $ do
-            verdict everyone (question ["a", "b"] []) `shouldBe` Positive
-            verdict everyone (question [] ["a", "b"]) `shouldBe` Negative
+        it "does not hold a question up when it did not vote" $
+            verdictOf (\n -> n) silentB (question ["a", "c"] [])
+                `shouldBe` Positive
+
+        it "closes as a plain tally on the ballot it cast" $ do
+            closureCauseOf silentB (question ["a", "b"] []) Positive
+                `shouldBe` Tally
+            closureCauseOf silentB (question [] ["a", "b"]) Negative
+                `shouldBe` Tally
+
+        it "is not heard on a permission question while it is silent" $ do
+            verdict silentB (Question (Permission "b") "a" ["b"] [])
+                `shouldBe` Open
+            verdict everyone (Question (Permission "b") "a" ["b"] [])
+                `shouldBe` Positive
 
         it "leaves every question open while every admin is silent" $
             verdictOf

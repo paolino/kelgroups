@@ -49,6 +49,7 @@ import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
 import KelGroups.Client.Address (Address)
 import KelGroups.Client.Kel (Digest, Prefix)
+import KelGroups.Client.ServerKey (ServerKey, noServerKey)
 
 -- | How many of `n` voters an application question needs.
 data ThresholdRule
@@ -72,14 +73,17 @@ type Config =
   , rulesVersion :: BigInt
   }
 
--- | A change that has to be voted.
+-- | A change that has to be voted. A group is moved to an address and to the
+-- | key the server there signs with; `Accept` takes another key of the
+-- | server it is on.
 data Mutation
   = Remove Prefix
   | Grant Prefix
   | Revoke Prefix
   | Configure Config
   | Elect Prefix
-  | MoveTo Address
+  | MoveTo Address ServerKey
+  | Accept ServerKey
 
 derive instance eqMutation :: Eq Mutation
 
@@ -90,12 +94,13 @@ instance showMutation :: Show Mutation where
     Revoke x -> "Revoke " <> x
     Configure c -> "Configure " <> show c
     Elect x -> "Elect " <> x
-    MoveTo a -> "MoveTo " <> show a
+    MoveTo a k -> "MoveTo " <> show a <> " " <> show k
+    Accept k -> "Accept " <> show k
 
 -- | Lean `Payload`. A proposal's id is the digest of the action that
--- | opens it.
+-- | opens it. A genesis accepts the key of the server it is sent to.
 data Payload
-  = Genesis Config
+  = Genesis Config ServerKey
   | Add Prefix
   | Propose Mutation
   | Approve Digest
@@ -107,7 +112,7 @@ derive instance eqPayload :: Eq Payload
 
 instance showPayload :: Show Payload where
   show = case _ of
-    Genesis c -> "Genesis " <> show c
+    Genesis c k -> "Genesis " <> show c <> " " <> show k
     Add x -> "Add " <> x
     Propose m -> "Propose (" <> show m <> ")"
     Approve i -> "Approve " <> i
@@ -134,7 +139,8 @@ type Proposal =
   }
 
 -- | The replayed state of a group. `place` is where the admins last moved
--- | it, none as long as it is where it was founded.
+-- | it, none as long as it is where it was founded, and `acceptedKey` the
+-- | key it takes its server's answers with.
 type State =
   { roster :: Roster
   , seen :: Map Prefix BigInt
@@ -143,6 +149,7 @@ type State =
   , proposals :: Array Proposal
   , lastTime :: BigInt
   , place :: Maybe Address
+  , acceptedKey :: ServerKey
   }
 
 -- | What an action is to the group.
@@ -163,6 +170,7 @@ emptyState =
   , proposals: []
   , lastTime: zero
   , place: Nothing
+  , acceptedKey: noServerKey
   }
 
 -- | A rule asks for between 1 and `n` approvals for every positive `n`.
@@ -278,7 +286,8 @@ applyMutation t m s = case m of
       s { roster = Roster r { admins = Array.filter (_ /= x) r.admins } }
   Configure c -> s { config = c }
   Elect x -> promote x
-  MoveTo a -> s { place = Just a }
+  MoveTo a k -> s { place = Just a, acceptedKey = k }
+  Accept k -> s { acceptedKey = k }
   where
   promote x =
     let
@@ -302,7 +311,8 @@ validAt s m = do
       notAdmin x
       unless (Set.member x s.here) $ Left "candidateSilent"
       unless (Array.null (presentAdmins s)) $ Left "adminPresent"
-    MoveTo a -> when (s.place == Just a) $ Left "alreadyThere"
+    MoveTo a _ -> when (s.place == Just a) $ Left "alreadyThere"
+    Accept k -> when (s.acceptedKey == k) $ Left "alreadyAccepted"
   unless (guardOk (applyMutation zero m s).roster) $ Left "lastAdmin"
   where
   member x = unless (Array.elem x (members s)) $ Left "targetNotMember"
@@ -402,9 +412,10 @@ advance t s0 = go s0.lastTime s0
 
 direct :: Move -> State -> State
 direct m s = case m.payload of
-  Genesis c -> s
+  Genesis c k -> s
     { roster = Roster { members: [ m.signer ], admins: [ m.signer ] }
     , config = c
+    , acceptedKey = k
     }
   Add x ->
     let
@@ -464,7 +475,7 @@ membershipOk
   -> Move
   -> Either String Unit
 membershipOk skew ours s m = case m.payload of
-  Genesis c -> unless (configValid skew c) $ Left "invalidConfig"
+  Genesis c _ -> unless (configValid skew c) $ Left "invalidConfig"
   Add x -> do
     byAdmin
     ours x
@@ -516,7 +527,7 @@ admit skew home group s m = do
   pure (step skew s m)
   where
   genesis = case m.payload of
-    Genesis _ -> true
+    Genesis _ _ -> true
     _ -> false
   ours x = case home x of
     Nothing -> Left "memberNotHosted"
