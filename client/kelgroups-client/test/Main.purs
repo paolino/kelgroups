@@ -20,6 +20,7 @@ import Test.SubmitSpec as SubmitSpec
 import Test.LockedGroupSpec as LockedGroupSpec
 import Test.LockedSpec as LockedSpec
 import Test.MoveSpec as MoveSpec
+import Test.NewerKindSpec as NewerKindSpec
 import Test.PurposeSpec as PurposeSpec
 import Test.ReaderSpec as ReaderSpec
 import Test.RulesSpec as RulesSpec
@@ -44,4 +45,4 @@ main = do
       JwkSpec.run
       log ""
       log "=== Client validation, replay, fold and sync ==="
-      launchAff_ $ void $ checkAll (KelSpec.checks <> RulesSpec.checks <> GroupSpec.checks <> SyncSpec.checks <> ExactSpec.checks <> ReaderSpec.checks <> SubmitSpec.checks <> PurposeSpec.checks <> MoveSpec.checks <> SaidSpec.checks <> LockedSpec.checks <> LockedGroupSpec.checks)
+      launchAff_ $ void $ checkAll (KelSpec.checks <> RulesSpec.checks <> GroupSpec.checks <> SyncSpec.checks <> ExactSpec.checks <> ReaderSpec.checks <> SubmitSpec.checks <> PurposeSpec.checks <> MoveSpec.checks <> SaidSpec.checks <> LockedSpec.checks <> LockedGroupSpec.checks <> NewerKindSpec.checks)

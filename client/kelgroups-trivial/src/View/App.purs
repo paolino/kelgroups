@@ -22,7 +22,7 @@ import KelGroups.Client.Address (addressText)
 import KelGroups.Client.Api (httpTransport)
 import KelGroups.Client.Group (GroupView, viewRecord, Mutation(..), Payload(..), Roster(..))
 import KelGroups.Client.Jwk (parseJwkJson)
-import KelGroups.Client.Kel (SyncRefusal(..))
+import KelGroups.Client.Kel (SyncRefusal(..), newerKindReason)
 import KelGroups.Client.Reader (Reader, newReader)
 import KelGroups.Client.ServerKey (serverKeyText)
 import KelGroups.Client.Sync (sync)
@@ -164,3 +164,4 @@ refusal = case _ of
   HistoryRewritten h -> "History rewritten: " <> h.prefix <> " at s " <> show h.s
   NotSigner n -> "Not a signer: " <> n.prefix
   Transport t -> "Server answered " <> show t.status <> ": " <> t.detail
+  NewerKind k -> "History " <> k.prefix <> " at s " <> show k.s <> " was " <> newerKindReason
