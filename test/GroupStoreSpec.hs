@@ -135,7 +135,9 @@ chainOf kels g = fmap (map Group.signed . chainActions) <$> lookupChain kels g
 memberTable :: Connection -> IO Text
 memberTable c =
     tableNames c >>= \ts -> case filter
-        (`notElem` ["group_since", "removed_history", "waiting_since"])
+        ( `notElem`
+            ["group_since", "removed_history", "server_key", "waiting_since"]
+        )
         ts of
         [t] -> pure t
         _ -> fail ("expected one member KEL table, got " <> show ts)

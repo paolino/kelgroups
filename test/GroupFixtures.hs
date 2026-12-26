@@ -12,6 +12,11 @@ module GroupFixtures
     ( -- * Anchors (data model D1)
       testTime
     , admitNow
+    , testSigner
+    , testKey
+    , otherKey
+    , openTestKels
+    , withTestKey
     , genesisPayload
     , genesisAnchor
     , genesisConfig
@@ -37,15 +42,30 @@ module GroupFixtures
     ) where
 
 import Data.Aeson (Value (..), object, (.=))
+import Data.ByteString qualified as BS
 import Data.Scientific (base10Exponent, coefficient, scientific)
 import Data.Text (Text)
 import Data.Text qualified as T
+import KelGroups.App (AppRules, noApp)
 import KelGroups.Group
     ( Admission
     , Admitted (..)
     , GroupRefusal
     , Hosted
     , admit
+    )
+import KelGroups.Kel.Store
+    ( MemberKels
+    , closeMemberKels
+    , openMemberKelsWith
+    , publicWaiting
+    )
+import KelGroups.ServerKey
+    ( ServerKey
+    , ServerSigner
+    , serverKeyText
+    , signerFrom
+    , signerKey
     )
 import Keri.Event (Event, eventDigest, eventPrefix)
 import Keri.Event.Interaction
@@ -86,10 +106,37 @@ genesisConfig =
                 ]
         ]
 
--- | @{"t": "genesis", "config": c}@.
+-- | What every test server signs with.
+testSigner :: ServerSigner
+testSigner = either error id (signerFrom (BS.replicate 32 7))
+
+testKey :: ServerKey
+testKey = signerKey testSigner
+
+-- | The key of a server that is none of these.
+otherKey :: ServerKey
+otherKey =
+    signerKey (either error id (signerFrom (BS.replicate 32 8)))
+
+-- | A store as 'openMemberKels' opens it, that signs with the test key.
+openTestKels
+    :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
+openTestKels = openMemberKelsWith (pure testSigner) publicWaiting
+
+{- | Give the file of a server that is not started yet the test key, which it
+then keeps.
+-}
+withTestKey :: FilePath -> IO ()
+withTestKey path = openTestKels noApp (pure 0) path >>= closeMemberKels
+
+-- | @{"t": "genesis", "config": c, "server": k}@, for the test servers.
 genesisPayload :: Value
 genesisPayload =
-    object ["t" .= ("genesis" :: Text), "config" .= genesisConfig]
+    object
+        [ "t" .= ("genesis" :: Text)
+        , "config" .= genesisConfig
+        , "server" .= serverKeyText testKey
+        ]
 
 -- | The anchor of a genesis.
 genesisAnchor :: Value
@@ -107,7 +154,7 @@ admitNow
     -> SignedEvent
     -> Either GroupRefusal (Hosted, Admission)
 admitNow h se =
-    (\a -> (admittedState a, admission a)) <$> admit testTime h se
+    (\a -> (admittedState a, admission a)) <$> admit testKey testTime h se
 
 -- | @{"t": "app", "data": d}@.
 appPayload :: Value -> Value

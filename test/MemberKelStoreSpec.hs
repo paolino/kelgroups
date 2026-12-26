@@ -15,6 +15,7 @@ module MemberKelStoreSpec
     ( spec
     , withDb
     , withKels
+    , keyless
     , oldPathTables
     , tableNames
     , dumpTables
@@ -46,7 +47,7 @@ import Database.SQLite.Simple
     , query_
     , withConnection
     )
-import GroupFixtures (testTime)
+import GroupFixtures (openTestKels, testTime)
 import KelGroups.App (noApp)
 import KelGroups.Kel
     ( KelRefusal (..)
@@ -60,7 +61,6 @@ import KelGroups.Kel.Store
     ( MemberKels
     , closeMemberKels
     , lookupMemberKel
-    , openMemberKels
     , submitMemberEvent
     )
 import Keri.Event (RotationData (..), eventDigest)
@@ -127,7 +127,7 @@ data Opened = Opened
 -- | The member KEL store open on a file.
 withKels :: FilePath -> (MemberKels () -> IO a) -> IO a
 withKels path =
-    bracket (openMemberKels noApp (pure testTime) path) closeMemberKels
+    bracket (openTestKels noApp (pure testTime) path) closeMemberKels
 
 withOpened :: FilePath -> (Opened -> IO a) -> IO a
 withOpened path act =
@@ -139,7 +139,9 @@ memberTable :: FilePath -> IO Text
 memberTable path =
     withKels path $ \_ ->
         withConnection path tableNames >>= \ts -> case filter
-            (`notElem` ["group_since", "removed_history", "waiting_since"])
+            ( `notElem`
+                ["group_since", "removed_history", "server_key", "waiting_since"]
+            )
             ts of
             [t] -> pure t
             _ -> error ("expected one member KEL table, got " <> show ts)
@@ -604,15 +606,16 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
 
         it
             "INV-40-SCHEMA/store: a freshly opened database holds only the \
-            \tables of this store and no row; a file that also holds the old \
+            \tables of this store and no row but the server's key; a file that also holds the old \
             \path's tables opens and leaves them untouched"
             $ withDb
             $ \path -> do
                 fresh <- withKels path $ \_ -> withConnection path dumpTables
-                fresh
+                map keyless fresh
                     `shouldBe` [ ("group_since", [])
                                , ("member_kel_events", [])
                                , ("removed_history", [])
+                               , ("server_key", [])
                                , ("waiting_since", [])
                                ]
                 withDb $ \old -> do
@@ -625,6 +628,7 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                                 [ "group_since"
                                 , "member_kel_events"
                                 , "removed_history"
+                                , "server_key"
                                 , "waiting_since"
                                 ]
                           )
@@ -667,3 +671,9 @@ oldPathTables c = do
 
 samePrefix :: Chain -> Chain -> Bool
 samePrefix a b = chPrefix a == chPrefix b
+
+-- | The one row a fresh database has: the key its server signs answers with.
+keyless :: (Text, [[SQLData]]) -> (Text, [[SQLData]])
+keyless = \case
+    ("server_key", [_]) -> ("server_key", [])
+    table -> table

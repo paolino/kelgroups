@@ -18,6 +18,7 @@ import Data.List (nub)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
+import GroupFixtures (otherKey, testKey)
 import KelGroups.App
     ( AppRefusal (..)
     , AppRules (..)
@@ -77,7 +78,7 @@ act :: Integer -> Text -> Payload -> Move
 act t s = Move "" s t
 
 create :: Integer -> Text -> Config -> Move
-create t s c = act t s (Genesis c)
+create t s c = act t s (Genesis c testKey)
 
 add :: Integer -> Text -> Text -> Move
 add t s x = act t s (Add x)
@@ -1020,12 +1021,13 @@ genMutation who =
         , Revoke <$> elements who
         , Elect <$> elements who
         , Configure <$> genConfig
+        , Accept <$> elements [testKey, otherKey]
         ]
 
 genPayload :: Gen Payload
 genPayload =
     oneof
-        [ Genesis <$> genConfig
+        [ (`Genesis` testKey) <$> genConfig
         , Add <$> elements people
         , Propose <$> genMutation people
         , Approve <$> elements ["1", "2"]

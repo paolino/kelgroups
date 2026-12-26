@@ -66,7 +66,7 @@ import MemberKelServerSpec
 import MemberKelStoreSpec (withDb, withKels)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
-import ServerFixtures (storedKel, testAccess)
+import ServerFixtures (storedKel, testAccess, withoutSaid)
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -122,7 +122,7 @@ admittedBody g se =
         ]
 
 admitted :: Text -> SignedEvent -> (Int, Value) -> Property
-admitted g se r = r === (200, admittedBody g se)
+admitted g se r = fmap withoutSaid r === (200, admittedBody g se)
 
 -- | The KEL of a prefix as GET /kel returns it.
 kelOf :: Srv -> Text -> IO (Int, Either String [SignedEvent])
@@ -320,9 +320,9 @@ spec = describe "POST /actions" $ modifyMaxSuccess (const 10) $ do
                         signatures otherSet /= signatures x
                     , admitted gid g rg
                     , admitted gid x rx
-                    , rx1 === rx
-                    , rx2 === rx
-                    , rg2 === rg
+                    , fmap withoutSaid rx1 === fmap withoutSaid rx
+                    , fmap withoutSaid rx2 === fmap withoutSaid rx
+                    , fmap withoutSaid rg2 === fmap withoutSaid rg
                     , admitted gid y ry
                     , refused 409 "notTipSuccessor" alt1
                     , refused 409 "notTipSuccessor" alt2

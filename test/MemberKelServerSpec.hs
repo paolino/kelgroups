@@ -35,6 +35,7 @@ import Data.List (isInfixOf, sort)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (withConnection)
+import GroupFixtures (withTestKey)
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store (lookupMemberKel)
 import KelGroups.Server (kelApp)
@@ -65,6 +66,7 @@ import MemberKelFixtures
     )
 import MemberKelStoreSpec
     ( dumpTables
+    , keyless
     , oldPathTables
     , tableNames
     , withDb
@@ -504,7 +506,7 @@ classSpec = modifyMaxSuccess (const 10) $ do
 
 -- | The built executable on a free port and a fresh database.
 withServerExe :: (Int -> IO a) -> IO a
-withServerExe act = withDb $ \db -> withServerExeOn db act
+withServerExe act = withDb $ \db -> withTestKey db >> withServerExeOn db act
 
 -- | The built executable on a free port and this database file.
 withServerExeOn :: FilePath -> (Int -> IO a) -> IO a
@@ -681,16 +683,17 @@ removedSpec = do
 
     it
         "INV-40-SCHEMA/cli: the executable opens a fresh database with \
-        \only the tables of this store and no row; it serves a file holding \
+        \only the tables of this store and no row but the server's key; it serves a file holding \
         \the old path's tables and leaves them untouched"
         $ do
             ch <- generate genRotChain
             fresh <- withDb $ \db ->
                 withServerExeOn db $ \_ -> withConnection db dumpTables
-            fresh
+            map keyless fresh
                 `shouldBe` [ ("group_since", [])
                            , ("member_kel_events", [])
                            , ("removed_history", [])
+                           , ("server_key", [])
                            , ("waiting_since", [])
                            ]
             withDb $ \db -> do
@@ -706,6 +709,7 @@ removedSpec = do
                             [ "group_since"
                             , "member_kel_events"
                             , "removed_history"
+                            , "server_key"
                             , "waiting_since"
                             ]
                       )

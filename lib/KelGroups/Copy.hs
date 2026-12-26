@@ -18,9 +18,10 @@ The wire form is
 
 A copy says nothing of whether it is the latest. A server continues a
 group when its recorded history reaches a move of its admins to the
-address of that server. Anything else is a recovery: whoever runs the
-server asks for it, knowing that another server may still have the
-group.
+address and the key of that server. Anything else is a recovery: whoever
+runs the server asks for it, knowing that another server may still have
+the group. A group so recovered goes on accepting the key it had, until
+its admins accept the one of this server.
 -}
 module KelGroups.Copy
     ( Copy (..)
@@ -68,6 +69,7 @@ import KelGroups.Kel.Codec
     , encodeSignedEvent
     , exactKeys
     )
+import KelGroups.ServerKey (ServerKey)
 import Keri.Event (eventDigest)
 import Keri.Kel (SignedEvent (..))
 
@@ -140,6 +142,8 @@ data StartRefusal
       CopyAhead
     | -- | The history moves the group to another address, or to none
       NotMovedHere (Maybe Address)
+    | -- | The history moves the group here, to a server with another key
+      MovedToAnotherKey ServerKey
     deriving stock (Show, Eq)
 
 -- | What a start leads to.
@@ -152,8 +156,8 @@ data Started = Started
     -- ^ The events to store, each history in order
     }
 
-{- | Lean @Server.start@ at the clock @now@ on the server reached at
-@here@. Refused while the group is served here. The identities made for
+{- | Lean @Server.start@ at the clock @now@ on the server with this key
+reached at @here@. Refused while the group is served here. The identities made for
 a group that was never here are taken from the copy alone, so that
 nobody hosted beforehand can stop it; those of a group that comes back
 go on from what was recorded here.
@@ -163,27 +167,32 @@ history of the group: a copy that no server would take is refused for
 what is wrong in it, whether the group was ever here or not.
 -}
 startGroup
-    :: Integer
+    :: ServerKey
+    -> Integer
     -> Maybe Address
     -> How
     -> Hosted
     -> Copy
     -> Either StartRefusal Started
-startGroup now here how hosted copy =
-    first (`fromMaybe` anywhere) (startOn now here how hosted copy)
+startGroup key now here how hosted copy =
+    first (`fromMaybe` anywhere) (startOn key now here how hosted copy)
   where
     anywhere =
-        either Just (const Nothing) (startOn now Nothing Recover empty copy)
+        either
+            Just
+            (const Nothing)
+            (startOn key now Nothing Recover empty copy)
     empty = Hosted Map.empty Map.empty Map.empty
 
 startOn
-    :: Integer
+    :: ServerKey
+    -> Integer
     -> Maybe Address
     -> How
     -> Hosted
     -> Copy
     -> Either StartRefusal Started
-startOn now here how hosted Copy{copyGroup, copyKels} = do
+startOn key now here how hosted Copy{copyGroup, copyKels} = do
     when (present && isNothing (movedAway hosted copyGroup)) $
         Left StillServed
     copied <- foldM one Map.empty copyKels
@@ -199,10 +208,12 @@ startOn now here how hosted Copy{copyGroup, copyKels} = do
     let strangers = Map.keysSet copied `Set.difference` chainPeople chain
     unless (Set.null strangers) $
         Left (NotOfThisGroup (Set.findMin strangers))
-    let Group{lastTime, place} = chainGroup chain
+    let Group{lastTime, place, acceptedKey} = chainGroup chain
     unless (lastTime <= now) $ Left CopyAhead
     unless (how == Recover || (isJust place && place == here)) $
         Left (NotMovedHere place)
+    unless (how == Recover || acceptedKey == key) $
+        Left (MovedToAnotherKey acceptedKey)
     pure
         Started
             { startedHosted =
