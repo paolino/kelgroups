@@ -5,16 +5,26 @@ Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
 What members write is locked with a key of the group that the server never
-has. The key is in the history: each member finds a copy that only the key
+has. The key is in the history: each member finds a copy that only the secret
 they sign with opens. A new key comes with a copy for each member and with
 the key before it, locked with the new one.
+
+A copy is behind two locks, X25519 and ML-KEM-768 (FIPS 203), and opens only
+with both secrets, so whoever breaks one of the two alone reads nothing (Lean
+@TwoLocks@). A member keeps nothing new: the X25519 secret is that of the key
+they sign with, and the ML-KEM one is made from the same seed. What a copy
+holds is the X25519 key made for all, 32 bytes, what ML-KEM seals for the
+member, 1088, and the group's key in a box, 48, whose key is made of what
+both locks give, of everything public in the copy, and of the group, the head
+and the member it is for.
 
 Every copy is made from the group's key by a fixed recipe, with nothing
 random, so whoever opens theirs makes the others again and sees whether
 they are right (Lean @Locked@). That is safe because the group's key is 32
-random bytes, which nobody can guess and try. The recipe never fails: for a
-key of a member nothing can be locked with, the copy is all zeros, or one
-such member could keep the group from changing its key.
+random bytes, which nobody can guess and try. The recipe never fails: for
+keys of a member nothing can be locked with, the copy is all zeros, or one
+such member could keep the group from changing its key. It is never a copy
+behind one lock.
 
 @KelGroups.Client.Locked@ is the same in the browser.
 -}
@@ -24,6 +34,12 @@ module KelGroups.Locked
     , groupKeyBytes
     , Place (..)
     , fingerprint
+    , Recipe (..)
+    , recipe
+    , Keys (..)
+    , quantumOf
+    , isQuantumKey
+    , copySize
     , copiesFor
     , openCopy
     , lockBefore
@@ -36,14 +52,27 @@ import Control.Monad (guard)
 import Crypto.Cipher.XSalsa qualified as XSalsa
 import Crypto.Hash (SHA512 (SHA512), hashWith)
 import Crypto.MAC.Poly1305 qualified as Poly1305
+import Crypto.PubKey.ML_KEM
+    ( Ciphertext
+    , DecapsulationKey
+    , EncapsulationKey
+    , ML_KEM_768
+    , decapsulate
+    , decode
+    , encapsulateWith
+    , encode
+    , generateWith
+    )
 import Data.Bits (clearBit, shiftL, shiftR, (.&.))
 import Data.ByteArray (constEq, convert)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
+import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import KelGroups.X25519 (agree, publicOf)
+import Numeric.Natural (Natural)
 
 -- | 32 random bytes, once.
 newtype GroupKey = GroupKey {groupKeyBytes :: ByteString}
@@ -63,39 +92,128 @@ data Place = Place {placeGroup :: Text, placeHead :: Text}
 fingerprint :: Place -> GroupKey -> ByteString
 fingerprint p (GroupKey k) = derive "kelgroups key name 1" [k, placed p]
 
-{- | The copies for the members who sign with these Ed25519 public keys, 80
-bytes each and in the same order. What each of them agrees on is agreed with
-one key made for all, and the slowest step of the recipe is taken once for
-all: a reader makes the copies of every key the group ever had.
+{- | The name and number of the recipe by which copies are made. Every change
+of key is written with them, and no program goes on from one it does not know.
 -}
-copiesFor :: Place -> GroupKey -> [ByteString] -> [ByteString]
-copiesFor p (GroupKey k) = map (fromMaybe none . (>>= copy)) . montgomery
-  where
-    none = B.replicate 80 0
-    once = derive "kelgroups key copy 1" [k, placed p]
-    public = publicOf once
-    copy theirs = do
-        once' <- public
-        shared <- agreed once theirs
-        pure (once' <> box (copyKey shared once' theirs) noNonce k)
+data Recipe = Recipe {recipeName :: Text, recipeNumber :: Natural}
+    deriving stock (Eq, Show)
 
--- | With the seed of the key the member signs with.
-openCopy :: ByteString -> ByteString -> Maybe GroupKey
-openCopy seed copy = do
-    guard (B.length seed == 32 && B.length copy == 80)
-    let (once, locked) = B.splitAt 32 copy
+recipe :: Recipe
+recipe = Recipe "x25519-ml-kem-768" 1
+
+-- | The two public keys of a member.
+data Keys = Keys
+    { memberId :: Text
+    -- ^ Who the copy is for
+    , signingKey :: ByteString
+    -- ^ Ed25519, 32 bytes
+    , quantumKey :: ByteString
+    -- ^ ML-KEM-768, 1184 bytes
+    }
+    deriving stock (Eq, Show)
+
+kem :: Proxy ML_KEM_768
+kem = Proxy
+
+{- | The ML-KEM key of who signs with the key of this seed.
+| Whether these bytes are an ML-KEM public key, by the check of FIPS 203.
+-}
+isQuantumKey :: ByteString -> Bool
+isQuantumKey bytes =
+    isJust (decode kem bytes :: Maybe (EncapsulationKey ML_KEM_768))
+
+quantumPair
+    :: ByteString
+    -> Maybe (EncapsulationKey ML_KEM_768, DecapsulationKey ML_KEM_768)
+quantumPair seed =
+    generateWith
+        kem
+        (derive "kelgroups ml-kem d 1" [seed])
+        (derive "kelgroups ml-kem z 1" [seed])
+
+-- | The public half, to write with the member's signing key.
+quantumOf :: ByteString -> ByteString
+quantumOf = maybe B.empty (written . fst) . quantumPair
+  where
+    written :: EncapsulationKey ML_KEM_768 -> ByteString
+    written = encode
+
+-- | How many bytes a copy has.
+copySize :: Int
+copySize = 32 + 1088 + 48
+
+{- | The copies for these members, 'copySize' bytes each and in the same
+order. What each of them agrees on by X25519 is agreed with one key made for
+all, and the slowest step of that is taken once for all: a reader makes the
+copies of every key the group ever had.
+-}
+copiesFor :: Place -> GroupKey -> [Keys] -> [ByteString]
+copiesFor p (GroupKey k) members =
+    zipWith
+        ( \Keys{memberId, quantumKey} m ->
+            fromMaybe none (m >>= copy memberId quantumKey)
+        )
+        members
+        (montgomery (map signingKey members))
+  where
+    none = B.replicate copySize 0
+    once = derive "kelgroups key copy 2" [k, placed p]
+    public = publicOf once
+    copy who quantum curve = do
+        once' <- public
+        byCurve <- agreed once curve
+        key <- decode kem quantum :: Maybe (EncapsulationKey ML_KEM_768)
+        let coins = derive "kelgroups ml-kem coins 1" [k, placed p, quantum]
+        (byKem, sealed) <- encapsulateWith key coins
+        let sent = convert sealed
+            boxed = copyKey p who byCurve (convert byKem) once' sent curve quantum
+        pure (once' <> sent <> box boxed noNonce k)
+
+{- | The copy made in this place for this member, with the seed of the key
+they sign with.
+-}
+openCopy
+    :: Place -> Text -> ByteString -> ByteString -> Maybe GroupKey
+openCopy p who seed copy = do
+    guard (B.length seed == 32 && B.length copy == copySize)
+    let (once, rest) = B.splitAt 32 copy
+        (sent, locked) = B.splitAt 1088 rest
     -- The Ed25519 secret scalar of the seed
     let own = B.take 32 (sha512 seed)
     mine <- publicOf own
-    shared <- agreed own once
-    unbox
-        (copyKey shared once mine)
-        noNonce
-        locked
-        >>= groupKey
+    byCurve <- agreed own once
+    (public, secret) <- quantumPair seed
+    sealed <- decode kem sent :: Maybe (Ciphertext ML_KEM_768)
+    let byKem = convert (decapsulate secret sealed)
+        boxed = copyKey p who byCurve byKem once sent mine (encode public)
+    unbox boxed noNonce locked >>= groupKey
 
-copyKey :: ByteString -> ByteString -> ByteString -> ByteString
-copyKey shared once theirs = derive "kelgroups copy box 1" [shared, once, theirs]
+{- | The key of a copy's box: what both locks give, all that is public in the
+copy, and where and for whom it was made.
+-}
+copyKey
+    :: Place
+    -> Text
+    -> ByteString
+    -> ByteString
+    -> ByteString
+    -> ByteString
+    -> ByteString
+    -> ByteString
+    -> ByteString
+copyKey (Place g h) who byCurve byKem once sent curve quantum =
+    derive
+        "kelgroups copy box 2"
+        [ byCurve
+        , byKem
+        , once
+        , sent
+        , curve
+        , quantum
+        , TE.encodeUtf8 g
+        , TE.encodeUtf8 h
+        , TE.encodeUtf8 who
+        ]
 
 -- | The key before, locked with the new one: 48 bytes.
 lockBefore :: Place -> GroupKey -> GroupKey -> ByteString

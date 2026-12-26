@@ -24,6 +24,7 @@ module KelGroups.Kel.Codec
     , encodeSignatures
     , decodeSignatures
     , exactKeys
+    , base64Of
     ) where
 
 import Control.Monad (unless)
@@ -40,6 +41,7 @@ import Data.Aeson.Encoding (list, pair, pairs)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.Aeson.Types (Parser, parseEither, toEncoding)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (toList)
 import Data.List (sort)
 import Data.Text (Text)
@@ -190,3 +192,32 @@ hexField o k = o .: Key.fromText k >>= withText (T.unpack k) canonicalHex
             , T.pack (showHex n "") == t ->
                 pure (fromInteger n)
         _ -> fail (T.unpack k <> ": not canonical hexadecimal")
+
+{- | So many bytes in base64url without padding, in the one way there is to
+write them.
+-}
+base64Of :: (Int -> Bool) -> Value -> Parser Text
+base64Of size = withText "base64url" $ \s -> do
+    let (whole, rest) = T.length s `divMod` 4
+        end = maybe 0 (digit . snd) (T.unsnoc s)
+        canonical = case rest of
+            0 -> True
+            2 -> end `mod` 16 == 0
+            3 -> end `mod` 4 == 0
+            _ -> False
+    unless
+        ( T.all ((< 64) . digit) s
+            && canonical
+            && size (whole * 3 + max 0 (rest - 1))
+        )
+        $ fail "not base64url of the right length"
+    pure s
+  where
+    digit :: Char -> Int
+    digit c
+        | isAsciiUpper c = fromEnum c - 65
+        | isAsciiLower c = fromEnum c - 71
+        | isDigit c = fromEnum c + 4
+        | c == '-' = 62
+        | c == '_' = 63
+        | otherwise = 64

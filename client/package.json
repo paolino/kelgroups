@@ -2,7 +2,8 @@
   "name": "kelgroups-client",
   "private": true,
   "dependencies": {
-    "tweetnacl": "^1.0.3",
-    "blakejs": "^1.2.1"
+    "@noble/post-quantum": "0.8.0",
+    "blakejs": "^1.2.1",
+    "tweetnacl": "^1.0.3"
   }
 }

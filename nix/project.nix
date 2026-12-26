@@ -1,20 +1,22 @@
 { pkgs, keri-hs }:
 let
-  indexState = "2026-02-01T00:00:00Z";
+  # mlkem 0.2.4.0 is newer than the tools are
+  indexState = "2026-12-20T00:00:00Z";
+  toolIndexState = "2026-02-01T00:00:00Z";
   project = pkgs.haskell-nix.cabalProject' {
     src = ../.;
     compiler-nix-name = "ghc984";
     index-state = indexState;
     shell = {
       tools = {
-        cabal = { index-state = indexState; };
-        cabal-fmt = { index-state = indexState; };
+        cabal = { index-state = toolIndexState; };
+        cabal-fmt = { index-state = toolIndexState; };
         haskell-language-server = {
-          index-state = indexState;
+          index-state = toolIndexState;
         };
-        hoogle = { index-state = indexState; };
-        fourmolu = { index-state = indexState; };
-        hlint = { index-state = indexState; };
+        hoogle = { index-state = toolIndexState; };
+        fourmolu = { index-state = toolIndexState; };
+        hlint = { index-state = toolIndexState; };
       };
       buildInputs = with pkgs; [
         just
@@ -48,10 +50,10 @@ let
     shell = {
       withHoogle = false;
       tools = {
-        cabal = { index-state = indexState; };
-        cabal-fmt = { index-state = indexState; };
-        fourmolu = { index-state = indexState; };
-        hlint = { index-state = indexState; };
+        cabal = { index-state = toolIndexState; };
+        cabal-fmt = { index-state = toolIndexState; };
+        fourmolu = { index-state = toolIndexState; };
+        hlint = { index-state = toolIndexState; };
       };
       buildInputs = with pkgs; [
         just

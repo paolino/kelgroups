@@ -134,7 +134,6 @@ import Data.Aeson
     , Value
     , object
     , withObject
-    , withText
     , (.!=)
     , (.:)
     , (.:?)
@@ -143,7 +142,6 @@ import Data.Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.Bifunctor (first)
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (find, toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -177,7 +175,8 @@ import KelGroups.Kel
     , kelHome
     )
 import KelGroups.Kel qualified as Kel
-import KelGroups.Kel.Codec (exactKeys)
+import KelGroups.Kel.Codec (base64Of, exactKeys)
+import KelGroups.Locked (Recipe (..), copySize, recipe)
 import KelGroups.ServerKey
     ( ServerKey
     , noServerKey
@@ -334,7 +333,9 @@ noLocking = Locking Nothing Nothing
 
 -- | Lean @Change@: a new key of the group.
 data KeyChange = KeyChange
-    { keyPrint :: Text
+    { keyRecipe :: Recipe
+    -- ^ By which its copies are made
+    , keyPrint :: Text
     -- ^ By which it is recognised
     , keyCopies :: [KeyCopy]
     -- ^ In the order of the identifiers
@@ -414,65 +415,48 @@ parseAnchor founder = withObject "group anchor" $ \o -> do
 
 parseChange :: Value -> Parser KeyChange
 parseChange = withObject "key" $ \o -> do
-    exactKeys "key" ["print", "copies", "back"] o
+    exactKeys "key" ["recipe", "print", "copies", "back"] o
+    keyRecipe <- o .: "recipe" >>= named
     keyPrint <- o .: "print" >>= base64Of (== 32)
-    keyCopies <- o .: "copies" >>= traverse copy
+    keyCopies <- o .: "copies" >>= traverse (copy keyRecipe)
     keyBack <- o .: "back" >>= traverse back
     let who = map copyMember keyCopies
     unless (and (zipWith (<) who (drop 1 who))) $
         fail "copies: not in the order of the members, each once"
-    pure KeyChange{keyPrint, keyCopies, keyBack}
+    pure KeyChange{keyRecipe, keyPrint, keyCopies, keyBack}
   where
-    copy = withObject "copy" $ \o -> do
+    named = withObject "recipe" $ \o -> do
+        exactKeys "recipe" ["name", "number"] o
+        Recipe <$> o .: "name" <*> o .: "number"
+    -- A copy of another recipe is as long as that one makes it: it is read,
+    -- so that the refusal can say what is wrong
+    size made
+        | made == recipe = (== copySize)
+        | otherwise = const True
+    copy made = withObject "copy" $ \o -> do
         exactKeys "copy" ["for", "with", "copy"] o
         KeyCopy
             <$> o .: "for"
             <*> o .: "with"
-            <*> (o .: "copy" >>= base64Of (== 80))
+            <*> (o .: "copy" >>= base64Of (size made))
     back = withObject "back" $ \o -> do
         exactKeys "back" ["at", "key"] o
         KeyBack <$> o .: "at" <*> (o .: "key" >>= base64Of (== 48))
-
-{- | So many bytes in base64url without padding, in the one way there is to
-write them.
--}
-base64Of :: (Int -> Bool) -> Value -> Parser Text
-base64Of size = withText "base64url" $ \s -> do
-    let (whole, rest) = T.length s `divMod` 4
-        end = maybe 0 (digit . snd) (T.unsnoc s)
-        canonical = case rest of
-            0 -> True
-            2 -> end `mod` 16 == 0
-            3 -> end `mod` 4 == 0
-            _ -> False
-    unless
-        ( T.all ((< 64) . digit) s
-            && canonical
-            && size (whole * 3 + max 0 (rest - 1))
-        )
-        $ fail "not base64url of the right length"
-    pure s
-  where
-    digit :: Char -> Int
-    digit c
-        | isAsciiUpper c = fromEnum c - 65
-        | isAsciiLower c = fromEnum c - 71
-        | isDigit c = fromEnum c + 4
-        | c == '-' = 62
-        | c == '_' = 63
-        | otherwise = 64
 
 encodeLocking :: Locking -> [Pair]
 encodeLocking Locking{keyChange, content} =
     foldMap (\c -> ["key" .= change c]) keyChange
         <> foldMap (\c -> ["locked" .= c]) content
   where
-    change KeyChange{keyPrint, keyCopies, keyBack} =
+    change KeyChange{keyRecipe, keyPrint, keyCopies, keyBack} =
         object
-            [ "print" .= keyPrint
+            [ "recipe" .= name keyRecipe
+            , "print" .= keyPrint
             , "copies" .= map copy keyCopies
             , "back" .= fmap back keyBack
             ]
+    name Recipe{recipeName, recipeNumber} =
+        object ["name" .= recipeName, "number" .= recipeNumber]
     copy KeyCopy{copyMember, copyWith, copyLocked} =
         object
             ["for" .= copyMember, "with" .= copyWith, "copy" .= copyLocked]
@@ -1397,6 +1381,8 @@ data GroupRefusal
       read, and for the key they sign with
       -}
       KeyNotForThem
+    | -- | A change of key whose copies are made by another recipe
+      UnknownRecipe
     | -- | The group is no longer here: its admins moved it to this address
       MovedAway Address
     | -- | The application refuses its own data
@@ -1529,7 +1515,10 @@ keyKept people live a before readers = case before of
             _ -> pure ()
         case keyChange (locking a) of
             Nothing -> Just old <$ unless (fits old) (Left KeyNeeded)
-            Just KeyChange{keyCopies} -> do
+            Just KeyChange{keyRecipe, keyCopies} -> do
+                -- There is one recipe yet, so its number cannot go back; a
+                -- second one must be refused after it was used
+                unless (keyRecipe == recipe) $ Left UnknownRecipe
                 let new = [(copyMember c, copyWith c) | c <- keyCopies]
                 Just new <$ unless (fits new) (Left KeyNotForThem)
   where
