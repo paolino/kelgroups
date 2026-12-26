@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url>
+         <loc>https://paolino.github.io/kelgroups/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/group-rules/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/implementation/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/key-export/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/locked-groups/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/moving-a-group/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/roadmap/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://paolino.github.io/kelgroups/security-design/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+</urlset>

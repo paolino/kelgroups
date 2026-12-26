@@ -1,0 +1,1110 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://paolino.github.io/kelgroups/moving-a-group/">
+      
+      
+        <link rel="prev" href="../group-rules/">
+      
+      
+        <link rel="next" href="../locked-groups/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Moving a Group - kelgroups</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#moving-a-group-to-another-server" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="kelgroups" class="md-header__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            kelgroups
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Moving a Group
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="kelgroups" class="md-nav__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    kelgroups
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a Group
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a Group
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-goes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it goes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-on-or-starting-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on, or starting again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-server-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a server checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#leaving-a-server-that-does-not-help" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leaving a server that does not help
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Leaving a server that does not help">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#going-on-or-waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on, or waiting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-admins-sign" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the admins sign
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-longer-copy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A longer copy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-group-arrives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the group arrives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-no-rule-can-prevent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What no rule can prevent
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../locked-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups Only Members Read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../implementation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../key-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Old roadmap (history)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-goes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it goes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-on-or-starting-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on, or starting again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-server-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a server checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#leaving-a-server-that-does-not-help" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leaving a server that does not help
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Leaving a server that does not help">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#going-on-or-waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on, or waiting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-admins-sign" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the admins sign
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-longer-copy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A longer copy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-group-arrives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the group arrives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-no-rule-can-prevent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What no rule can prevent
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="moving-a-group-to-another-server">Moving a group to another server</h1>
+<p>A group lives on one server at a time. This page is for its members, who may
+want to leave a server, for its admins, who decide it, and for whoever runs the
+server it leaves or the one it goes to.</p>
+<h2 id="what-you-get">What you get</h2>
+<table>
+<thead>
+<tr>
+<th>You are</th>
+<th>You want to</th>
+<th>What you get</th>
+<th>What you see when it is refused</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A member</td>
+<td>keep a copy</td>
+<td>the whole history of the group in one file, to be checked by anybody</td>
+<td>nothing: every member may, also after the group has moved</td>
+</tr>
+<tr>
+<td>An admin</td>
+<td>move the group</td>
+<td>propose the new address; when enough admins approve, the group closes here and goes on there</td>
+<td>the address is not written as a server's name, or it is the one the admins last moved the group to</td>
+</tr>
+<tr>
+<td>A member of a moved group</td>
+<td>go on</td>
+<td>this server names the new address; there, the same identity, group and history</td>
+<td>the group was not started at the new address yet</td>
+</tr>
+<tr>
+<td>A member</td>
+<td>start the group at the new address</td>
+<td>hand in a copy that reaches the vote</td>
+<td>the copy has a gap, was altered, or does not end up at that address</td>
+</tr>
+<tr>
+<td>Someone running a server</td>
+<td>bring back a group whose server is gone</td>
+<td>start it from the last copy somebody has, as a recovery</td>
+<td>the group is already being served here</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-it-goes">How it goes</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant A as Admins
+    participant O as Server it leaves
+    participant N as Server it goes to
+    A-&gt;&gt;O: move the group to the new address, proposed and approved
+    O-&gt;&gt;O: record the vote, then close the group
+    A-&gt;&gt;O: any new action
+    O--&gt;&gt;A: refused, with the new address
+    A-&gt;&gt;O: download the copy
+    O--&gt;&gt;A: every history of the group
+    A-&gt;&gt;N: start the group from the copy
+    N-&gt;&gt;N: check every signature and perform every action again
+    N-&gt;&gt;N: does the history end up at my address?
+    N--&gt;&gt;A: the same group goes on here</code></pre>
+<p>The vote is one like the others in <a href="../group-rules/">Group rules</a>: a majority of
+all admins closes the group at once, while a decision that passes only because
+somebody is silent waits, and the silent one can still object. When its time
+comes, this server takes only a sign of presence: the first one records the move,
+and a leave or any other action is refused. After that no action of the group is
+recorded here. A new identity naming the group can still be hosted; it adds
+nobody.</p>
+<p><strong>The key of the new server is in the vote.</strong> A server signs what it answers, and the group
+says which key it accepts. Read the key at <code>https://&lt;new address&gt;/server</code>, or have it from
+whoever runs that server, and propose the move with it. If the server there has another key when
+the group arrives, it does not take the group. After a recovery the group still accepts the old
+server's key: an admin proposes the new one, and once it is accepted the answers of the new
+server count.</p>
+<p>A closed group stays readable where it was, for its members, for as long as that
+server runs.</p>
+<h2 id="going-on-or-starting-again">Going on, or starting again</h2>
+<p>A copy proves that everything in it is true. It cannot prove that nothing came
+after it. So a server tells two requests apart:</p>
+<ul>
+<li><strong>Going on.</strong> The history in the copy reaches a vote that moves the group to
+  this server's own address. The admins wanted the group here, and the server
+  they left has stopped. Any member can ask for it.</li>
+<li><strong>Recovery.</strong> Any other copy: the old server is gone, or it does not let the
+  group go. The other server may still be recording, and the two would then be two
+  groups with the same beginning. Whoever runs the new server has to ask for it,
+  and the members should agree between them first which copy is the latest.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>The copy</th>
+<th>Its server</th>
+<th>What it can be</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>reaches a vote for this address, with this server's key</td>
+<td>closed the group</td>
+<td>going on</td>
+</tr>
+<tr>
+<td>reaches a vote for another address</td>
+<td>closed the group</td>
+<td>a recovery</td>
+</tr>
+<tr>
+<td>reaches no vote</td>
+<td>may still be recording</td>
+<td>a recovery</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-a-server-checks">What a server checks</h2>
+<ul>
+<li>Every history of the copy follows the KERI rules, from its first event on.</li>
+<li>Every action is performed again under the same rules, times included, and the
+  application judges its own data again.</li>
+<li>All of it is stored, or nothing.</li>
+<li>A group that is served here is never replaced.</li>
+<li>A group that was here before goes on from what is recorded here: a copy that
+  tells it differently is refused.</li>
+</ul>
+<p>An identity that somebody put on the new server beforehand, with keys that are not
+those of the copy, does not stand in the way: the copy decides.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Somebody with an old copy who runs, or persuades whoever runs, the server at
+  the new address can recover the group there first. The start of the real one is
+  then refused until that is dropped. Agree with whoever runs the server before
+  the vote.</li>
+<li>A server that refuses to let the group go cannot be made to close it. The group
+  can leave as a recovery, and its members have to know which of the two they use.</li>
+<li>The address is a host name, with a port when it is not the usual one, in lower
+  case. Moving to a server that then changes its name needs another vote or a
+  recovery.</li>
+<li>A server does not know its own name when the admins vote, so a group that was
+  never moved can be voted to the address it is already at. It closes there like
+  for any other address, and any member starts it again there from the copy.</li>
+</ul>
+<h2 id="leaving-a-server-that-does-not-help">Leaving a server that does not help</h2>
+<p><strong>The rules for this are settled, and the program does not have them yet.</strong>
+Until it does, the way out is the recovery described above, and
+<code>kelgroups-server</code> has no command to ask for one: whoever runs the new server
+needs a program built on the library.</p>
+<p>An admin whose server is gone, does not answer, or does not take the vote to
+move, gets the group to another server by what the admins themselves sign. No
+one person can do it.</p>
+<h3 id="going-on-or-waiting">Going on, or waiting</h3>
+<p>A server given a copy does one of two things. What counts is where the history
+in the copy puts the group, however it got there: by a vote to move, or because
+enough admins had already signed that it comes.</p>
+<table>
+<thead>
+<tr>
+<th>Where the history in the copy puts the group</th>
+<th>The new server</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>at this address, with this server's key</td>
+<td>serves the group at once</td>
+</tr>
+<tr>
+<td>at another address, or here with another key</td>
+<td>waits for the admins</td>
+</tr>
+<tr>
+<td>nowhere: the group never moved</td>
+<td>waits for the admins</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-the-admins-sign">What the admins sign</h3>
+<p>A member hands a copy to another server, and the admins sign, each for
+themselves, <strong>the group comes to this address, with a server of this key</strong>. It
+is not a proposal and nobody votes on it. Only a server waiting for the group
+takes it: a server that serves the group refuses, and there the admins move it
+by their vote.</p>
+<pre class="mermaid"><code>sequenceDiagram
+    participant M as A member
+    participant N as Server it goes to
+    participant A as Admins
+    M-&gt;&gt;N: a copy of the group
+    N-&gt;&gt;N: check every signature and perform every action again
+    A-&gt;&gt;N: the group comes here
+    Note over N: half of the admins or fewer: nothing changes, it waits
+    A-&gt;&gt;N: the group comes here
+    Note over N: more than half of all the admins: the group is here
+    N--&gt;&gt;M: the same group goes on</code></pre>
+<p><strong>More than half of all the admins</strong>, silent or not: with two admins both, with
+three two, with four three. Half is not enough, so one of two admins cannot take
+the group from the other.</p>
+<p>While it waits, the server takes of the group nothing but those signatures, or a
+longer copy given to it, and besides them the members' changes of their own
+keys, which somebody may need before they can sign. Time does not run for the
+group: nobody goes silent and no wait ends because of a signature that the group
+comes. Neither this nor what is said below about the arrival is about the
+application's money, which the group rules do not hold.</p>
+<h3 id="a-longer-copy">A longer copy</h3>
+<p>The copy given first may not be the last one there was. <strong>As long as no admin
+has signed</strong>, a longer copy can be given to the waiting server, and it ends as if
+that one had been given first. <strong>After the first signature no other copy is
+taken</strong>: the server answers that this group already has signatures to come here,
+and nothing changes.</p>
+<p>So give the longest copy the admins have before anybody signs. What was done on
+the old server after that copy is done again on the new one. If the copy was the
+wrong one, the right one goes to another server, one that does not hold the
+group: the signatures given to the first server do not count there.</p>
+<p>Anna, Bruno and Elena are admins. A member gives a new server a copy taken
+before Anna removed Bruno and Elena, and finds the newer one afterwards:</p>
+<ul>
+<li>if nobody has signed yet, they give the newer copy. Anna is its only admin, so
+  Anna's signature alone brings the group, and Bruno and Elena are not asked;</li>
+<li>if Bruno has signed, the newer copy is refused. The member takes it to another
+  server, where Bruno's signature does not count.</li>
+</ul>
+<p>A change of key made at the waiting server stays when a longer copy is given.
+One case does not work: when that member also signed something on the old
+server, with the key they had there, after the first copy was taken. The longer
+copy is then refused, and has to go to a server that does not hold the group.</p>
+<h3 id="when-the-group-arrives">When the group arrives</h3>
+<ul>
+<li>the group is at the new address, with the new server's key; the open proposals
+  about moving or about the server's key are dropped;</li>
+<li>the other proposals keep their proposer, their change and the yes already
+  given;</li>
+<li>every member counts as heard at that moment, so nobody is silent: a time with
+  no server is nobody's silence;</li>
+<li>none of them has a deadline: with everybody heard, a proposal needs the same
+  approvals as if nobody had ever been silent. A wait begins again only when
+  somebody is silent again. Nothing takes effect because of the time spent
+  waiting. An election of a new admin is cancelled, as when a silent admin
+  signs;</li>
+<li>members, admins and rules are what they were.</li>
+</ul>
+<p>An admin who is gone for good is silent again one silence period later, so the
+group does not stop for them.</p>
+<h3 id="what-no-rule-can-prevent">What no rule can prevent</h3>
+<p>A server that does not help cannot be made to close a group, and nobody outside
+it knows what it recorded last. So two things stay possible.</p>
+<p><strong>Admins removed while they were silent can take the group back from an older
+copy.</strong> Anna, Bruno and Elena are admins. Bruno and Elena go silent, and Anna
+removes them both, after the wait. Bruno and Elena give a new server the copy
+that ends before the removals, and sign that the group comes there: two of the
+three admins of that copy. They signed nothing in between, so nothing
+contradicts them, and somebody who never saw the removals cannot tell. A member
+who saw them keeps the longer history, and their program does not take the
+shorter one for it: it says that the two part.</p>
+<p><strong>The group can be in two places with nothing to show who is at fault</strong>, when
+most admins are silent. Five admins, three silent: Alice proposes to move, Bob
+says yes, and among those present that is enough after the wait. The three
+others, from the copy that ends before the proposal, say the group comes
+somewhere else: more than half of five. No admin signed both. The same holds
+when an admin did sign both, if their yes was before the point where the copy
+ends, or if they changed their key in between. An admin who signs two places
+after the same event of their own history does leave a proof, two different
+actions in the same place of it.</p>
+<p>In both cases, what a member has is their own copy. Agree between you which
+server you use.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mermaid.mjs" type="module"></script>
+      
+    
+  </body>
+</html>

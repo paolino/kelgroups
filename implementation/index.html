@@ -1,0 +1,2446 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://paolino.github.io/kelgroups/implementation/">
+      
+      
+        <link rel="prev" href="../security-design/">
+      
+      
+        <link rel="next" href="../key-export/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Implementation - kelgroups</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#kelgroups-implementation" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="kelgroups" class="md-header__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            kelgroups
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Implementation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="kelgroups" class="md-nav__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    kelgroups
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../moving-a-group/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a Group
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../locked-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups Only Members Read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#nix-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nix Setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cabal-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cabal Package
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#library-modules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Library Modules
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Library Modules">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#member-kels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Member KELs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Member KELs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-kind-of-key-this-program-does-not-know" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A kind of key this program does not know
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#group-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group actions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-server-signs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the server signs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Application
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#group-index" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group index
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lean-4-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lean 4 Model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Lean 4 Model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-is-proved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is proved
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-no-longer-holds-and-what-is-not-proved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What no longer holds, and what is not proved
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#justfile-recipes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Justfile Recipes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../key-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Old roadmap (history)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#nix-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nix Setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cabal-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cabal Package
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#library-modules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Library Modules
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Library Modules">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#member-kels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Member KELs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Member KELs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-kind-of-key-this-program-does-not-know" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A kind of key this program does not know
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#group-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group actions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-server-signs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the server signs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Application
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#group-index" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group index
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Client
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lean-4-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lean 4 Model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Lean 4 Model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-is-proved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is proved
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-no-longer-holds-and-what-is-not-proved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What no longer holds, and what is not proved
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#justfile-recipes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Justfile Recipes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="kelgroups-implementation">kelgroups — Implementation</h1>
+<h2 id="nix-setup">Nix Setup</h2>
+<ul>
+<li><strong>haskell.nix</strong> with GHC 9.8.4</li>
+<li><a href="https://github.com/paolino/keri-hs">keri-hs</a> as flake input (KERI events, CESR encoding, Ed25519 crypto, KEL primitives)</li>
+<li><a href="https://github.com/paolino/keri-purs">keri-purs</a> as spago git dependency (PureScript KERI events, CESR, Ed25519, KEL replay)</li>
+<li><a href="https://github.com/paolino/keri-lean">keri-lean</a> as lake git dependency (generic KERI types for Lean proofs)</li>
+<li>Dev shell includes: cabal, fourmolu, hlint, hoogle, cabal-fmt, just, lean4, mkdocs, purescript, spago</li>
+</ul>
+<h2 id="cabal-package">Cabal Package</h2>
+<p><strong><code>kelgroups.cabal</code></strong> — two libraries, an executable and a test suite:</p>
+<ul>
+<li>the public sublibrary <code>kelgroups:pure</code> (<code>lib/</code>) depends on <code>aeson</code>, <code>base</code>,
+  <code>bytestring</code>, <code>containers</code>, <code>keri-hs</code> and <code>text</code> only, so a program without a
+  database or web server can replay a group</li>
+<li>the main library (<code>server/</code>) adds the SQLite store and the WAI application</li>
+<li>the executable depends on both, <code>warp</code>, <code>wai-app-static</code> and <code>time</code></li>
+<li>the test suite uses <code>hspec</code> and <code>QuickCheck</code> and runs the built
+  <code>kelgroups-server</code> (<code>build-tool-depends</code>)</li>
+</ul>
+<h2 id="library-modules">Library Modules</h2>
+<pre class="mermaid"><code>flowchart TB
+    subgraph main["On the server"]
+        W["Server: HTTP,&lt;br/&gt;who reads what"]
+        S["Kel.Store:&lt;br/&gt;admission, database"]
+    end
+    subgraph pure["kelgroups:pure"]
+        R["Replay, Copy"]
+        G["Kel: histories&lt;br/&gt;Group: rules"]
+    end
+    X["your application"]
+    W --&gt; S
+    S --&gt; R
+    R --&gt; G
+    R --&gt;|"asks"| X</code></pre>
+<p><code>kelgroups:pure</code> needs no database and no web server. Your application judges its own data
+and is told every change to the members.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Library</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KelGroups.Kel</code></td>
+<td>pure</td>
+<td>Member KELs and the KERI rule on append (<code>host</code>, <code>rotate</code>, <code>tip</code>)</td>
+</tr>
+<tr>
+<td><code>KelGroups.Kel.Codec</code></td>
+<td>pure</td>
+<td>JSON wire form of signed member KEL events</td>
+</tr>
+<tr>
+<td><code>KelGroups.Group</code></td>
+<td>pure</td>
+<td>Group actions, the group rules and admission (<code>admit</code>, <code>step</code>, <code>advance</code>)</td>
+</tr>
+<tr>
+<td><code>KelGroups.GroupView</code></td>
+<td>pure</td>
+<td>What a group shows: members, admins, who is present</td>
+</tr>
+<tr>
+<td><code>KelGroups.App</code></td>
+<td>pure</td>
+<td>What an application plugs in</td>
+</tr>
+<tr>
+<td><code>KelGroups.Replay</code></td>
+<td>pure</td>
+<td>A group and its application state from member KELs</td>
+</tr>
+<tr>
+<td><code>KelGroups.ReadProof</code></td>
+<td>pure</td>
+<td>What a reader signs to sign in</td>
+</tr>
+<tr>
+<td><code>KelGroups.Locked</code></td>
+<td>pure</td>
+<td>The key of a group, its copies, and what is locked with it</td>
+</tr>
+<tr>
+<td><code>KelGroups.Reading</code></td>
+<td>pure</td>
+<td>A group only its members can read: its state, and what goes beside an action</td>
+</tr>
+<tr>
+<td><code>KelGroups.Address</code></td>
+<td>pure</td>
+<td>The address of a server, in its only spelling</td>
+</tr>
+<tr>
+<td><code>KelGroups.Copy</code></td>
+<td>pure</td>
+<td>A whole group in one value, and what a server makes of one</td>
+</tr>
+<tr>
+<td><code>KelGroups.Vote.*</code></td>
+<td>pure</td>
+<td>Vote substrate for applications</td>
+</tr>
+<tr>
+<td><code>KelGroups.X25519</code></td>
+<td>pure</td>
+<td>What two X25519 keys agree on</td>
+</tr>
+<tr>
+<td><code>KelGroups.ServerKey</code></td>
+<td>pure</td>
+<td>The key a server signs with, as it is written</td>
+</tr>
+<tr>
+<td><code>KelGroups.Said</code></td>
+<td>pure</td>
+<td>What a server signs of its answers, and when two of them, or one and a history, cannot both be true</td>
+</tr>
+<tr>
+<td><code>KelGroups.Kel.Store</code></td>
+<td>main</td>
+<td>The database file: member KELs, re-checked on open; action admission</td>
+</tr>
+<tr>
+<td><code>KelGroups.Access</code></td>
+<td>main</td>
+<td>Challenges and sessions of readers, in memory</td>
+</tr>
+<tr>
+<td><code>KelGroups.History</code></td>
+<td>main</td>
+<td>How much of a history a member of a group reads</td>
+</tr>
+<tr>
+<td><code>KelGroups.Server</code></td>
+<td>main</td>
+<td>WAI application: hosting, admission, signing in and the reads of members</td>
+</tr>
+</tbody>
+</table>
+<h3 id="server">Server</h3>
+<p><code>kelApp access kels fallback</code> routes <code>POST /kel</code>, <code>POST /actions</code>, <code>POST /groups</code> (a group
+<a href="../moving-a-group/">moved here</a>) and the <a href="#reading">reading</a> routes (below). An unmatched GET or
+HEAD goes to an optional fallback application; any other unmatched request answers 404. The
+removed group path (<code>POST /events</code>, <code>GET /events</code>, <code>GET /condition</code>, <code>GET /stream</code>, <code>GET /info</code>,
+the <code>?key=</code> guard) answers 404.</p>
+<p><strong>Executable:</strong> <code>kelgroups-server &lt;port&gt; &lt;db&gt; [--name &lt;host[:port]&gt;]...</code> — opens the member KEL
+store on the database file, with the system clock and an application that accepts any data, and
+runs warp serving <code>kelApp</code>, with the static client files (<code>client/kelgroups-trivial/dist</code>) as the
+fallback. <code>--name</code> gives a host name readers reach the server under, as it stands in their
+address; without any it answers to <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code> at its port. A deployment
+under a public name must give it, the container image included (arguments after the image are
+appended), or nobody can sign in. Any other command line prints the usage and exits.</p>
+<h3 id="member-kels">Member KELs</h3>
+<p>Each member's own KEL is hosted by the server. A member submits its inception and its
+rotations; who may fetch a KEL is said under <a href="#reading">Reading</a>. The server checks the KERI rule on every append, requires
+a next-key commitment. A rotation changes no group state. Beside the KERI rule it is refused when
+the identity's group has <a href="../moving-a-group/">moved</a> away, or when the identity was never in a
+group and there is no room for it or it has waited too long.</p>
+<p><strong>Identities in no group.</strong> <code>publicWaiting</code> keeps 200 events of those who wait for one group
+that is here, and 2000 of all others. When that room is full an inception takes it from who has
+waited there longest, whose history is deleted; a rotation by one who waits is refused. Who was
+deleted sends the same inception again. Those who came before their group was founded may make it
+more than 200, until the next one comes. After 30 days an identity that never joined counts as
+gone when an inception or a rotation is decided, so its own rotation is answered <code>unhosted</code>; it is
+deleted when the next one is accepted. A member is not limited. One removed from the group adds at
+most 100 events to their own history, until added again. <code>openMemberKelsWith</code> takes other limits.
+See
+<a href="../security-design/#signing-in-to-read">Security design</a>.</p>
+<div class="highlight"><pre><span></span><code><span class="nf">host</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">KelRefusal</span><span class="w"> </span><span class="kt">MemberKel</span>
+<span class="nf">rotate</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">KelRefusal</span><span class="w"> </span><span class="kt">MemberKel</span>
+<span class="nf">appendInteraction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">KelRefusal</span><span class="w"> </span><span class="kt">MemberKel</span>
+<span class="nf">tip</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span>
+<span class="nf">currentKeys</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="p">([</span><span class="kt">Text</span><span class="p">],</span><span class="w"> </span><span class="kt">Int</span><span class="p">)</span>
+<span class="nf">signedByCurrentKey</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">ByteString</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Bool</span>
+
+<span class="nf">openMemberKels</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">AppRules</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">FilePath</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="p">)</span>
+<span class="nf">closeMemberKels</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="nb">()</span>
+<span class="nf">submitMemberEvent</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">KelRefusal</span><span class="w"> </span><span class="kt">MemberKel</span><span class="p">)</span>
+<span class="nf">lookupMemberKel</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">MemberKel</span><span class="p">)</span>
+<span class="nf">hostedNow</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="kt">Hosted</span>
+</code></pre></div>
+<p>The rule (<code>KelGroups.Kel</code>, pure, over keri-hs events) accepts an event only if:</p>
+<ul>
+<li>its <code>d</code> is its SAID; an inception's <code>i</code> equals its <code>d</code> and its <code>s</code> is 0;</li>
+<li>an inception's <code>a</code> is exactly one anchor saying what the identity is for (below);</li>
+<li>a rotation or interaction extends the tip: <code>i</code> is the KEL prefix, <code>p</code> the digest of the last
+  event, <code>s</code> the last <code>s</code> + 1;</li>
+<li>inception and rotation commit to next keys (<code>n</code> non-empty, 1 &lt;= <code>nt</code> &lt;= |<code>n</code>|) and have
+  1 &lt;= <code>kt</code> &lt;= |<code>k</code>|; a rotation's <code>k</code> is exactly the previous establishment event's
+  commitment, key by key;</li>
+<li>its indexed signatures, over the keri-hs canonical serialization, are valid, at distinct
+  indices, and meet the threshold of the controlling keys: an inception and a rotation its own
+  <code>k</code>/<code>kt</code> (a rotation also the prior <code>nt</code> over the same revealed keys), an interaction the
+  current keys;</li>
+<li>it has no witnesses;</li>
+<li>KERI programs read it as it is written: its version string declares its size in bytes, an
+  inception has no configuration traits, and its anchors hold only whole numbers of up
+  to 4300 digits and no text with a backspace or form feed, which those programs write in
+  another way or do not read.</li>
+</ul>
+<p><code>Keri.Kel.Append</code> is not used: it checks a rotation against the prior keys and does not require
+a next-key commitment.</p>
+<p><code>KelGroups.Kel.Store</code> opens the database file itself and keeps six tables: <code>server_key</code>, the
+secret of <a href="#what-the-server-signs">the key the server signs with</a>; <code>last_answer</code>, the time of the
+latest thing it signed; <code>member_kel_events</code>,
+one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
+prefix and sequence number); <code>group_since</code>, which holds for a group that came from another
+server the address its admins had last moved it to; <code>waiting_since</code>, when an identity that
+may still be forgotten arrived; and <code>removed_history</code>, how long the history of one removed from
+a group was at their first rotation after that. It neither reads nor drops any other table the
+file holds. A
+submission is decided under an append lock: a refusal writes nothing but the time of its answer; an acceptance is one
+transaction, which also forgets who has waited too long, and memory is updated after it commits.
+Opening the database replays every stored KEL through the rule and refuses to open on a violation.
+Interactions are group actions, admitted only through <code>POST /actions</code> (below).</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/kel</code></td>
+<td>POST</td>
+<td>Submit an inception or a rotation; 200 <code>{"prefix", "sn", "digest"}</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>What an identity is for.</strong> An inception holds one anchor and nothing else:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"found"</span><span class="p">}</span>
+<span class="p">{</span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"join"</span><span class="p">,</span><span class="w"> </span><span class="nt">"group"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;group id&gt;"</span><span class="p">}</span>
+</code></pre></div>
+<p>either of them optionally with <code>"introduction": "&lt;digest&gt;"</code>, and each with
+<code>"quantum": "&lt;key&gt;"</code>, the ML-KEM-768 public key that goes with the first signing key: 1184 bytes in
+base64url (<a href="../locked-groups/#two-locks">two locks</a>). A digest is a canonical CESR
+Blake2b-256 digest, and no other label and no <code>null</code> is taken. A founder's group is its own
+identifier; a joining identity's is the one named. The store keeps it with the KEL, and only that
+group takes the identity (<a href="../security-design/#one-identity-one-group">One identity, one group</a>).</p>
+<p>Wire form of a signed event, the POST body and each element of the GET array:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"event"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"v"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"icp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"d"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"i"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"s"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"k"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span>
+<span class="w">           </span><span class="nt">"nt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"n"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"bt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"b"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"c"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"a"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"found"</span><span class="p">,</span><span class="w"> </span><span class="nt">"quantum"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}]},</span>
+<span class="w"> </span><span class="nt">"signatures"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"index"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"signature"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0B..."</span><span class="p">}]}</span>
+</code></pre></div>
+<p>A rotation holds one anchor too, <code>{"quantum": "&lt;key&gt;"}</code> for the new signing key, and nothing else.
+In both, the server asks that the key is there, of its length, and a key by the check of FIPS 203:
+every one of its coefficients below 3329. What is written goes with the first signing key of the
+event alone.</p>
+<p>The event carries exactly the labels keri-hs serializes for its kind, <code>s</code> and the
+thresholds in hexadecimal; a history returns each event in that canonical byte form.</p>
+<table>
+<thead>
+<tr>
+<th>Refusal</th>
+<th>Status</th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>body or event not decodable</td>
+<td>400</td>
+<td><code>notDecodable</code></td>
+</tr>
+<tr>
+<td>interaction or receipt at <code>POST /kel</code></td>
+<td>422</td>
+<td><code>unexpectedEventKind</code></td>
+</tr>
+<tr>
+<td>SAID mismatch, <code>i</code> != <code>d</code>, inception <code>s</code> not 0</td>
+<td>422</td>
+<td><code>saidMismatch</code>, <code>prefixNotSaid</code>, <code>inceptionNotFirst</code></td>
+</tr>
+<tr>
+<td>an inception that does not say, and only say, what its identity is for</td>
+<td>422</td>
+<td><code>noGroupNamed</code></td>
+</tr>
+<tr>
+<td>an inception without an ML-KEM key, a rotation whose anchors are not one alone</td>
+<td>422</td>
+<td><code>noQuantumKey</code></td>
+</tr>
+<tr>
+<td>no next-key commitment, threshold out of range, witnesses</td>
+<td>422</td>
+<td><code>missingNextCommitment</code>, <code>thresholdOutOfRange</code>, <code>witnessesPresent</code></td>
+</tr>
+<tr>
+<td>a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text</td>
+<td>422</td>
+<td><code>notAsKeriWrites</code></td>
+</tr>
+<tr>
+<td>a key or a promised key of a kind this program does not know, when the signatures it can check hold</td>
+<td>422</td>
+<td><code>newerKind</code></td>
+</tr>
+<tr>
+<td>rotation not revealing the committed keys</td>
+<td>422</td>
+<td><code>commitmentNotRevealed</code></td>
+</tr>
+<tr>
+<td>signatures invalid or under threshold</td>
+<td>422</td>
+<td><code>invalidSignatures</code></td>
+</tr>
+<tr>
+<td>rotation for an unhosted prefix</td>
+<td>404</td>
+<td><code>unhosted</code></td>
+</tr>
+<tr>
+<td>rotation of an identity made for a group that has moved; the detail is the new address</td>
+<td>410</td>
+<td><code>movedAway</code></td>
+</tr>
+<tr>
+<td>no room for a rotation by an identity that was never in a group</td>
+<td>429</td>
+<td><code>tooManyWaiting</code></td>
+</tr>
+<tr>
+<td>rotation by one removed from the group who has added all they may</td>
+<td>409</td>
+<td><code>tooManyAfterRemoval</code></td>
+</tr>
+<tr>
+<td>inception of a hosted prefix; <code>p</code>/<code>s</code> not the tip's successor</td>
+<td>409</td>
+<td><code>alreadyHosted</code>, <code>notTipSuccessor</code></td>
+</tr>
+</tbody>
+</table>
+<p>Refusal bodies are <code>{"error": &lt;class&gt;, "detail": &lt;text&gt;}</code>.</p>
+<h4 id="a-kind-of-key-this-program-does-not-know">A kind of key this program does not know</h4>
+<p>A newer program may write a key, a promised key or a server's key with a code this one cannot read.
+What can be checked is checked first, so that a history that was altered is still said to be wrong:</p>
+<ul>
+<li>With a key this program knows, a signature that does not verify is a wrong signature, however it
+  is written. Only a signature at the place of a key of a newer kind cannot be checked.</li>
+<li>A promise is the digest of the key's text, so a key of a newer kind that was never promised is
+  refused as not promised.</li>
+<li>A new promise, or a server's key, of a newer kind is told only when the signatures of that event
+  hold. It is told right after them: what a newer program writes beside a new key it may write in a
+  new way, so that is not held against it.</li>
+<li>Where a file or a group holds several histories, one that is only newer does not hide a fault in
+  another: the fault is what is said.</li>
+</ul>
+<p>What is left (a promised key of a newer kind, or a first event with one) cannot be checked further.
+The words then vouch for nothing: <em>holds a kind of key this program does not know, so it cannot say
+whether it is right; a newer version may</em>.</p>
+<p>Other query keys of a history are ignored. A client that already holds a validated KEL
+up to <code>sn</code> fetches only <code>?after=&lt;sn&gt;</code> and checks that the answer extends its tip.</p>
+<h3 id="reading">Reading</h3>
+<p>An identity reads its own history, in a group or in none. A group and the histories in it are
+read by its current members only. <a href="../security-design/">Security design</a> says who reads what
+and why signing in is shaped as it is. <code>KelGroups.ReadProof.readProof host reader challenge</code> is
+the text a reader signs.</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/challenges</code></td>
+<td>POST</td>
+<td>200 <code>{"challenge": &lt;64 hex digits&gt;}</code></td>
+</tr>
+<tr>
+<td><code>/sessions</code></td>
+<td>POST</td>
+<td><code>{"reader", "challenge", "signature"}</code>, the signature in CESR; 200 <code>{"session": &lt;64 hex digits&gt;}</code></td>
+</tr>
+<tr>
+<td><code>/kel/&lt;prefix&gt;[?after=&lt;sn&gt;]</code></td>
+<td>GET</td>
+<td>An identity's own history, for that identity</td>
+</tr>
+<tr>
+<td><code>/groups/&lt;gid&gt;</code></td>
+<td>GET</td>
+<td>The <a href="#group-index">group index</a>, for a current member</td>
+</tr>
+<tr>
+<td><code>/groups/&lt;gid&gt;/kel/&lt;prefix&gt;[?after=&lt;sn&gt;]</code></td>
+<td>GET</td>
+<td>The history of an identity that is or was in the group, for a current member</td>
+</tr>
+<tr>
+<td><code>/groups/&lt;gid&gt;/copy</code></td>
+<td>GET</td>
+<td>The <a href="../moving-a-group/">whole group</a> in one value, for a current member, also after it has moved</td>
+</tr>
+</tbody>
+</table>
+<p>A read carries <code>Authorization: Bearer &lt;session&gt;</code>; a history answers the events oldest first,
+each with its signatures, and with <code>?after=&lt;sn&gt;</code> those whose <code>s</code> &gt; <code>sn</code> (<code>[]</code> past the tip).</p>
+<table>
+<thead>
+<tr>
+<th>Refusal</th>
+<th>Status</th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>after</code> not a canonical non-negative decimal (checked first)</td>
+<td>400</td>
+<td><code>badQuery</code></td>
+</tr>
+<tr>
+<td>a sign-in body that does not decode</td>
+<td>400</td>
+<td><code>notDecodable</code></td>
+</tr>
+<tr>
+<td>challenge unknown, used or over; reader not hosted; signature not by a current key</td>
+<td>401</td>
+<td><code>notProven</code></td>
+</tr>
+<tr>
+<td>no session, one unknown or over, or keys replaced since sign-in</td>
+<td>401</td>
+<td><code>notSignedIn</code></td>
+</tr>
+<tr>
+<td>signing in under a name that is not the server's</td>
+<td>421</td>
+<td><code>wrongServerName</code></td>
+</tr>
+<tr>
+<td>no current member of the group, or no such group</td>
+<td>403</td>
+<td><code>notAMember</code></td>
+</tr>
+<tr>
+<td>another identity's history outside a group, hosted or not</td>
+<td>403</td>
+<td><code>notYourHistory</code></td>
+</tr>
+<tr>
+<td>a history of an identity never in the group, hosted or not, unless an admin asks and it was made to join</td>
+<td>404</td>
+<td><code>notInThisGroup</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>KelGroups.Access</code> keeps challenges and sessions in memory (<code>newAccess</code> takes the <code>Limits</code>, the
+predicate saying which host names are the server's, and the clock). <code>KelGroups.History.historyShown</code>
+alone says how much of a history a member of a group reads. Each read is decided and answered from
+one committed state (<code>hostedNow</code>), and every answer carries <code>Cache-Control: no-store</code>.</p>
+<h3 id="group-actions">Group actions</h3>
+<p>A group action is an interaction event (<code>ixn</code>) in the signer's hosted KEL whose <code>a</code> holds
+exactly one group anchor. The signer is the event's <code>i</code>, its KEL link the event's <code>p</code>; the
+anchor names the group, the payload, <code>prev</code> (the digest of the group head the action extends)
+and <code>time</code> (when it was signed, in seconds). The group chain is nothing but the <code>prev</code> links.</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"payload"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"genesis"</span><span class="p">,</span><span class="w"> </span><span class="nt">"config"</span><span class="p">:</span><span class="w"> </span><span class="err">&lt;co</span><span class="kc">nf</span><span class="err">ig&gt;</span><span class="p">,</span><span class="w"> </span><span class="nt">"server"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;server key&gt;"</span><span class="p">},</span><span class="w"> </span><span class="nt">"time"</span><span class="p">:</span><span class="w"> </span><span class="mi">1800000000</span><span class="p">}</span>
+<span class="p">{</span><span class="nt">"group"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;group id&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"payload"</span><span class="p">:</span><span class="w"> </span><span class="err">&lt;payload&gt;</span><span class="p">,</span><span class="w"> </span><span class="nt">"prev"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;head digest&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"time"</span><span class="p">:</span><span class="w"> </span><span class="mi">1800000000</span><span class="p">}</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"silence"</span><span class="p">:</span><span class="w"> </span><span class="mi">2592000</span><span class="p">,</span><span class="w"> </span><span class="nt">"wait"</span><span class="p">:</span><span class="w"> </span><span class="mi">604800</span><span class="p">,</span><span class="w"> </span><span class="nt">"threshold"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="s2">"moreThan"</span><span class="p">,</span><span class="w"> </span><span class="nt">"num"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"den"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">}}</span>
+</code></pre></div>
+<p>The settings also hold <code>"rules": n</code>, the version of the application's rules, when it is not the first.
+In a group that has a key, <code>"key"</code> and <code>"locked"</code> can be beside the payload:
+<a href="../locked-groups/">Groups only their members can read</a>.</p>
+<p>A genesis names the key of the server it is sent to, which the group accepts by it
+(<a href="#what-the-server-signs">What the server signs</a>). It names no group and no <code>prev</code>: its group id is its signer's identifier, whose
+inception says that it founds one, and its signer becomes the sole member and admin. So an
+identity founds one group, the same on every server.</p>
+<table>
+<thead>
+<tr>
+<th>Payload</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{"t": "genesis", "config": c, "server": k}</code></td>
+<td>the group exists with these settings, on the server with the key <code>k</code></td>
+</tr>
+<tr>
+<td><code>{"t": "add", "member": x}</code></td>
+<td><code>x</code> is a member</td>
+</tr>
+<tr>
+<td><code>{"t": "propose", "mutation": m}</code></td>
+<td>a proposal is open; its id is this action's digest</td>
+</tr>
+<tr>
+<td><code>{"t": "approve", "proposal": id}</code></td>
+<td>the signer approves it</td>
+</tr>
+<tr>
+<td><code>{"t": "leave"}</code></td>
+<td>the signer is neither member nor admin</td>
+</tr>
+<tr>
+<td><code>{"t": "present"}</code></td>
+<td>nothing but the signer being present</td>
+</tr>
+<tr>
+<td><code>{"t": "app", "data": d}</code></td>
+<td>judged by the application</td>
+</tr>
+</tbody>
+</table>
+<p>A mutation is <code>{"t": "remove" | "grant" | "revoke" | "elect", "member": x}</code> or
+<code>{"t": "configure", "config": c}</code> or <code>{"t": "accept", "key": k}</code>, the key this server signs with
+from now on, or <code>{"t": "move", "to": address, "key": k}</code>, where the address is a host
+name in lower case, with its port when it is not the usual one, and <code>k</code> the key of the server
+there. Any other shape — no anchor, two anchors, a missing or extra
+key, an unknown tag — is not a group action. An action without a <code>time</code> was recorded by an
+earlier version of the server: it is not migrated, and a database holding one does not open.</p>
+<div class="highlight"><pre><span></span><code><span class="nf">step</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Group</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Move</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Stepped</span>
+<span class="nf">advance</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Group</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="p">(</span><span class="kt">Group</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="kt">Happening</span><span class="p">])</span>
+<span class="nf">membershipOk</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="p">(</span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">GroupRefusal</span><span class="w"> </span><span class="nb">()</span><span class="p">)</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Group</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Move</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">GroupRefusal</span><span class="w"> </span><span class="nb">()</span>
+<span class="nf">admit</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Hosted</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">GroupRefusal</span><span class="w"> </span><span class="kt">Admitted</span>
+<span class="nf">rebuildChains</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Map</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="p">(</span><span class="kt">Map</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="kt">Chain</span><span class="p">)</span>
+
+<span class="nf">replayGroup</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">AppRules</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Map</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="kt">MemberKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">ReplayError</span><span class="w"> </span><span class="p">(</span><span class="kt">Group</span><span class="p">,</span><span class="w"> </span><span class="n">s</span><span class="p">)</span>
+<span class="nf">advanceTo</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">AppRules</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Integer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="p">(</span><span class="kt">Group</span><span class="p">,</span><span class="w"> </span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="p">(</span><span class="kt">Group</span><span class="p">,</span><span class="w"> </span><span class="n">s</span><span class="p">)</span>
+
+<span class="nf">admitAction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">GroupRefusal</span><span class="w"> </span><span class="kt">Admission</span><span class="p">)</span>
+<span class="nf">deliverAction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">GroupRefusal</span><span class="w"> </span><span class="kt">Admission</span><span class="p">,</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">Said</span><span class="p">)</span>
+<span class="nf">lookupApplication</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">MemberKels</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">IO</span><span class="w"> </span><span class="p">(</span><span class="kt">Maybe</span><span class="w"> </span><span class="p">(</span><span class="kt">Group</span><span class="p">,</span><span class="w"> </span><span class="n">s</span><span class="p">))</span>
+</code></pre></div>
+<p><code>KelGroups.Group</code> is pure and uses the Lean model's words. The rules it applies are
+<a href="../group-rules/">Group rules</a>.</p>
+<p><code>KelGroups.Kel.Store</code> admits under the same lock as <code>POST /kel</code>, so a rotation and an action
+of one member never interleave. An admission is one INSERT of the interaction row, then the
+in-memory value is replaced, so the KEL tip and the group head advance together or not at all.
+A submission whose event and signatures are already in the signer's KEL is a retry: it answers
+the original success body and stores nothing. Opening the database rebuilds every chain from the
+hosted KELs, replays the application over it and refuses to open if an interaction is not a group
+action, or a group is not one <code>prev</code>-linked line from its genesis whose every action meets the
+rules at its position. The server's clock is not consulted on replay: times only have to not go
+back.</p>
+<p><code>KelGroups.Copy</code> is a whole group in one value, <code>{"copy": "kelgroups 1", "group": id, "kels":
+[[event, ..], ..]}</code>, and <code>startGroup</code> what a server makes of one: the histories are checked and
+the chain rebuilt as on opening a database. <code>startFrom</code> stores the result, in one SQLite
+transaction, with the address the admins had last moved the group to. The group is served as long
+as that is still so (<code>movedAway</code>). Why, and what a copy cannot prove, is in
+<a href="../moving-a-group/">Moving a group</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/groups</code></td>
+<td>POST</td>
+<td>Start a group from its copy, sent by anybody, when its history ends with the move to the name the request was sent to; 200 <code>{"group"}</code></td>
+</tr>
+</tbody>
+</table>
+<p>Any other copy is a recovery and is for whoever runs the server: <code>startFrom</code> with <code>Recover</code>. A
+server that wants a say in which groups come to it puts it before this endpoint, as before the
+action that creates a group: the group's id is its founder's identifier.</p>
+<table>
+<thead>
+<tr>
+<th>Refusal</th>
+<th>Status</th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>not a copy of a group</td>
+<td>400</td>
+<td><code>notDecodable</code></td>
+</tr>
+<tr>
+<td>sent to a name that is not this server's</td>
+<td>421</td>
+<td><code>wrongServerName</code></td>
+</tr>
+<tr>
+<td>a history that breaks the KERI rules, with the reason</td>
+<td>422</td>
+<td><code>badHistory</code></td>
+</tr>
+<tr>
+<td>a history of an identity of another group, or given twice, with the identifier</td>
+<td>422</td>
+<td><code>notOfThisGroup</code></td>
+</tr>
+<tr>
+<td>actions that are not one line that meets the rules, with the reason</td>
+<td>422</td>
+<td><code>badLine</code></td>
+</tr>
+<tr>
+<td>the last action ahead of the server's clock</td>
+<td>422</td>
+<td><code>copyAhead</code></td>
+</tr>
+<tr>
+<td>the application refuses an action</td>
+<td>422</td>
+<td>the application's own name</td>
+</tr>
+<tr>
+<td>the history moves the group elsewhere, or nowhere; the detail is that address or empty</td>
+<td>403</td>
+<td><code>notMovedHere</code></td>
+</tr>
+<tr>
+<td>the admins moved the group to this address and to another key; the detail is that key</td>
+<td>403</td>
+<td><code>movedToAnotherKey</code></td>
+</tr>
+<tr>
+<td>the group is served here</td>
+<td>409</td>
+<td><code>stillServed</code></td>
+</tr>
+<tr>
+<td>a history other than the one recorded here, with the identifier</td>
+<td>409</td>
+<td><code>diverges</code></td>
+</tr>
+</tbody>
+</table>
+<p>The last three are answered only for a copy that some server would take, so that nobody learns
+from them which groups are here.</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/actions</code></td>
+<td>POST</td>
+<td>Admit a signed group action (wire form of <code>POST /kel</code>); 200 <code>{"group", "head", "prefix", "sn", "said"}</code>, the same for an identical retry but for <code>said</code>, which is of now</td>
+</tr>
+</tbody>
+</table>
+<p>A refusal stores nothing. <code>said</code> is <a href="#what-the-server-signs">what the server signs</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Refusal</th>
+<th>Status</th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>body or event not decodable</td>
+<td>400</td>
+<td><code>notDecodable</code></td>
+</tr>
+<tr>
+<td>not exactly one well-formed group anchor</td>
+<td>400</td>
+<td><code>notAGroupAction</code></td>
+</tr>
+<tr>
+<td>not an interaction</td>
+<td>422</td>
+<td><code>unexpectedEventKind</code></td>
+</tr>
+<tr>
+<td>SAID mismatch; signatures invalid or under threshold</td>
+<td>422</td>
+<td><code>saidMismatch</code>, <code>invalidSignatures</code></td>
+</tr>
+<tr>
+<td>a server's key of a kind this program does not know, when the signatures hold</td>
+<td>422</td>
+<td><code>newerKind</code></td>
+</tr>
+<tr>
+<td>signer not hosted</td>
+<td>404</td>
+<td><code>unhosted</code></td>
+</tr>
+<tr>
+<td>signer not a member at the action's time, or a group id with no chain</td>
+<td>403</td>
+<td><code>notAMember</code></td>
+</tr>
+<tr>
+<td><code>p</code>/<code>s</code> not the tip's successor; <code>prev</code> not the head; genesis of an existing id</td>
+<td>409</td>
+<td><code>notTipSuccessor</code>, <code>prevNotHead</code>, <code>groupExists</code></td>
+</tr>
+<tr>
+<td>time before the group's last action</td>
+<td>409</td>
+<td><code>timeBeforeLast</code></td>
+</tr>
+<tr>
+<td>time ahead of the server's clock, or more than 300 seconds old</td>
+<td>422</td>
+<td><code>timeAhead</code>, <code>timeTooOld</code></td>
+</tr>
+<tr>
+<td>settings not above 300 seconds, or a threshold out of range</td>
+<td>422</td>
+<td><code>invalidConfig</code></td>
+</tr>
+<tr>
+<td>an admin's action by a member who is no admin</td>
+<td>403</td>
+<td><code>notAnAdmin</code></td>
+</tr>
+<tr>
+<td>add of an identity whose KEL is not hosted</td>
+<td>404</td>
+<td><code>memberNotHosted</code></td>
+</tr>
+<tr>
+<td>add of an identity made for another group, or to found another</td>
+<td>422</td>
+<td><code>madeForAnotherGroup</code></td>
+</tr>
+<tr>
+<td>genesis by an identity made for a group</td>
+<td>422</td>
+<td><code>notAFounder</code></td>
+</tr>
+<tr>
+<td>add of a member; remove or grant of a non-member</td>
+<td>409</td>
+<td><code>alreadyMember</code>, <code>targetNotMember</code></td>
+</tr>
+<tr>
+<td>grant or election of an admin; revoke of a non-admin</td>
+<td>409</td>
+<td><code>alreadyAdmin</code>, <code>targetNotAdmin</code></td>
+</tr>
+<tr>
+<td>the action would leave members and no admin</td>
+<td>409</td>
+<td><code>lastAdmin</code></td>
+</tr>
+<tr>
+<td>no open proposal with this id</td>
+<td>404</td>
+<td><code>noSuchProposal</code></td>
+</tr>
+<tr>
+<td>the signer approved it already</td>
+<td>409</td>
+<td><code>alreadyApproved</code></td>
+</tr>
+<tr>
+<td>a proposer approving while another voter is present</td>
+<td>403</td>
+<td><code>ownProposal</code></td>
+</tr>
+<tr>
+<td>an election while an admin is present, or of a silent member</td>
+<td>409</td>
+<td><code>adminPresent</code>, <code>candidateSilent</code></td>
+</tr>
+<tr>
+<td>a move to where the admins last moved the group</td>
+<td>409</td>
+<td><code>alreadyThere</code></td>
+</tr>
+<tr>
+<td>a genesis naming another server's key; the detail is this one's</td>
+<td>409</td>
+<td><code>keyOfAnotherServer</code></td>
+</tr>
+<tr>
+<td>accepting the key the group accepts already</td>
+<td>409</td>
+<td><code>alreadyAccepted</code></td>
+</tr>
+<tr>
+<td>a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address</td>
+<td>410</td>
+<td><code>movedAway</code></td>
+</tr>
+<tr>
+<td>the application refuses its data</td>
+<td>422</td>
+<td>the application's own name</td>
+</tr>
+<tr>
+<td>an older version of the application's rules is proposed</td>
+<td>409</td>
+<td><code>olderRules</code></td>
+</tr>
+<tr>
+<td>what is asked of a group that has a key, or of one that has none</td>
+<td>409, 422</td>
+<td>see <a href="../locked-groups/#the-wire-form">Groups only their members can read</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-the-server-signs">What the server signs</h3>
+<p>A server orders the actions of a group. It signs what it says of that order, so that whoever
+keeps an answer can show it later.</p>
+<ul>
+<li><code>GET /server</code> answers <code>{"key": k}</code> to anybody, and to the page of any other server: <code>k</code> is a
+  CESR Ed25519 key (<code>D…</code>), made at the server's first start and kept in its database.</li>
+<li>The group accepts a key in its genesis, by a vote (<code>accept</code>) or with the vote that moves it.
+  The <a href="#group-index">index</a> gives the accepted one as <code>server</code>. An answer signed with another key
+  is worth nothing to the group.</li>
+<li>The answers to <code>POST /actions</code>, and <code>GET /groups/&lt;gid&gt;</code>, carry <code>said</code>:</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"said"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"D…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"text"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kelgroups last\n&lt;group&gt;\n&lt;count&gt;\n&lt;head&gt;\n&lt;time&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"signature"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0B…"</span><span class="p">}}</span>
+</code></pre></div>
+<p>There are two texts, of lines joined by a line feed, without a last one:</p>
+<table>
+<thead>
+<tr>
+<th>First line</th>
+<th>Then</th>
+<th>It says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kelgroups last</code></td>
+<td>group, number of actions, digest of the last, time</td>
+<td>this is how far the group's line goes, and where</td>
+</tr>
+<tr>
+<td><code>kelgroups refused</code></td>
+<td>digest of the action, digest of the group's last action, the signer's last event, time</td>
+<td>this action was not recorded</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Two answers that cannot both be true</strong> (<code>clash</code>): the same number of actions of one group and
+  another last action, whatever their times; or fewer actions at a later time. An answer has the
+  time the server read when it decided. When the clock is put back, also between one run and the
+  next, answers have the time of the latest one until the clock is past it.</li>
+<li><strong>An answer a history denies</strong> (<code>contradicts</code>): the line has, at that place, another action or
+  none. Compare it with a line at least as new.</li>
+<li>A refusal is signed when the event holds together and is signed by its signer's current keys.
+  Only a current member is told the group's last action in it; anybody else reads <code>-</code>, whether or
+  not there is such a group.</li>
+<li>An identical retry says how far the group goes now, and only to a current member.</li>
+</ul>
+<p>The proof is the two signatures, and needs nobody's memory. What it is worth, and what it cannot
+show, is in <a href="../security-design/">Security design</a>.</p>
+<p>Whoever has the database has the key: a copy of the file is enough to sign in this server's name.
+A server that loses its database has another key. A group recovered from a copy still accepts the
+key it had, until its admins accept the new one by a vote.</p>
+<h3 id="application">Application</h3>
+<div class="highlight"><pre><span></span><code><span class="kr">data</span><span class="w"> </span><span class="kt">AppRules</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">=</span><span class="w"> </span><span class="kt">AppRules</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="n">appStart</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="n">s</span>
+<span class="w">    </span><span class="p">,</span><span class="w"> </span><span class="n">appChange</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Happening</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="n">s</span>
+<span class="w">    </span><span class="p">,</span><span class="w"> </span><span class="n">appJudge</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Threshold</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">GroupView</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Text</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Value</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="n">s</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">AppRefusal</span><span class="w"> </span><span class="n">s</span>
+<span class="w">    </span><span class="p">}</span>
+</code></pre></div>
+<p><code>appChange</code> is told every change to the members in order, with the group before and after and
+the vote threshold then in force; it cannot refuse one. <code>appJudge</code> judges the signer's data on a
+view in which the signer is present. <code>noApp</code> accepts everything.</p>
+<h3 id="group-index">Group index</h3>
+<p><code>GET /groups/&lt;gid&gt;</code> tells a reader where a group's history lies and what it must know before
+signing, as of the group's last action. It is not evidence: a reader fetches the KELs it names
+and re-checks everything.</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"head"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;digest&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kels"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"prefix"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;prefix&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tip"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;digest&gt;"</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"members"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;prefix&gt;"</span><span class="p">],</span><span class="w"> </span><span class="nt">"admins"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;prefix&gt;"</span><span class="p">],</span><span class="w"> </span><span class="nt">"silent"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;prefix&gt;"</span><span class="p">],</span>
+<span class="w"> </span><span class="nt">"settings"</span><span class="p">:</span><span class="w"> </span><span class="err">&lt;co</span><span class="kc">nf</span><span class="err">ig&gt;</span><span class="p">,</span><span class="w"> </span><span class="nt">"time"</span><span class="p">:</span><span class="w"> </span><span class="mi">1800000000</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"proposals"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;digest&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"proposer"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;prefix&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"mutation"</span><span class="p">:</span><span class="w"> </span><span class="err">&lt;mu</span><span class="kc">tat</span><span class="err">io</span><span class="kc">n</span><span class="err">&gt;</span><span class="p">,</span>
+<span class="w">                </span><span class="nt">"approvals"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;prefix&gt;"</span><span class="p">],</span><span class="w"> </span><span class="nt">"due"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"movedTo"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"server"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;server key&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"said"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"text"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"signature"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}}</span>
+</code></pre></div>
+<p><code>movedTo</code> is the address the group has <a href="../moving-a-group/">moved to</a>, null while it is served here.</p>
+<p><code>kels</code> lists, sorted by prefix, every identity that signed an action of the group or was added to
+it, former members included, with the tip of its history. It answers current members only
+(<a href="#reading">Reading</a>).</p>
+<h2 id="client">Client</h2>
+<p>The PureScript client (<code>client/kelgroups-client</code>) holds no trust in the server: it fetches every
+member KEL of a group, re-checks each with the server's KERI rule, replays the group from the KELs
+alone, and signs only against a view that a sync produced without refusal. Two clients with the same
+KELs see the same group, whatever order the KELs arrive in.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KelGroups.Client.Exact</code></td>
+<td>JSON kept with its source text, and written in the server's canonical form; integers of any size</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Locked</code></td>
+<td>The key of a group, its copies and what is locked with it, the same bytes as <code>KelGroups.Locked</code></td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Kel</code></td>
+<td>The wire form of a signed event and the KERI rule of <code>KelGroups.Kel</code> (<code>validateKel</code>, <code>extendKel</code>)</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Rules</code></td>
+<td>The group rules (<code>admit</code>, <code>step</code>, <code>advance</code>, <code>membershipOk</code>)</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Group</code></td>
+<td>Anchor wire form, <code>replayGroup</code>, <code>signAction</code></td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Sync</code></td>
+<td>The <code>Transport</code>, <code>sync</code> and refresh, <code>submit</code> with identical resend, <code>act</code> (sign, submit, re-sign on a stale head or tip), <code>taken</code></td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Reader</code></td>
+<td>Signing in with a member's current key and reading with the session</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Api</code></td>
+<td><code>httpTransport</code> over a reader: the group, its histories, the reader's own history, <code>POST /actions</code>; <code>askServerKey</code>, the key a server says it signs with; <code>systemClock</code></td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.ServerKey</code></td>
+<td>The key a server signs with, in its only spelling</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Said</code></td>
+<td><a href="#what-the-server-signs">What the server signs</a>: <code>holds</code>, <code>clash</code>, <code>contradicts</code></td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Address</code></td>
+<td>The address of a server, in its only spelling</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Copy</code></td>
+<td>A whole group in a file: <code>downloadCopy</code>, <code>readCopy</code> (every signature checked and every action performed again), <code>startCopy</code> where the admins moved the group</td>
+</tr>
+<tr>
+<td><code>KelGroups.Client.Jwk</code></td>
+<td>Ed25519 key export and import as JWK</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="nf">validateKel</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Array</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">ValidatedKel</span>
+<span class="nf">extendKel</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">ValidatedKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Array</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">ValidatedKel</span>
+<span class="nf">kelHome</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">ValidatedKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Prefix</span>
+<span class="nf">kelIntroduction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">ValidatedKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">Digest</span>
+<span class="nf">kelQuantumFor</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">ValidatedKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">String</span>
+<span class="nf">inception</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">purpose</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Purpose</span><span class="p">,</span><span class="w"> </span><span class="n">introduction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">Digest</span><span class="p">,</span><span class="w"> </span><span class="n">keys</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Array</span><span class="w"> </span><span class="kt">String</span><span class="p">,</span><span class="w"> </span><span class="n">signingThreshold</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">nextKeys</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Array</span><span class="w"> </span><span class="kt">String</span><span class="p">,</span><span class="w"> </span><span class="n">nextThreshold</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">quantum</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Event</span>
+<span class="nf">replayGroup</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">GroupId</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Digest</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Map</span><span class="w"> </span><span class="kt">Prefix</span><span class="w"> </span><span class="kt">ValidatedKel</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">GroupView</span>
+<span class="nf">signAction</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Signer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">BigInt</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">GroupView</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Payload</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">SignedEvent</span>
+<span class="nf">sync</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Transport</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">GroupId</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">GroupView</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">GroupView</span><span class="p">)</span>
+<span class="nf">syncHeard</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Transport</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">GroupId</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Maybe</span><span class="w"> </span><span class="kt">GroupView</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">view</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">GroupView</span><span class="p">,</span><span class="w"> </span><span class="n">word</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Word</span><span class="w"> </span><span class="p">})</span>
+<span class="nf">submit</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Transport</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">SignedEvent</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="kt">Submission</span>
+<span class="nf">act</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Effect</span><span class="w"> </span><span class="kt">BigInt</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Transport</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Signer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">GroupView</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Payload</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">Submission</span><span class="p">)</span>
+<span class="nf">taken</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Transport</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Prefix</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Digest</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="p">(</span><span class="kt">Either</span><span class="w"> </span><span class="kt">SyncRefusal</span><span class="w"> </span><span class="kt">Boolean</span><span class="p">)</span>
+<span class="nf">newReader</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Signer</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Effect</span><span class="w"> </span><span class="kt">Reader</span>
+<span class="nf">readerGet</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Reader</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Aff</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">status</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Int</span><span class="p">,</span><span class="w"> </span><span class="n">body</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">String</span><span class="w"> </span><span class="p">}</span>
+<span class="nf">httpTransport</span><span class="w"> </span><span class="ow">::</span><span class="w"> </span><span class="kt">Reader</span><span class="w"> </span><span class="ow">-&gt;</span><span class="w"> </span><span class="kt">Transport</span>
+</code></pre></div>
+<p><strong>Signing in.</strong> A <code>Reader</code> is a member's key and one server address. It asks for a challenge, signs
+the four lines of <a href="../security-design/#signing-in-to-read">Signing in to read</a> with the host name of
+the address it was given (never one an answer states), and keeps the session in memory. It signs no
+challenge that is not plain hexadecimal. When the server no longer takes the session it signs in
+once more; a refusal is the answer of the read, so <code>sync</code> reports it as <code>Transport {status, detail}</code>.
+A replaced key needs a new reader.</p>
+<p><strong>Validation.</strong> Every fetched KEL is checked event by event with the rule of
+<a href="#member-kels">Member KELs</a>: SAID, inception prefix and <code>s</code>, tip succession, next-key commitment,
+thresholds, no witnesses, revealed commitments, signatures at distinct indices of canonical keys
+meeting the threshold (a rotation also the prior <code>nt</code>). A failure refuses the sync as
+<code>KelInvalid {prefix, s, reason}</code>, the reason being the server's refusal class. A key, a promised
+key or a server's key written as CESR writes one with a code this program does not know was made by
+a newer program. <a href="#a-kind-of-key-this-program-does-not-know">What can be checked is checked first</a>;
+only when it holds is the history refused as <code>NewerKind {prefix, s}</code>, both on a first read and on a
+refresh. An event whose <code>s</code> is
+past the successor of the tip while its <code>p</code> is not the tip, or a first event that is no inception
+past <code>s</code> 0, means events are missing: <code>Gap {missing: &lt;its p&gt;}</code>. An interaction that is not exactly
+one group anchor refuses its KEL (<code>notAGroupAction</code>).</p>
+<p><strong>Walk and fold.</strong> From the index head, every <code>prev</code> is looked up among the group actions of the
+validated KELs back to the genesis of the group (Lean <code>ChainLine</code>); actions that extend
+the head are followed to the end of the line. A digest found nowhere is a <code>Gap</code>; an action of the
+group off that one line, a second action on one <code>prev</code>, or a <code>prev</code> (or head) in another group is
+<code>NotOnLine</code> (the smallest such digest). The group is stepped along the line; each action must
+meet the group conditions of admission at its position (the founder signs the genesis of its own
+identifier, times not going back, a member signs,
+<code>membershipOk</code>, an added identity made for this group and counting as hosted when its KEL is among
+the validated ones), else
+<code>RuleViolation {digest, class}</code> with the server's class. The result is a <code>GroupView</code>: group, head,
+chain, roster, the rest of the group's state and the validated KELs.</p>
+<p><strong>Sync and refresh.</strong> <code>sync</code> reads the group index, fetches every history it names from the group (an empty answer counts
+as absent) and replays. A KEL must validate as the prefix it was fetched for, and the index must name
+each prefix once; otherwise the sync is refused, so no answer can stand in for another KEL. With a previous view it refreshes: a KEL whose tip did not move is kept, a
+moved one is fetched as <code>?after=&lt;local s&gt;</code> only and must extend the local tip and pass the rule, else
+<code>HistoryRewritten {prefix, s}</code>; a new prefix is fetched whole; a known prefix the index no longer
+names is kept. Validated history is never fetched again. A failed or refused read is
+<code>Transport {status, detail}</code>; no refusal yields a view.</p>
+<p><strong>The server's word.</strong> <code>syncHeard</code> also says what the server's signed answer is worth beside the
+group it showed: <code>Agreed</code> with the key the group accepts and with its history, <code>Denied</code> by that
+history, signed by an <code>OtherKey</code>, or <code>Unsigned</code>. None of them refuses the sync, because the history
+is proved without it. Keep the last <code>Agreed</code> answer and those of <code>submit</code> (<code>said</code>), and hold a
+later one against them with <code>clash</code>: that is the proof when a server tells two stories.</p>
+<p><strong>Signing and retry.</strong> <code>signAction</code> signs an interaction on the signer's validated tip (<code>p</code>) whose
+anchor extends the view head (<code>prev</code>), at the given time or the group's last one if that is later,
+with the signer's key at its index among the current keys;
+a signer whose KEL is not in the view, or whose key is not current, signs nothing (<code>NotSigner</code>).
+<code>submit</code> posts it and, when no answer arrives, resends the identical bytes (three attempts in all);
+the server answers an identical resend as its admission, so the action lands once. <code>act</code> signs,
+submits and, on a 409 <code>prevNotHead</code> or <code>notTipSuccessor</code>, refreshes, re-validates and signs again
+against the new head and tip (five rounds at most); any refusal of the refresh stops it with nothing
+more sent. An answer changes nothing locally: an own action becomes history (usable as <code>p</code>, counted
+in the view) only once a later sync sees it in the server's KEL and on the chain.</p>
+<p><strong>What became of an action.</strong> Only the server's admission of the action (a 200 naming its digest) is
+believed as it stands. After anything else, a refusal included, <code>submit</code> reads the signer's own
+history, so the transport must read as the signer:</p>
+<table>
+<thead>
+<tr>
+<th><code>Submission</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Admitted {group, head, prefix, sn}</code></td>
+<td>the server admitted it, or the history holds it</td>
+</tr>
+<tr>
+<td><code>Refused {status, error}</code></td>
+<td>the history does not hold it; this came back, from the server or on the way</td>
+</tr>
+<tr>
+<td><code>Unanswered</code></td>
+<td>the history does not hold it; nothing came back</td>
+</tr>
+<tr>
+<td><code>Unknown {digest, why}</code></td>
+<td>the history could not be read; <code>taken</code> asks again</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Leaving</strong> is an action like any other. Once out, a member reads the group no more, but their own
+history stays theirs, so an <code>Admitted</code> leave is known whatever happened to the answer; the caller
+then lets the group go.</p>
+<table>
+<thead>
+<tr>
+<th><code>SyncRefusal</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KelInvalid {prefix, s, reason}</code></td>
+<td>a fetched KEL breaks the KERI rule, or holds a non-group interaction</td>
+</tr>
+<tr>
+<td><code>Gap {missing}</code></td>
+<td>a digest the walk or a KEL needs is nowhere in the fetched KELs</td>
+</tr>
+<tr>
+<td><code>NotOnLine {digest}</code></td>
+<td>an action of the group is on no single line from its genesis</td>
+</tr>
+<tr>
+<td><code>RuleViolation {digest, class}</code></td>
+<td>an action breaks the group conditions at its position</td>
+</tr>
+<tr>
+<td><code>HistoryRewritten {prefix, s}</code></td>
+<td>a refreshed suffix does not extend the local tip or breaks the rule</td>
+</tr>
+<tr>
+<td><code>NotSigner {prefix}</code></td>
+<td>no usable signing key for the view</td>
+</tr>
+<tr>
+<td><code>Transport {status, detail}</code></td>
+<td>a read failed or was refused</td>
+</tr>
+</tbody>
+</table>
+<p><code>client/kelgroups-trivial</code> is a read-only group viewer over <code>sync</code> and <code>httpTransport</code>: a member's
+identifier and current key, which only sign the server's challenge and stay in the page's memory,
+and a group id; then the head, the roster and the chain, or the refusal with its missing digest. It
+signs no action; key custody is not part of it.</p>
+<p>Not established by replay: a server that serves a consistent stale snapshot (an old head with the
+KELs cut after it) cannot be told from an honest one. The client rebuilds each event's own fields in
+the server's canonical form and keeps the text of its anchors as received, then checks that: spacing
+between the event's own fields does not matter, a space added inside an anchor makes it fail. Application data handed to an application is an ordinary JavaScript value, in which
+integers past 2^53 are rounded.</p>
+<h2 id="lean-4-model">Lean 4 Model</h2>
+<p>Digests, SAIDs and signatures (<code>KERI.Crypto</code>) are imported from
+<a href="https://github.com/paolino/keri-lean">keri-lean</a>. The model of the rules is
+<code>lean/KelGroups/Sovereign</code>: actions and settings (<code>Types</code>), the group and its step
+(<code>Membership</code>), the server state and admission (<code>Admission</code>), leaving a server for another (<code>Place</code>), the key of a group and what is read with it (<code>Locked</code>, <code>Keeping</code>, <code>Reading</code>), and the scenarios the rules are
+checked against (<code>Example</code>, <code>PlaceExample</code>), which <code>lake build</code> evaluates. The Haskell suite runs the group
+scenarios case by case. The client suite runs a selection of them.</p>
+<p><code>lake build</code> also checks the proofs, and <code>Axioms</code> fails the build if one of the theorems it lists
+depends on anything but Lean's standard axioms. They hold of the model for any digests and
+signatures that satisfy the stated assumptions.</p>
+<h3 id="what-is-proved">What is proved</h3>
+<table>
+<thead>
+<tr>
+<th>What a member can count on</th>
+<th>Theorems</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Nothing is taken unsigned.</strong> A first key and a new key have signed their own event, and an action is signed by the key in force where it stands</td>
+<td><code>nothing_is_taken_unsigned</code></td>
+</tr>
+<tr>
+<td><strong>The group never stalls</strong>, moving aside. In the model of the group's rules, which has no other server to go to, from every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted</td>
+<td><code>becomes_admin</code>, <code>admin_enacts</code></td>
+</tr>
+<tr>
+<td><strong>No decision on fewer approvals than its majority</strong>, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait</td>
+<td><code>passesFull_needs</code>, <code>passesPresent_needs</code>, <code>Majority.half</code>, <code>advance_decides</code>, <code>judge_decides</code>, <code>deadline_was_approved</code></td>
+</tr>
+<tr>
+<td><strong>Nobody decides their own removal among three or more admins.</strong> A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present</td>
+<td><code>admin_concerned_cannot_decide</code></td>
+</tr>
+<tr>
+<td><strong>No surprise.</strong> A deadline is at least <code>wait</code> after the action that set it, and while the proposal stays open and approved no action moves it, a change of <code>wait</code> included</td>
+<td><code>no_surprise</code>, <code>waited</code>, <code>deadline_kept</code></td>
+</tr>
+<tr>
+<td><strong>One history, one group.</strong> Two chains with the same head are the same chain</td>
+<td><code>chain_of_head</code>, <code>one_answer</code></td>
+</tr>
+<tr>
+<td><strong>One identity, one group.</strong> Nobody is a member of two groups or acts in two; no identity is added to a group other than the one it was made for or founds; a group has the identifier of its founder</td>
+<td><code>one_group</code>, <code>acts_in_one_group</code>, <code>made_for_another_refused</code>, <code>founder_is_the_group</code></td>
+</tr>
+<tr>
+<td><strong>A return is counted.</strong> A silent admin who signs is among the admins present, if they are still an admin after that action</td>
+<td><code>return_restores</code></td>
+</tr>
+<tr>
+<td><strong>Nobody lapses early</strong>, before the shortest silence period in force or proposed</td>
+<td><code>no_early_lapse_reachable</code></td>
+</tr>
+<tr>
+<td><strong>A moved group is closed where it was.</strong> Once the vote is recorded that server records nothing more in the group's chain, nor in the histories of identities that were made for it, until the group is started there again. A new identity naming it can still be hosted</td>
+<td><code>nothing_after_move</code>, <code>only_presence_when_due</code></td>
+</tr>
+<tr>
+<td><strong>It is the same group elsewhere.</strong> A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it</td>
+<td><code>nothing_lost</code>, <code>started</code>, <code>lives_reachable</code>, <code>same_after_move</code>, <code>no_quiet_second</code></td>
+</tr>
+<tr>
+<td><strong>Leaving works</strong>, in a group this server still serves and with no move of it come due, unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored</td>
+<td><code>leave_admitted</code>, <code>judge_irrelevant</code>, <code>app_was_accepted</code></td>
+</tr>
+<tr>
+<td>Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused</td>
+<td><code>admit_iff</code>, <code>admit_atomic</code>, <code>rotate_effect</code>, <code>admitted_prev_is_head</code>, <code>chain_is_line</code>, <code>replay_refused</code>, <code>resend_refused</code>, <code>stale_p_refused</code>, <code>stale_after_rotation</code>, <code>stale_after_action</code>, <code>stale_forever</code></td>
+</tr>
+<tr>
+<td>Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back</td>
+<td><code>admitted_signer_member</code>, <code>admitted_admin_signer</code>, <code>member_gained_only_by_add</code>, <code>nonmember_refused</code>, <code>leave_removes_signer</code>, <code>removed_not_member</code>, <code>admin_guard</code>, <code>time_never_goes_back</code></td>
+</tr>
+</tbody>
+</table>
+<p>Becoming a present admin takes at most until the latest instant the group has recorded, plus the
+longest silence period and the longest wait in force or proposed, plus the clock skew and two
+seconds. From there, with that admin the only member present and no other proposal under way, one
+further change takes at most the clock skew plus <code>wait</code>.</p>
+<h3 id="what-no-longer-holds-and-what-is-not-proved">What no longer holds, and what is not proved</h3>
+<ul>
+<li>A leave does not necessarily change only the leaver: votes that fell due happen first, and
+  judging the open proposals afterwards can enact one that had no majority while the leaver counted.</li>
+<li>Removing, granting and revoking are votes, so no single admitted action does them.</li>
+<li>Who is an admin is judged when the action arrives, after what was due by then has happened.</li>
+<li>A member with a removal of them open is not promised anything by the first theorem: that removal
+  can pass while they act.</li>
+<li>Approvers may fall silent between the last recorded action and a deadline; the deadline stands.</li>
+<li>That the Haskell server and the PureScript client follow the model is checked by tests, not proved.</li>
+</ul>
+<h2 id="tests">Tests</h2>
+<p>Many checks of the <code>invariants</code> suite (Hspec + QuickCheck) are named by an invariant and a
+layer (<code>/rule</code> pure, <code>/store</code> SQLite file, <code>/http</code> warp and http-client, <code>/cli</code> the executable).
+Not all are, so the names are no complete list of what is checked.
+Events are built by legitimate signing with real Ed25519 keys and next-key commitments.</p>
+<table>
+<thead>
+<tr>
+<th>Test module</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MemberKelSpec</code>, <code>MemberKelStoreSpec</code>, <code>MemberKelServerSpec</code></td>
+<td>The KERI rule, the store and <code>POST /kel</code>, <code>GET /kel</code>; the executable</td>
+</tr>
+<tr>
+<td><code>NeverStallsSpec</code></td>
+<td>The group rules: the Lean scenarios case by case, and properties over generated histories</td>
+</tr>
+<tr>
+<td><code>ServerRulesSpec</code></td>
+<td>Clock tolerance, the application's refusals and the state read over HTTP</td>
+</tr>
+<tr>
+<td><code>GroupSpec</code>, <code>GroupStoreSpec</code>, <code>GroupServerSpec</code></td>
+<td>Group action admission: rule, store (concurrency, retry, atomicity, reopen), <code>POST /actions</code></td>
+</tr>
+<tr>
+<td><code>GroupMembershipSpec</code>, <code>GroupMembershipStoreSpec</code>, <code>GroupMembershipServerSpec</code></td>
+<td>Membership and admin rules: generated sequences against an oracle of the rules, store, <code>POST /actions</code></td>
+</tr>
+<tr>
+<td><code>ServerIdentitySpec</code></td>
+<td>The server holds no key</td>
+</tr>
+<tr>
+<td><code>MoveSpec</code></td>
+<td>A copy of a group, the server a group left, the one that starts it, and <code>POST /groups</code></td>
+</tr>
+<tr>
+<td><code>InterruptionSpec</code></td>
+<td>An admission stopped at named points, by killing the program and by an exception</td>
+</tr>
+<tr>
+<td><code>LockedSpec</code>, <code>LockedGroupSpec</code></td>
+<td>The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs</td>
+</tr>
+<tr>
+<td><code>WaitingSpec</code></td>
+<td>What is kept of identities that are in no group</td>
+</tr>
+<tr>
+<td><code>VoteGroupViewSpec</code>, <code>VotePropertySpec</code>, <code>VoteWitnessSpec</code></td>
+<td>The vote machine for applications (<code>KelGroups.Vote.*</code>): the roster it reads, the Lean theorems as properties, the Lean examples</td>
+</tr>
+<tr>
+<td><code>GroupIndexServerSpec</code></td>
+<td>The group index and <code>?after=&lt;sn&gt;</code> over generated membership runs</td>
+</tr>
+<tr>
+<td><code>ReadAccessServerSpec</code></td>
+<td>Who reads what, signing in, the bounds, and the names <code>kelgroups-server</code> answers to</td>
+</tr>
+</tbody>
+</table>
+<p>The client checks (<code>client/kelgroups-client/test</code>) print a line per check, most of them
+<code>PASS &lt;ID&gt;/&lt;layer&gt; &lt;description&gt; cases=&lt;n&gt;</code>; the key export checks print short numbers of their
+own. A line starting <code>FAIL</code> makes the run exit non-zero. The layers are
+<code>/unit</code> on legitimately signed fixtures, <code>/e2e</code> against a real <code>kelgroups-server</code> on a fresh database
+that the suite builds through <code>POST /kel</code> and <code>POST /actions</code>; adversarial <code>/e2e</code> cases wrap the real
+HTTP transport and remove an event from a real KEL answer, a prefix from a real index, or lose an
+answer after the server received the request.</p>
+<table>
+<thead>
+<tr>
+<th>Test module</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KelSpec</code></td>
+<td><code>INV-41-KEL/unit</code>: every clause of the KERI rule on inception, rotation and interaction; non-group interactions</td>
+</tr>
+<tr>
+<td><code>PurposeSpec</code></td>
+<td><code>INV-61-INCEPTION/unit</code>: what an inception may say, and the way the client writes it</td>
+</tr>
+<tr>
+<td><code>RulesSpec</code></td>
+<td>The group rules: a selection of the Lean scenarios against the client</td>
+</tr>
+<tr>
+<td><code>MoveSpec</code></td>
+<td>Addresses, the vote that moves a group, a server that says a group has left, and the reading of a copy</td>
+</tr>
+<tr>
+<td><code>LockedSpec</code>, <code>LockedGroupSpec</code></td>
+<td>The same bytes as the server's side; what is asked of a new key on replay, and its wire form</td>
+</tr>
+<tr>
+<td><code>ExactSpec</code></td>
+<td><code>exact-bytes/unit</code>: integers past 2^53 and application keys like numbers, read, computed and signed as the server does</td>
+</tr>
+<tr>
+<td><code>GroupSpec</code></td>
+<td><code>INV-41-SAME/unit</code>, <code>INV-41-GAP/unit</code>, <code>INV-41-RULE/unit</code>, <code>INV-41-LINE/unit</code>: replay over generated one- and two-group KEL sets; <code>INV-61-ONE-GROUP/unit</code>: who is added and who founds</td>
+</tr>
+<tr>
+<td><code>SyncSpec</code></td>
+<td><code>INV-41-OWN/unit</code>, <code>INV-41-REWRITE/unit</code>: sync, refresh and own history against an in-memory stand-in for the server</td>
+</tr>
+<tr>
+<td><code>E2ESpec</code></td>
+<td><code>INV-41-SAME/e2e</code>, <code>INV-41-GAP/e2e</code>, <code>INV-41-RETRY/e2e</code>, <code>INV-41-RACE/e2e</code>, <code>INV-41-OWN/e2e</code>, <code>exact-bytes/e2e</code>, <code>INV-44-READ/e2e</code> (who reads a group), <code>INV-61-INCEPTION/e2e</code> and <code>INV-61-ONE-GROUP/e2e</code> (the server and the client refuse the same bytes) against the real server</td>
+</tr>
+<tr>
+<td><code>JwkSpec</code></td>
+<td>Key export and import as JWK</td>
+</tr>
+<tr>
+<td><code>ReaderSpec</code></td>
+<td><code>INV-44-SIGNIN/unit</code>: what a reader signs, and when it signs in again</td>
+</tr>
+<tr>
+<td><code>SubmitSpec</code></td>
+<td><code>INV-44-OUTCOME/unit</code>: what became of a posted action, whatever came back</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ci">CI</h2>
+<ul>
+<li><strong>Build + Test</strong>: <code>nix develop .#ci -c just ci</code> (format, cabal-fmt, lint, build, test, lean, client build,
+  client checks, client end-to-end suite against the server)</li>
+<li><strong>Docs</strong>: MkDocs deployed to GitHub Pages on a push to main that changes <code>docs/</code></li>
+</ul>
+<h2 id="justfile-recipes">Justfile Recipes</h2>
+<table>
+<thead>
+<tr>
+<th>Recipe</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>build</code></td>
+<td><code>cabal build all -O0</code></td>
+</tr>
+<tr>
+<td><code>test</code></td>
+<td><code>cabal test all -O0 --test-show-details=direct</code></td>
+</tr>
+<tr>
+<td><code>format</code></td>
+<td><code>fourmolu -i lib/**/*.hs server/**/*.hs test/*.hs app/*.hs</code></td>
+</tr>
+<tr>
+<td><code>lint</code></td>
+<td><code>hlint lib/ server/</code></td>
+</tr>
+<tr>
+<td><code>cabal-fmt</code></td>
+<td><code>cabal-fmt -i kelgroups.cabal</code></td>
+</tr>
+<tr>
+<td><code>lean</code></td>
+<td><code>cd lean &amp;&amp; lake build</code></td>
+</tr>
+<tr>
+<td><code>build-client</code></td>
+<td><code>cd client &amp;&amp; npm install &amp;&amp; spago build</code></td>
+</tr>
+<tr>
+<td><code>bundle-client</code></td>
+<td>build + bundle PureScript client</td>
+</tr>
+<tr>
+<td><code>format-client</code></td>
+<td><code>purs-tidy</code> over the client packages</td>
+</tr>
+<tr>
+<td><code>lint-client</code></td>
+<td><code>spago build</code> of the client packages</td>
+</tr>
+<tr>
+<td><code>test-client</code></td>
+<td><code>cd client &amp;&amp; spago test -p kelgroups-client</code> (unit checks)</td>
+</tr>
+<tr>
+<td><code>e2e-client</code></td>
+<td>build and start <code>kelgroups-server</code> on a fresh database and a free port (or <code>$E2E_CLIENT_PORT</code>), check the socket on that port belongs to it, run the end-to-end suite against it, stop it</td>
+</tr>
+<tr>
+<td><code>e2e-client-against &lt;url&gt;</code></td>
+<td>run the end-to-end suite against a server at <code>&lt;url&gt;</code>; an empty <code>&lt;url&gt;</code> fails</td>
+</tr>
+<tr>
+<td><code>ci</code></td>
+<td>format + cabal-fmt + lint + build + test + lean + build-client + test-client + e2e-client</td>
+</tr>
+<tr>
+<td><code>docs</code></td>
+<td><code>mkdocs build</code></td>
+</tr>
+<tr>
+<td><code>serve</code></td>
+<td>bundle the viewer (<code>bundle-client</code>), then <code>cabal run kelgroups-server -O0 -- &lt;port&gt; &lt;db&gt;</code></td>
+</tr>
+<tr>
+<td><code>restart [port] [db]</code></td>
+<td>stop every running <code>kelgroups-server</code> and <code>serve</code> again</td>
+</tr>
+<tr>
+<td><code>clean</code></td>
+<td><code>cabal clean</code>, <code>lake clean</code>, and delete <code>client/.spago</code>, <code>client/output</code> and <code>client/node_modules</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mermaid.mjs" type="module"></script>
+      
+    
+  </body>
+</html>

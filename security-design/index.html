@@ -1,0 +1,1621 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://paolino.github.io/kelgroups/security-design/">
+      
+      
+        <link rel="prev" href="../locked-groups/">
+      
+      
+        <link rel="next" href="../implementation/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Security Design - kelgroups</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#security-design" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="kelgroups" class="md-header__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            kelgroups
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Security Design
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="kelgroups" class="md-nav__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    kelgroups
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../moving-a-group/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a Group
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../locked-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups Only Members Read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Design
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trust" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trust
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-group-action" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The group action
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#admission-and-retry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admission and retry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#group-chain-and-replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group chain and replay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Identity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Identity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-identity-one-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One identity, one group
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#membership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Membership
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rulings-after-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rulings after the design
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-reads-what" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who reads what
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who reads what">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-fellow-member-can-see-of-you" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a fellow member can see of you
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-server-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the server reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signing-in-to-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in to read
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../implementation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../key-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Old roadmap (history)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trust" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trust
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-group-action" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The group action
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#admission-and-retry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admission and retry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#group-chain-and-replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group chain and replay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Identity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Identity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-identity-one-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One identity, one group
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#membership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Membership
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rulings-after-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rulings after the design
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-reads-what" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who reads what
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who reads what">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-fellow-member-can-see-of-you" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a fellow member can see of you
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-server-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the server reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signing-in-to-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in to read
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="security-design">Security design</h1>
+<p>This page is for anyone who belongs to a kelgroups group, builds a client or an
+application on top of one, or runs the server that hosts it. It answers three
+questions before any mechanism is named: what the server can and cannot do to
+you, what exactly you sign when you act in a group, and what happens to your
+place in the group when a key is stolen or lost.</p>
+<blockquote>
+<p><strong>Status.</strong> The design of signing, admission and identity was settled on
+2026-10-01 and is what the server does, reads for current members only
+included. Who may change a group is described in
+<a href="../group-rules/">Group rules</a>. Where other pages of this site describe a
+server identity, a bootstrap mode or a server that writes outcomes, this page
+supersedes them.</p>
+</blockquote>
+<h2 id="what-you-get">What you get</h2>
+<table>
+<thead>
+<tr>
+<th>You are</th>
+<th>You want to</th>
+<th>What you get</th>
+<th>What you see when it is refused</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A member</td>
+<td>change the group</td>
+<td>an action signed in your own KEL, against the group head you validated; it is final when you see it in the chain</td>
+<td>nothing is stored; if the head moved, you re-read it and sign again</td>
+</tr>
+<tr>
+<td>A member</td>
+<td>trust what the server shows</td>
+<td>forgery, reordering and a missing interior action are detectable from member signatures alone</td>
+<td>a gap in the chain: you refuse to sign until it is resolved</td>
+</tr>
+<tr>
+<td>A member</td>
+<td>read your group</td>
+<td>sign a challenge with your current key, then read the group and the histories of those in it</td>
+<td><code>notSignedIn</code> with no session; <code>notAMember</code> if you are no member, the same whether the group exists</td>
+</tr>
+<tr>
+<td>A member whose current key is stolen</td>
+<td>stop the thief</td>
+<td>you rotate with your separately backed-up next key</td>
+<td>the thief's actions admitted before your rotation stay in history</td>
+</tr>
+<tr>
+<td>A member who lost both keys</td>
+<td>come back</td>
+<td>an admin adds your new identity</td>
+<td>the old identity is gone; the server cannot recover it</td>
+</tr>
+<tr>
+<td>An admin</td>
+<td>manage who belongs</td>
+<td>add members; remove members and grant or revoke admin by majority</td>
+<td>a change that would leave members and no admin is refused</td>
+</tr>
+<tr>
+<td>A member</td>
+<td>prove what the server did with an action</td>
+<td>an answer signed by the server: the action is the last of the group, at this place, or it is refused on this history</td>
+<td>an answer without the signature of the server the group accepted is no answer</td>
+</tr>
+<tr>
+<td>Someone running a host</td>
+<td>run the server</td>
+<td>store member KELs and admit actions one at a time</td>
+<td>the server has a key to sign its answers, and no say in the group</td>
+</tr>
+</tbody>
+</table>
+<h2 id="trust">Trust</h2>
+<p>The server hosts every member's KEL and enforces single-line admission: it
+orders group actions by admitting them one at a time. It decides nothing: what
+is in a group is what members signed, and the server's signature is no evidence
+of that.</p>
+<p>A server can still keep something back: an action it was given, or the end of a
+history. So it signs what it says, with a key the group accepted when it was
+created, and what it signs is evidence of what it did:</p>
+<table>
+<thead>
+<tr>
+<th>The server signed</th>
+<th>What anybody can show with it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>this action is the last of the group, the third at this time</td>
+<td>a history without it at the third place, which the server showed after that time: it kept the action back or has two histories</td>
+</tr>
+<tr>
+<td>the group has five actions, and this is the last</td>
+<td>another answer with another fifth action, or one for a later time with fewer than five: two histories</td>
+</tr>
+<tr>
+<td>this action is refused, on this history of the group and of its signer</td>
+<td>whether the rules refuse it there, by applying them again</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Two answers prove something only when they do not go together.</strong> One with
+  five actions and a later one with seven may still be of two histories: that is
+  seen by looking at the fifth action of the seven.</li>
+<li><strong>When a history was shown matters.</strong> An older one is shorter without anybody
+  having kept anything back, so what proves it is the server's own answer for the
+  later time, or its answer to a reading done then.</li>
+<li><strong>A refusal can also be about the server</strong>: that it does not have the identity
+  of somebody to add, or that the group has moved from it. No history shows
+  either, so there the answer says what the server claims, and no more.</li>
+<li><strong>The proof is about the key.</strong> A server started again with its key but less
+  than it had recorded, or whose clock went back, gives answers that do not go
+  together, whatever the reason was.</li>
+<li><strong>The key</strong> is in the group's first action, and the server records that action
+  only when the key is its own. It changes only when a decision of the admins
+  takes effect: with a move to another server, or for the server the group is on.
+  An answer counts when it is signed with the key accepted in the history the
+  reader has. After a start from a copy that the group did not vote, the key is
+  not the accepted one until the admins accept it, and the page says so.</li>
+<li><strong>A server that does not answer signs nothing</strong>, and no signature proves that.</li>
+<li>The model is in <code>lean/KelGroups/Sovereign/Answers.lean</code>.</li>
+</ul>
+<pre class="mermaid"><code>flowchart LR
+    subgraph device["Member device"]
+        K["current key&lt;br/&gt;(next key backed up elsewhere)"]
+        L["local copy of every group KEL,&lt;br/&gt;validated"]
+    end
+    subgraph host["Server (decides nothing, signs its answers)"]
+        H["hosted member KELs"]
+        I["head index&lt;br/&gt;(not evidence)"]
+    end
+    K --&gt;|"signs group action"| H
+    H --&gt;|"admitted or refused,&lt;br/&gt;nothing stored on refusal"| L
+    H --&gt;|"KELs and head,&lt;br/&gt;current members only"| L
+    I -.-&gt;|"may be read,&lt;br/&gt;not evidence"| L</code></pre>
+<p>What members assume, detect, and leave to the deployment:</p>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>What it covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Assumed, not detected</strong></td>
+<td>The server may answer nobody, or withhold the latest events from one who asks nobody else.</td>
+</tr>
+<tr>
+<td><strong>Detected when members compare</strong></td>
+<td>The server showed two of them different chains (a fork), or fewer actions than it had signed for before: its two signed answers prove it, or one of them with the history of the other.</td>
+</tr>
+<tr>
+<td><strong>Detected from member-signed evidence</strong></td>
+<td>Forgery, reordering, and interior omission.</td>
+</tr>
+<tr>
+<td><strong>Outside the protocol</strong></td>
+<td>Transport security: see <a href="#rulings-after-the-design">Rulings after the design</a>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-group-action">The group action</h2>
+<p>A group action is an interaction event (<code>ixn</code>) in the member's own hosted KEL.
+The member signs:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>group id</td>
+<td>the identifier of the founder's identity</td>
+</tr>
+<tr>
+<td>KERI <code>p</code></td>
+<td>the digest of the member's previous event in its own KEL</td>
+</tr>
+<tr>
+<td>time</td>
+<td>when the action was signed, in seconds</td>
+</tr>
+<tr>
+<td>payload</td>
+<td>opaque to the core, except the core group actions</td>
+</tr>
+<tr>
+<td><code>prev</code></td>
+<td>the digest of the last admitted group action, from any member; none at genesis</td>
+</tr>
+</tbody>
+</table>
+<p><code>p</code> and <code>prev</code> are two different links. <code>p</code> keeps a member's own KEL
+hash-chained, as in any KERI KEL. <code>prev</code> pins the action to the whole group's
+history, and that history crosses member KELs: the group chain is nothing but
+the <code>prev</code> links inside admitted actions.</p>
+<pre class="mermaid"><code>flowchart RL
+    GID(["group id"])
+    subgraph alice["Alice's KEL (creator)"]
+        direction RL
+        A0["icp"]
+        A1["ixn: genesis&lt;br/&gt;prev = none"]
+        A2["ixn: add Bob"]
+        A3["ixn: action"]
+    end
+    subgraph bob["Bob's KEL"]
+        direction RL
+        B0["icp&lt;br/&gt;(hosted before Bob is added)"]
+        B1["ixn: action"]
+        B2["rot&lt;br/&gt;(no group position)"]
+        B3["ixn: action"]
+    end
+    A1 --&gt;|"p"| A0
+    A2 --&gt;|"p"| A1
+    A3 --&gt;|"p"| A2
+    B1 --&gt;|"p"| B0
+    B2 --&gt;|"p"| B1
+    B3 --&gt;|"p"| B2
+    A2 ==&gt;|"prev"| A1
+    B1 ==&gt;|"prev"| A2
+    A3 ==&gt;|"prev"| B1
+    B3 ==&gt;|"prev"| A3
+    GID -.-&gt;|"SAID of"| A0</code></pre>
+<p>Thin arrows are KERI <code>p</code> links, each inside one KEL. Thick arrows are group
+<code>prev</code> links, which cross from one member's KEL to another's. The genesis action
+is the creator's first group action; its <code>prev</code> is none and the group id is the
+creator's identifier. Bob's rotation sits in his KEL between two of his
+actions, but no <code>prev</code> points at it: rotations have no place in the group chain.</p>
+<h2 id="admission-and-retry">Admission and retry</h2>
+<p>The server admits a group action if and only if:</p>
+<ul>
+<li>the signature is valid;</li>
+<li><code>p</code> is the member's KEL tip;</li>
+<li><code>prev</code> is the current group head;</li>
+<li>the signed time is not before the group's last action, not ahead of the
+  server's clock and at most 300 seconds old;</li>
+<li>the signer is a member once what was due by that time has happened, or the
+  action is the genesis;</li>
+<li>the <a href="../group-rules/">group rules</a> allow the action, and the application does
+  not refuse its own data.</li>
+</ul>
+<p>Admission appends the action to the member's KEL and advances the group head
+in one atomic step. Otherwise nothing is stored. A refused event is void, so
+signing again at the same KEL sequence number is not duplicity.</p>
+<pre class="mermaid"><code>sequenceDiagram
+    participant M as Member
+    participant S as Server
+    M-&gt;&gt;M: validate every group KEL locally
+    M-&gt;&gt;S: ixn signed with p = own tip, prev = group head
+    alt every admission condition holds
+        S-&gt;&gt;S: append to member KEL and advance head, atomically
+        S--&gt;&gt;M: admitted
+    else any condition fails
+        S--&gt;&gt;M: refused, nothing stored
+        M-&gt;&gt;M: if the head moved, re-read it, re-validate, sign again
+        M-&gt;&gt;M: if an own rotation was admitted meanwhile, sign again with p = the new tip
+    end
+    Note over M,S: a lost response is retried with identical bytes
+    M-&gt;&gt;S: same ixn bytes again
+    S--&gt;&gt;M: lands at most once, because prev already pins its position
+    M-&gt;&gt;M: treat own ixn as KEL history only once seen admitted</code></pre>
+<ul>
+<li><strong>Retry.</strong> After a lost response the member resends the identical bytes. The
+  action lands at most once.</li>
+<li><strong>Finality.</strong> An action is final when it is visible in the chain.</li>
+<li><strong>Own history.</strong> A member treats its own <code>ixn</code> as part of its KEL history only
+  after it has seen that event admitted.</li>
+</ul>
+<h2 id="group-chain-and-replay">Group chain and replay</h2>
+<p>The chain is the <code>prev</code> links inside admitted actions. No server-side structure
+is evidence: a head index the server keeps is a convenience, never proof.</p>
+<p>Each member holds and validates every group KEL locally before signing. Every
+<code>prev</code> must resolve locally, link by link, back to the genesis action; if one
+does not, the member has found a gap and refuses to sign.</p>
+<pre class="mermaid"><code>flowchart TD
+    S["fetch every group KEL"] --&gt;|"local copy"| V{"every KEL valid?"}
+    V --&gt;|"no"| R["refuse to sign"]
+    V --&gt;|"yes"| W{"every prev resolves&lt;br/&gt;back to genesis?"}
+    W --&gt;|"no: gap found"| R
+    W --&gt;|"yes"| G["sign against the validated head"]</code></pre>
+<h2 id="identity">Identity</h2>
+<ul>
+<li><strong>Rotations live only in member KELs.</strong> The server admits a rotation on KERI
+  validity alone, unless the identity's group has moved to another server, the
+  identity was never in a group and the server has no room for the rotation or has
+  kept it waiting too long, or it was removed from the group and has added all it
+  may; it has no position in the group chain. An action signed before
+  a rotation and still in flight is stale, because its <code>p</code> is no longer the
+  member's tip: it is refused, and the member signs it again.</li>
+<li><strong>Pre-rotation is mandatory.</strong> Every inception and rotation commits to the
+  digest of the next key.</li>
+<li><strong>The ML-KEM key goes with the signing key.</strong> Both are made from one secret, and
+  every inception and rotation writes the public one: the member keeps one secret
+  as before.</li>
+<li><strong>Split custody.</strong> The current key lives on the device; the next key is backed
+  up separately.</li>
+<li><strong>Stolen current key.</strong> The member rotates with the next key. Actions admitted
+  before the rotation stay in history; there is no undo and no rollback.</li>
+<li><strong>Both keys lost.</strong> The identity is lost. The member creates a new identity
+  made for the group and an admin adds it. The server has no recovery power.</li>
+</ul>
+<pre class="mermaid"><code>stateDiagram-v2
+    [*] --&gt; Active : inception, next key committed
+    Active --&gt; Active : rotation with the next key, admitted on KERI validity
+    Active --&gt; Compromised : current key stolen
+    Compromised --&gt; Active : rotate with the backed-up next key, actions admitted before stay
+    Active --&gt; Lost : current and next key both lost
+    Lost --&gt; [*] : no server recovery, an admin adds a new identity</code></pre>
+<h3 id="one-identity-one-group">One identity, one group</h3>
+<p>A person has a separate identity in each group. The inception of an identity
+says what it is for, in one anchor and nothing else:</p>
+<table>
+<thead>
+<tr>
+<th>The anchor</th>
+<th>The identity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{"t": "found"}</code></td>
+<td>founds a group, whose identifier is its own</td>
+</tr>
+<tr>
+<td><code>{"t": "join", "group": &lt;id&gt;}</code></td>
+<td>takes part in the group named</td>
+</tr>
+</tbody>
+</table>
+<p>Either may also hold <code>"introduction": &lt;digest&gt;</code>, and both hold the member's ML-KEM public key,
+behind which a <a href="../locked-groups/#two-locks">locked group</a> puts their copy of its key. The server,
+whoever replays a history and the browser refuse any other inception (<code>noGroupNamed</code>, or
+<code>noQuantumKey</code> for the key).</p>
+<p>An identity made for one group is refused in every other (<code>madeForAnotherGroup</code>):
+the add is judged on the inception alone, so it fails before the identity has
+done anything, after it has left, and on any server that hosts it. A founder's
+identity is added to no other group, and an identity made to join founds nothing
+(<code>notAFounder</code>). So one identity founds one group; whoever founds again makes a
+new one.</p>
+<p><strong>Introductions.</strong> Somebody who asks to join may show who they are with an
+introduction: a statement, signed with an identity the group's admin already
+knows, that names the new group and the keys the new identity starts with and
+holds a random value. It cannot name the new identifier, which is computed from
+the inception that holds its digest. The protocol sees only that digest. Making
+the statement, checking it and showing it later are the application's; the
+group's rules do not judge it. The digest says which introduction the identity
+was made with, so which one an admin accepted by adding it. Alone it does not
+show that the introduction was valid. An identity cannot get another one later:
+a new identity is made.</p>
+<h2 id="membership">Membership</h2>
+<p>Membership is the meaning the core gives to its own payloads; application data
+is opaque to it. The rules are in <a href="../group-rules/">Group rules</a>. In short:</p>
+<ul>
+<li>the creator is the initial sole admin;</li>
+<li>an admin adds a member alone, and a member leaves alone;</li>
+<li>removing a member, granting or revoking admin, changing the settings and
+  moving the group to another server are decided by a majority of admins, or of the admins present after a wait; among
+  three or more admins, the one concerned by a removal does not vote on it;</li>
+<li>with no admin present, the members present can elect one;</li>
+<li>a group with members always has an admin;</li>
+<li>a new member's identity was made for this group, and its KEL is hosted before
+  the action that adds it;</li>
+<li>a removed member's past actions stay valid; its later ones are refused.</li>
+</ul>
+<pre class="mermaid"><code>stateDiagram-v2
+    [*] --&gt; Hosted : identity made for the group, its KEL hosted
+    Hosted --&gt; InGroup : an admin adds it
+    note right of Hosted : the creator enters by its genesis action, as the sole admin
+    state InGroup {
+        [*] --&gt; Member
+        Member --&gt; Admin : granted or elected
+        Admin --&gt; Member : revoked
+    }
+    InGroup --&gt; Removed : removal decided, past actions stay valid
+    InGroup --&gt; Left : its own leave action
+    Removed --&gt; [*]
+    Left --&gt; [*]</code></pre>
+<h2 id="rulings-after-the-design">Rulings after the design</h2>
+<p>Two rulings were settled after the design above and have the same standing.</p>
+<ul>
+<li><strong>Reads are for current members only.</strong> A group's KELs and head may be read
+  only by its current members. A reader proves control of a current member key
+  by signing a challenge the server issues.</li>
+<li><strong>TLS is required at deployment.</strong> It sits outside the protocol and keeps
+  reads and sessions private; integrity does not depend on it but rests on
+  member signatures.</li>
+</ul>
+<h2 id="who-reads-what">Who reads what</h2>
+<p>A current member is somebody the group has as a member as of its last recorded
+action; a silent member is one. Adding somebody lets them read from that action
+on, and removing them, or their leaving, stops them from that action on.</p>
+<table>
+<thead>
+<tr>
+<th>Who asks</th>
+<th>What they may read</th>
+<th>Otherwise</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>anybody</td>
+<td>the client's own pages</td>
+<td></td>
+</tr>
+<tr>
+<td>an identity, in any group or none</td>
+<td>its own history, whole</td>
+<td><code>notYourHistory</code>, the same whether that identity is hosted or not</td>
+</tr>
+<tr>
+<td>a current member of a group</td>
+<td>the group, its head, and the whole history of every identity that is or was in it, key replacements made after leaving included</td>
+<td><code>notAMember</code>, the same whether the group exists or not; an identity never in the group is <code>notInThisGroup</code>, the same whether it is hosted or not</td>
+</tr>
+<tr>
+<td>a current admin of a group</td>
+<td>also the history of an identity made to join it and not let in yet: who adds them needs their key</td>
+<td>as above</td>
+</tr>
+<tr>
+<td>anybody else</td>
+<td>nothing of a group</td>
+<td><code>notSignedIn</code> without a session, <code>notAMember</code> with one</td>
+</tr>
+</tbody>
+</table>
+<p>An action submitted by somebody who is no member is answered <code>notAMember</code>
+whether the group exists or not, too. Hosting an identity, asking for a
+challenge and signing in are open to anybody.</p>
+<p>An admin reads nothing of somebody before adding them: adding needs only that
+their identity is made for this group and hosted here.</p>
+<p><strong>Leaving.</strong> Once your leave is admitted you can no longer read the group, but
+you can always read your own history. So a client takes the server's admission
+for a yes, and after anything else, a refusal included, looks there: the leave
+is in it, you have left; it is not, you have not; it cannot be read, the client
+says it does not know. Then it lets the group go.</p>
+<h3 id="what-a-fellow-member-can-see-of-you">What a fellow member can see of you</h3>
+<p>Fellow members read your whole history. A history is one line of everything
+that identity did on the server, and an identity takes part in one group, so
+they see what you did in this group and nothing of what you do in another.</p>
+<p>What the members of two groups, or the server, can tell about one person:</p>
+<ul>
+<li><strong>The protocol links nothing.</strong> Your identities have different identifiers
+  and nothing in one history names another. An introduction names the group it
+  is for and the new keys, and holds a random value, so its digest differs from
+  group to group and cannot be guessed. Somebody who is in both of your groups,
+  or runs the server, finds no match between the digests.</li>
+<li><strong>Other things can.</strong> The names people give each other, a key used by two
+  identities (a program has to give each its own), and what a server or a
+  network records about connections and their times can all give it away.</li>
+<li><strong>A match proves nothing.</strong> Anybody can put a digest they have seen into an
+  inception of their own.</li>
+</ul>
+<p>The members of a group you left, or were removed from, keep seeing your history
+in it as long as they are members, later entries included: your key
+replacements among them.</p>
+<h3 id="what-the-server-reads">What the server reads</h3>
+<p>In a group without a key the server reads everything its members do. In a group that has one it reads who
+is a member, who signed and when, and nothing of what the application is given:
+<a href="../locked-groups/">Groups only their members can read</a>. Breaking one of X25519 and
+ML-KEM-768 alone does not change that. Signatures are not covered: a large quantum
+computer would forge them.</p>
+<h2 id="signing-in-to-read">Signing in to read</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant M as Member
+    participant S as Server
+    M-&gt;&gt;S: ask for a challenge
+    S--&gt;&gt;M: a random challenge, good once and for one minute
+    M-&gt;&gt;S: signature over purpose, host name, identifier and challenge
+    S-&gt;&gt;S: check the name is its own and the key is current
+    S--&gt;&gt;M: a session, for at most one hour
+    M-&gt;&gt;S: read, with the session in a header
+    S-&gt;&gt;S: same keys as at sign-in, and still a member?
+    S--&gt;&gt;M: the group, or a history</code></pre>
+<p>The reader signs four lines joined by line feeds, and builds them itself; it
+never signs bytes the server sends:</p>
+<div class="highlight"><pre><span></span><code>kelgroups read
+&lt;host name the request is sent to, with its port when it has one, in lower case&gt;
+&lt;the reader's identifier&gt;
+&lt;the challenge&gt;
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The first line states the purpose</td>
+<td>a signature made to read is never an event of a KEL, nor anything else a member signs</td>
+</tr>
+<tr>
+<td>The host name is the one in the address the reader opened, with its port</td>
+<td>a server cannot take a challenge from another server and have the answer open that one; two services on one name are two services</td>
+</tr>
+<tr>
+<td>The server accepts only the names it was told are its own (<code>wrongServerName</code> otherwise)</td>
+<td>a proof made for another server opens nothing here</td>
+</tr>
+<tr>
+<td>One current key signs, whatever threshold the identity needs for its events</td>
+<td>reading changes nothing</td>
+</tr>
+<tr>
+<td>A challenge is used up by the first attempt, and expires after one minute</td>
+<td>a proof cannot be used twice</td>
+</tr>
+<tr>
+<td>A session is a random value kept in the server's memory, sent as <code>Authorization: Bearer</code>, never a cookie</td>
+<td>no other site can make your browser send it, and restarting the server ends every session</td>
+</tr>
+<tr>
+<td>A session ends after one hour, however much it is used</td>
+<td></td>
+</tr>
+<tr>
+<td>Every read checks again that the keys are those of the sign-in and that the reader is still a member, against the same state it answers from</td>
+<td>a removal or a key replacement ends the reading at once</td>
+</tr>
+<tr>
+<td>Read answers are marked <code>Cache-Control: no-store</code></td>
+<td>no cache answers in place of the check</td>
+</tr>
+</tbody>
+</table>
+<p>Anything wrong with a proof gets one answer, <code>notProven</code>. A session that is
+unknown, over, or made with keys since replaced gets <code>notSignedIn</code>: sign in
+again.</p>
+<p><strong>Limits.</strong> The server keeps at most 1024 waiting challenges and 4096 sessions,
+16 of one identity, and drops the oldest to make room. Somebody flooding it
+cannot make it keep more, but can make others sign in again, and while the flood
+lasts can push out a challenge before it is answered.</p>
+<p>Anybody can make identities, and a server keeps them before anybody adds them to
+a group. It keeps at most 200 events of identities that wait to be added to one
+group, and 2000 of all others that are in none. A new identity that finds the room
+full takes the place of the one that has waited there longest, whose history is
+deleted; whoever holds that first event, the identity itself or the admin it asked,
+can send it again. A rotation that finds no room is answered <code>tooManyWaiting</code>.
+Those who have waited for more than 30 days count as gone when the next identity
+event is decided, their own rotation included (<code>unhosted</code>), and are deleted when
+one is accepted. Who is or was in a group is never counted among them nor
+forgotten. Those who came before their group was founded count among its 200 from
+then on. A copy of a group brings only who is or was in it. Somebody who keeps
+filling the room of a group can push a newcomer out before the admin adds them;
+the admin's program then sends the newcomer's first event again. Its members
+notice nothing.</p>
+<p>One who was removed from a group can still rotate their own keys: the server
+takes 100 more events from them and then answers <code>tooManyAfterRemoval</code>, until
+they are added again. A member's history is not limited.</p>
+<p><strong>What this does not protect.</strong> Signing in hides nothing from whoever runs the
+server (<a href="#what-the-server-reads">What the server reads</a>). Whatever a member has
+read, they keep. Without TLS, a session can be taken from the line and used
+until it ends.</p>
+<h2 id="out-of-scope">Out of scope</h2>
+<ul>
+<li><strong>Multi-signature (k-of-n) actions.</strong></li>
+<li><strong>Application rules</strong>, such as those of
+  <a href="https://github.com/paolino/reactivegas">Reactivegas</a>: they are built on this
+  library, outside this repository.</li>
+</ul>
+<h2 id="decisions">Decisions</h2>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Chosen</th>
+<th>Over</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What <code>prev</code> covers</td>
+<td>the whole group head</td>
+<td>a per-resource state</td>
+<td>any two concurrent actions conflict; the one refused re-reads the head and signs again, so the group has one line of history</td>
+</tr>
+<tr>
+<td>How <code>prev</code> refers to an action</td>
+<td>a digest only</td>
+<td>a member, KEL position and digest triple</td>
+<td>every member holds the full validated KEL set, so the lookup is local</td>
+</tr>
+<tr>
+<td>Forks and withheld events</td>
+<td>the server signs what it says, with a key the group accepts</td>
+<td>only written trust assumptions</td>
+<td>without it, "I sent it and it was not recorded" is one person's word; with it, a member shows the server's own signature</td>
+</tr>
+<tr>
+<td>Where membership lives</td>
+<td>in the core</td>
+<td>left to applications</td>
+<td>the server admits, and replay counts, only actions from current members</td>
+</tr>
+<tr>
+<td>What silent admins block</td>
+<td>decided by those present after a wait</td>
+<td>a majority of all admins only</td>
+<td>a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object</td>
+</tr>
+<tr>
+<td>When time takes effect</td>
+<td>when the next action is recorded</td>
+<td>a server timer that writes outcomes</td>
+<td>the server's signature is no evidence of what is in a group, so every outcome is replayed from member signatures and their times</td>
+</tr>
+<tr>
+<td>Moving to another server</td>
+<td>voted by the admins, and signed in the history</td>
+<td>copying the files out of band</td>
+<td>without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see <a href="../moving-a-group/">Moving a group</a></td>
+</tr>
+<tr>
+<td>Who judges what is locked</td>
+<td>every member's program, and what is wrong counts for nothing</td>
+<td>the server, or stopping at the first wrong action</td>
+<td>the server cannot read it, and no member may be able to stop the others</td>
+</tr>
+<tr>
+<td>Copies of a group's key</td>
+<td>made by a fixed recipe from the key alone</td>
+<td>ordinary encryption with something random in each copy</td>
+<td>every member can make all the copies again and see that each is right</td>
+</tr>
+<tr>
+<td>Identity across groups</td>
+<td>a separate identity in each group</td>
+<td>one identity for all of a person's groups</td>
+<td>members read a whole history, so it holds one group only; a group moves with everything about its identities, and a replaced key has one history to reach</td>
+</tr>
+</tbody>
+</table>
+<h2 id="open">Open</h2>
+<p>These are not decided and nothing on this page should be read as deciding them.</p>
+<ul>
+<li><strong>Comparing what the server said</strong>: how members pass its signed answers to
+  each other.</li>
+<li><strong>An action carried by another</strong>: how one that a member has signed, and an
+  admin delivers later, finds its place after others have been signed.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mermaid.mjs" type="module"></script>
+      
+    
+  </body>
+</html>
