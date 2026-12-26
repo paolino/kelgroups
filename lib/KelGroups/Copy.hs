@@ -144,7 +144,7 @@ data StartRefusal
       is taken
       -}
       SignedToComeHere
-    | {- | The group left this server, and the copy lacks part of what is
+    | {- | The group left this server, and the copy lacks actions that are
       recorded of it here
       -}
       LacksRecorded
@@ -230,10 +230,14 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     -- a copy that parts from what is recorded here says that it does
     forM_ recorded $ \old ->
         mapM_ (Left . Diverges) (parted old given)
-    -- a server that the group left takes only all it has of it
+    {- A server that the group left takes only every action it has recorded
+    of it, Lean @Server.covered@: parting is seen just above, so the longer
+    history has them all. A member's own history is joined as at any
+    waiting server. -}
     when (how == Continue && hadLeft) $
         forM_ recorded $ \old ->
-            unless (all (holds copied) (ofItsPeople old)) $ Left LacksRecorded
+            unless (length (chainActions given) >= length (chainActions old)) $
+                Left LacksRecorded
     let ofGroup = Map.union (Map.map fst grown) kept
     chains <- first BadLine (rebuildChains ofGroup)
     chain <- maybe (Left noGroup) Right $ Map.lookup copyGroup chains
@@ -282,16 +286,7 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
         present
             && (isJust moved || Set.member copyGroup (hostedLeft hosted))
     recorded = Map.lookup copyGroup (hostedChains hosted)
-    -- Who is in the history here: anybody can host for a group besides
-    ofItsPeople old =
-        Map.elems $ Map.restrictKeys mine (chainPeople old)
-    -- Lean @Server.covered@, of an identity: that it goes on from the
-    -- recorded one is seen before
-    holds copied old =
-        maybe
-            False
-            (\new -> length (kelEvents new) >= length (kelEvents old))
-            (Map.lookup (kelPrefix old) copied)
+
     parted old new =
         listToMaybe
             [ signer x

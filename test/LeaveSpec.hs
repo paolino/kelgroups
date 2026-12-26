@@ -560,29 +560,31 @@ spec = describe "Leaving a server that does not help" $ do
 
     describe "a server that the group left" $ do
         it
-            "takes no copy that lacks what it has recorded, and says where it went" $ do
-            c <- cast
-            let (quiet, approved, gone) = voted c
-            movedAway (server gone) (theGroup gone) `shouldBe` Just elsewhere
-            went gone `shouldBe` Just elsewhere
-            forM_ [quiet, approved] $ \old ->
-                void (gives 2000 there old gone) `shouldBe` Left LacksRecorded
+            "takes no copy that lacks what it has recorded, and says where it went"
+            $ do
+                c <- cast
+                let (quiet, approved, gone) = voted c
+                movedAway (server gone) (theGroup gone) `shouldBe` Just elsewhere
+                went gone `shouldBe` Just elsewhere
+                forM_ [quiet, approved] $ \old ->
+                    void (gives 2000 there old gone) `shouldBe` Left LacksRecorded
 
         it
-            "takes all it has recorded, waits, and says both until the group is back" $ do
-            c@Cast{..} <- cast
-            let (quiet, _, gone) = voted c
-                back = ok (gives 2000 there gone gone)
-            waits back `shouldBe` Just there
-            went back `shouldBe` Just elsewhere
-            void (gives 2000 there quiet back) `shouldBe` Left LacksRecorded
-            -- this server signs with its first key
-            let comesBack x = does 2000 x (Come there testKey)
-                two' = comesBack franco (comesBack elena back)
-            went two' `shouldBe` Just elsewhere
-            let returned = comesBack gina two'
-            serves returned `shouldBe` True
-            went returned `shouldBe` Nothing
+            "takes all it has recorded, waits, and says both until the group is back"
+            $ do
+                c@Cast{..} <- cast
+                let (quiet, _, gone) = voted c
+                    back = ok (gives 2000 there gone gone)
+                waits back `shouldBe` Just there
+                went back `shouldBe` Just elsewhere
+                void (gives 2000 there quiet back) `shouldBe` Left LacksRecorded
+                -- this server signs with its first key
+                let comesBack x = does 2000 x (Come there testKey)
+                    two' = comesBack franco (comesBack elena back)
+                went two' `shouldBe` Just elsewhere
+                let returned = comesBack gina two'
+                serves returned `shouldBe` True
+                went returned `shouldBe` Nothing
 
         it "is not stopped by an identity a stranger hosted for the group" $ do
             c@Cast{..} <- cast
@@ -593,14 +595,29 @@ spec = describe "Leaving a server that does not help" $ do
             (waits <$> gives 2000 there gone crowded)
                 `shouldBe` Right (Just there)
 
-        it "takes no copy that lacks a change of key it has recorded" $ do
+        it "takes the group back, whatever keys were changed here meanwhile" $ do
             c@Cast{..} <- cast
-            let (_, approved, _) = voted c
-            rekeyed <- rekey bob approved
-            let gone = does 1200 alice Present rekeyed
-                without = does 1200 alice Present approved
-            void (gives 2000 there without gone) `shouldBe` Left LacksRecorded
-            (waits <$> gives 2000 there gone gone) `shouldBe` Right (Just there)
+            let (quiet, _, gone) = voted c
+            -- elena will be removed there, gina signs nothing there
+            rekeyed <-
+                rekey elena =<< rekey gina (ok (gives 2000 there gone gone))
+            let atOther =
+                    ok (gives 2000 elsewhere gone (fresh testKey gone))
+                removing = does 2000 alice (Propose (Revoke elena)) atOther
+                approved = says 2000 (opened removing) [bob] removing
+                removed = does 2700 alice Present approved
+                returning =
+                    does 2700 alice (Propose (MoveTo there testKey)) removed
+                agreed = says 2700 (opened returning) [bob] returning
+                back = does 3400 alice Present agreed
+                taken = ok (gives 3400 there back rekeyed)
+            serves taken `shouldBe` True
+            went taken `shouldBe` Nothing
+            (elena `elem` admins' taken) `shouldBe` False
+            forM_ [elena, gina] $ \who ->
+                Map.lookup who (hostedKels (server taken))
+                    `shouldBe` Map.lookup who (hostedKels (server rekeyed))
+            void (gives 3400 there quiet rekeyed) `shouldBe` Left LacksRecorded
 
         it "says nothing of the kind where it never had the group" $ do
             c <- cast
@@ -654,6 +671,54 @@ spec = describe "Leaving a server that does not help" $ do
                     hostedNow kels `shouldReturn` back
                     start kels w
                         `shouldReturn` Left (CopyRefused LacksRecorded)
+
+        it "takes the group back after a restart, with a key changed here" $ do
+            c@Cast{..} <- cast
+            next <- generate genKeySet
+            -- elena is a member and no admin
+            let w = does born alice (Add elena) (two c)
+                held = ok (gives testTime there w (fresh testKey w))
+                come = Come there testKey
+                one = does testTime alice come held
+                served = does testTime bob come one
+                proposed =
+                    does testTime alice (Propose (MoveTo elsewhere testKey)) served
+                gone = does testTime bob (Approve (opened proposed)) proposed
+                atOther =
+                    ok (gives testTime elsewhere gone (fresh testKey gone))
+                returning =
+                    does testTime alice (Propose (MoveTo there testKey)) atOther
+                back =
+                    does testTime bob (Approve (opened returning)) returning
+                (turned, _) = rotateChain next (people w Map.! elena)
+                start kels of' =
+                    startFrom kels (Just there) Continue (copied of')
+                signedBy who pl = fst . signed testTime who pl
+            went gone `shouldBe` Just elsewhere
+            withDb $ \path -> do
+                withStore path $ \kels -> do
+                    start kels w >>= (`shouldSatisfy` isRight)
+                    forM_
+                        [ signedBy alice come held
+                        , signedBy bob come one
+                        , signedBy alice (Propose (MoveTo elsewhere testKey)) served
+                        , signedBy bob (Approve (opened proposed)) proposed
+                        ]
+                        $ \se -> admitAction kels se >>= (`shouldSatisfy` isRight)
+                    start kels gone >>= (`shouldSatisfy` isRight)
+                    submitMemberEvent kels turned
+                        >>= (`shouldSatisfy` isRight)
+                before <- withStore path hostedNow
+                withStore path $ \kels -> do
+                    start kels back >>= (`shouldSatisfy` isRight)
+                    after <- hostedNow kels
+                    hostedWaits after `shouldBe` Map.empty
+                    whereItWent after (theGroup w) `shouldBe` Nothing
+                    Map.lookup elena (hostedKels after)
+                        `shouldBe` Map.lookup elena (hostedKels before)
+                withStore path $ \kels -> do
+                    hostedWaits <$> hostedNow kels `shouldReturn` Map.empty
+                    start kels w `shouldReturn` Left (CopyRefused StillServed)
 
         it "counts nobody as removed by the clock while it waits" $ do
             c@Cast{..} <- cast
@@ -798,7 +863,7 @@ spec = describe "Leaving a server that does not help" $ do
                     `shouldReturn` refusal
                         409
                         "lacksRecorded"
-                        "this copy lacks part of what this server has recorded of the group"
+                        "this copy lacks actions this server has recorded of the group"
                 post gone
                     `shouldReturn` ( 202
                                    , object ["group" .= g, "waits" .= hostName new]

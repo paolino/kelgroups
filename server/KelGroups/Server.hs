@@ -869,7 +869,7 @@ startRefusalDetail = \case
     StillServed -> "the group is served here"
     SignedToComeHere -> "this group already has signatures to come here"
     LacksRecorded ->
-        "this copy lacks part of what this server has recorded of the group"
+        "this copy lacks actions this server has recorded of the group"
     BadHistory r -> kelRefusalDetail r
     NotOfThisGroup pfx -> pfx
     Diverges pfx -> pfx
