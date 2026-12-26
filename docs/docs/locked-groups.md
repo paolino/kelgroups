@@ -65,6 +65,20 @@ sign with, by a recipe of its own, so neither secret is made from the other.
 The recipe has a name and a number, `x25519-ml-kem-768` and 1, written with every change of key. A program
 that meets another one stops and says so, and the server takes no change of key made by another one.
 
+## What the second lock costs
+
+One change of key adds about 1.7 kB of history for each member: 34 kB in a group of 20, 100 kB in a
+group of 60, where one lock would take 4.5 kB and 14 kB.
+
+A member who opens a group makes again every copy of every key it ever had. These are the times of the
+recipe alone, without the rest of reading a history, in the program compiled to WebAssembly and run in
+Chromium on a desktop processor slowed six times, to stand for a phone:
+
+| Group | One change of key | Opening after 20 changes of key | 20 own copies opened |
+|---|---|---|---|
+| 20 members | 0.14 s | 1.8 s | 0.34 s |
+| 60 members | 0.26 s | 5.1 s | 0.35 s |
+
 ## What a member has to know
 
 **Nobody keeps to what they were told first.** Whoever lets somebody in could give them a key that leaves out the
