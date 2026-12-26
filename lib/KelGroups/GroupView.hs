@@ -26,6 +26,7 @@ module KelGroups.GroupView
     , adminCount
     , hasAdmin
     , silentAdmins
+    , present
     ) where
 
 import Data.Text (Text)
@@ -46,11 +47,11 @@ present. An admin is a member holding the status, in the given order;
 the filter keeps the view right for any input.
 -}
 groupView :: [Text] -> [Text] -> [Text] -> GroupView
-groupView ms as present =
+groupView ms as heard =
     GroupView
         { viewMembers = ms
         , viewStatus = filter (`elem` ms) as
-        , viewPresent = present
+        , viewPresent = heard
         }
 
 -- | The current members.
@@ -81,3 +82,7 @@ hasAdmin k = elem k . viewStatus
 silentAdmins :: GroupView -> [Text]
 silentAdmins v =
     filter (`notElem` viewPresent v) (viewStatus v)
+
+-- | The members who have not gone silent, admins or not.
+present :: GroupView -> [Text]
+present v = filter (`elem` viewPresent v) (viewMembers v)
