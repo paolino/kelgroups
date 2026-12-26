@@ -147,6 +147,12 @@ spec = describe "Vote group view" $ do
             GV.adminCount silentB `shouldBe` 2
             GV.silentAdmins silentB `shouldBe` ["b"]
             GV.members silentB `shouldBe` three
+            GV.present silentB `shouldBe` ["a", "c"]
+
+        it
+            "is one of the members who can be present, as those who are no admin" $ do
+            let v = groupView ["a", "b", "c"] ["a"] ["c", "gone", "a"]
+            GV.present v `shouldBe` ["a", "c"]
 
         it "has a ballot that is not read, on either side" $ do
             verdict silentB (question ["a", "b"] []) `shouldBe` Open
