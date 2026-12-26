@@ -253,4 +253,7 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.TwoLocks.oneSecret_falls' does not depend on any axioms -/
 #guard_msgs in #print axioms TwoLocks.oneSecret_falls
 
+/-- info: 'KelGroups.Sovereign.TwoLocks.gone' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms TwoLocks.gone
+
 end KelGroups.Sovereign

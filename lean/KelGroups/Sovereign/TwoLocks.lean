@@ -13,6 +13,7 @@
   its secret only. A lock that is broken gives the secret behind any of its
   public keys, and nothing else.
 -/
+import KelGroups.Sovereign.Locked
 
 namespace KelGroups.Sovereign.TwoLocks
 
@@ -273,6 +274,65 @@ theorem one_lock_is_enough {broken : Lock → Prop} (g : Gone)
     (∀ k, g.new k → ¬ Knows broken g.has (.gkey k)) ∧
     (∀ w, g.secret w → ¬ Knows broken g.has (.words w)) :=
   ⟨fun _ hk h => knows_harmless one h hk, fun _ hw h => knows_harmless one h hw⟩
+
+/-! ## The histories this program writes
+
+  `one_lock_is_enough` asks of a history that no copy of a new key is for
+  somebody gone, and no way back leads to one. That is what `Locked` gets from
+  its changes of key: here it is carried over. -/
+
+section
+open Locked
+
+/-- Every copy and every locked earlier key in `written` comes from a change of
+    key of this history, a holder's `own` being the secret they sign with. -/
+structure Shows (L : Locks) (hist : List Entry) (written : List Written) : Prop where
+  copy : ∀ p k n, Written.copy p k n ∈ written →
+    ∃ e ∈ hist, ∃ c, e.change = some c ∧ ∃ h : Holder, h.own = n ∧ (h, L.copy k h) ∈ c.copies
+  before : ∀ p j k, Written.before p j k ∈ written →
+    ∃ e ∈ hist, ∃ c, e.change = some c ∧ ∃ i, c.back = some (i, L.link j k)
+
+/-- Where `these` are gone in `Locked`'s sense, what the history shows is a
+    `Gone`: the two things it asks of the copies are not assumed, they follow.
+    What is asked besides: that no two members have one secret, and that what
+    must stay secret was written under new keys only. -/
+def gone (L : Locks) (tight : Tight L) {these : Holder → Prop} {new : Key → Prop}
+    {after before : List Entry}
+    (ha : ∀ e ∈ after, NotFor L these new e) (hb : ∀ e ∈ before, Without L new e)
+    (apart : ∀ h h' : Holder, these h → h'.own = h.own → these h')
+    (written : List Written) (shows : Shows L (after ++ before) written)
+    (secret : Nat → Prop)
+    (only_new : ∀ p k w, Written.content p k w ∈ written → secret w → new k) : Gone where
+  history := written
+  own n := ∃ h, these h ∧ h.own = n
+  new := new
+  secret := secret
+  no_copy p k n hw hk := by
+    rintro ⟨g, hg, hgn⟩
+    obtain ⟨e, he, c, hc, h, hn, hcopy⟩ := shows.copy p k n hw
+    rcases List.mem_append.mp he with he | he
+    · obtain ⟨absent, made⟩ := ha e he
+      obtain ⟨_, k', _, rfl⟩ := made c hc
+      obtain ⟨x, hx, heq⟩ := List.mem_map.mp hcopy
+      have same : x = h := (Prod.mk.inj heq).1
+      exact absent h (same ▸ hx) (apart g h hg (hn.trans hgn.symm))
+    · exact (hb e he c hc).1 _ _ _ hcopy (L.open_copy k h) hk
+  no_way_back p j k hw hk := by
+    obtain ⟨e, he, c, hc, i, hback⟩ := shows.before p j k hw
+    rcases List.mem_append.mp he with he | he
+    · obtain ⟨_, made⟩ := ha e he
+      obtain ⟨bf, k', hk', rfl⟩ := made c hc
+      cases bf with
+      | none => cases hback
+      | some b =>
+        simp only [Change.make, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hback
+        have follows := L.follow_link j k
+        rw [← hback.2] at follows
+        exact (tight.follow_own follows).1 ▸ hk'
+    · exact absurd hk ((hb e he c hc).2 _ _ _ _ hback (L.follow_link j k))
+  only_new := only_new
+
+end
 
 /-! ## What every holder and reader does -/
 
