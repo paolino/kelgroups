@@ -100,8 +100,10 @@ those of the copy, does not stand in the way: the copy decides.
 
 ## Leaving a server that does not help
 
-**The rules for this are settled, and the program does not have them yet**:
-until it does, a group leaves such a server by the recovery described above.
+**The rules for this are settled, and the program does not have them yet.**
+Until it does, the way out is the recovery described above, and
+`kelgroups-server` has no command to ask for one: whoever runs the new server
+needs a program built on the library.
 
 An admin whose server is gone, does not answer, or does not take the vote to
 move, gets the group to another server by what the admins themselves sign. No
