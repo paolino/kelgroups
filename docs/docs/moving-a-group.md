@@ -97,3 +97,130 @@ those of the copy, does not stand in the way: the copy decides.
 - A server does not know its own name when the admins vote, so a group that was
   never moved can be voted to the address it is already at. It closes there like
   for any other address, and any member starts it again there from the copy.
+
+## Leaving a server that does not help
+
+**The rules for this are settled, and the program does not have them yet.**
+Until it does, the way out is the recovery described above, and
+`kelgroups-server` has no command to ask for one: whoever runs the new server
+needs a program built on the library.
+
+An admin whose server is gone, does not answer, or does not take the vote to
+move, gets the group to another server by what the admins themselves sign. No
+one person can do it.
+
+### Going on, or waiting
+
+A server given a copy does one of two things. What counts is where the history
+in the copy puts the group, however it got there: by a vote to move, or because
+enough admins had already signed that it comes.
+
+| Where the history in the copy puts the group | The new server |
+|---|---|
+| at this address, with this server's key | serves the group at once |
+| at another address, or here with another key | waits for the admins |
+| nowhere: the group never moved | waits for the admins |
+
+### What the admins sign
+
+A member hands a copy to another server, and the admins sign, each for
+themselves, **the group comes to this address, with a server of this key**. It
+is not a proposal and nobody votes on it. Only a server waiting for the group
+takes it: a server that serves the group refuses, and there the admins move it
+by their vote.
+
+```mermaid
+sequenceDiagram
+    participant M as A member
+    participant N as Server it goes to
+    participant A as Admins
+    M->>N: a copy of the group
+    N->>N: check every signature and perform every action again
+    A->>N: the group comes here
+    Note over N: half of the admins or fewer: nothing changes, it waits
+    A->>N: the group comes here
+    Note over N: more than half of all the admins: the group is here
+    N-->>M: the same group goes on
+```
+
+**More than half of all the admins**, silent or not: with two admins both, with
+three two, with four three. Half is not enough, so one of two admins cannot take
+the group from the other.
+
+While it waits, the server takes of the group nothing but those signatures, or a
+longer copy given to it, and besides them the members' changes of their own
+keys, which somebody may need before they can sign. Time does not run for the
+group: nobody goes silent and no wait ends because of a signature that the group
+comes. Neither this nor what is said below about the arrival is about the
+application's money, which the group rules do not hold.
+
+### A longer copy
+
+The copy given first may not be the last one there was. **As long as no admin
+has signed**, a longer copy can be given to the waiting server, and it ends as if
+that one had been given first. **After the first signature no other copy is
+taken**: the server answers that this group already has signatures to come here,
+and nothing changes.
+
+So give the longest copy the admins have before anybody signs. What was done on
+the old server after that copy is done again on the new one. If the copy was the
+wrong one, the right one goes to another server, one that does not hold the
+group: the signatures given to the first server do not count there.
+
+Anna, Bruno and Elena are admins. A member gives a new server a copy taken
+before Anna removed Bruno and Elena, and finds the newer one afterwards:
+
+- if nobody has signed yet, they give the newer copy. Anna is its only admin, so
+  Anna's signature alone brings the group, and Bruno and Elena are not asked;
+- if Bruno has signed, the newer copy is refused. The member takes it to another
+  server, where Bruno's signature does not count.
+
+A change of key made at the waiting server stays when a longer copy is given.
+One case does not work: when that member also signed something on the old
+server, with the key they had there, after the first copy was taken. The longer
+copy is then refused, and has to go to a server that does not hold the group.
+
+### When the group arrives
+
+- the group is at the new address, with the new server's key; the open proposals
+  about moving or about the server's key are dropped;
+- the other proposals keep their proposer, their change and the yes already
+  given;
+- every member counts as heard at that moment, so nobody is silent: a time with
+  no server is nobody's silence;
+- none of them has a deadline: with everybody heard, a proposal needs the same
+  approvals as if nobody had ever been silent. A wait begins again only when
+  somebody is silent again. Nothing takes effect because of the time spent
+  waiting. An election of a new admin is cancelled, as when a silent admin
+  signs;
+- members, admins and rules are what they were.
+
+An admin who is gone for good is silent again one silence period later, so the
+group does not stop for them.
+
+### What no rule can prevent
+
+A server that does not help cannot be made to close a group, and nobody outside
+it knows what it recorded last. So two things stay possible.
+
+**Admins removed while they were silent can take the group back from an older
+copy.** Anna, Bruno and Elena are admins. Bruno and Elena go silent, and Anna
+removes them both, after the wait. Bruno and Elena give a new server the copy
+that ends before the removals, and sign that the group comes there: two of the
+three admins of that copy. They signed nothing in between, so nothing
+contradicts them, and somebody who never saw the removals cannot tell. A member
+who saw them keeps the longer history, and their program does not take the
+shorter one for it: it says that the two part.
+
+**The group can be in two places with nothing to show who is at fault**, when
+most admins are silent. Five admins, three silent: Alice proposes to move, Bob
+says yes, and among those present that is enough after the wait. The three
+others, from the copy that ends before the proposal, say the group comes
+somewhere else: more than half of five. No admin signed both. The same holds
+when an admin did sign both, if their yes was before the point where the copy
+ends, or if they changed their key in between. An admin who signs two places
+after the same event of their own history does leave a proof, two different
+actions in the same place of it.
+
+In both cases, what a member has is their own copy. Agree between you which
+server you use.

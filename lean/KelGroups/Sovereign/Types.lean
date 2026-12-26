@@ -86,6 +86,11 @@ inductive Mutation where
   | accept (key : ServerKey)
   deriving DecidableEq, Repr
 
+/-- Whether the change says where the group is, or with which key. -/
+def Mutation.isPlace : Mutation → Bool
+  | .move _ _ | .accept _ => true
+  | _ => false
+
 /-- Whether the members, not the admins, vote on the change. -/
 def Mutation.isElect : Mutation → Bool
   | .elect _ => true
@@ -105,7 +110,16 @@ inductive Payload where
   | present
   /-- Application data, opaque to the core. -/
   | app (data : Nat)
+  /-- The signer's word that the group comes to this address, with a server
+      that signs with this key. No proposal and no vote: the group is there once
+      more than half of all the admins have said it. -/
+  | come (to : Address) (key : ServerKey)
   deriving DecidableEq, Repr
+
+/-- Whether the payload is a coming. -/
+def Payload.isCome : Payload → Bool
+  | .come _ _ => true
+  | _ => false
 
 /-- Whether the payload creates a group. -/
 def Payload.isGenesis : Payload → Bool

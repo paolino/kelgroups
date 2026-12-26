@@ -92,10 +92,11 @@ theorem enactFull_keeps_signer {t : Nat} {x : Ident} :
     among the present admins, if they still are an admin. Their dropped
     approvals do not come back. -/
 theorem return_restores (idOf : Action → Digest) (skew : Nat) (g : Group)
-    (a : Action) (h : a.signer ∈ (g.step idOf skew a).group.admins) :
+    (a : Action) (other : a.payload.isCome = false)
+    (h : a.signer ∈ (g.step idOf skew a).group.admins) :
     a.signer ∈ (g.step idOf skew a).group.presentAdmins := by
   refine List.mem_filter.mpr ⟨h, ?_⟩
-  rw [step_group]
+  rw [step_group idOf skew g a other]
   have seen : (direct (idOf a) (g.ready a) a).seen a.signer = a.time := by
     have ready : (g.ready a).seen a.signer = a.time := upd_same _ _ _
     unfold direct
@@ -267,7 +268,23 @@ theorem seen_le_last (skew : Nat) (chain : List Action)
     obtain ⟨seen, bound⟩ := ih old
     have le : (group C skew c).last ≤ a.time :=
       bound _ fun b hb => before b hb a (.head _)
-    rw [group_append, step_group]
+    by_cases come : a.payload.isCome = true
+    · obtain ⟨to, key, hp⟩ := is_come come
+      rw [group_append, step_come _ _ _ _ hp]
+      refine ⟨?_, fun t h => by
+        rw [arrive_last]; exact h a (List.mem_append_right _ (.head _))⟩
+      rw [arrive_last]
+      rcases arrive_cases skew (group C skew c) a.time a.signer ⟨some to, key⟩
+        with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e]
+      · exact Nat.le_trans seen le
+      refine enactFull_seen_le (Nat.le_refl _) x _ (cleanup _, []) ?_
+      show (if (group C skew c).members.contains x then a.time
+        else (group C skew c).seen x) ≤ a.time
+      split
+      · exact Nat.le_refl _
+      · exact Nat.le_trans seen le
+    have other : a.payload.isCome = false := by simpa using come
+    rw [group_append, step_group _ _ _ _ other]
     refine ⟨?_, fun t h => h a (List.mem_append_right _ (.head _))⟩
     have ran : (advance (group C skew c) a.time).1.seen x ≤ a.time :=
       advance_seen_le (Nat.le_trans seen le)
@@ -364,7 +381,10 @@ theorem leave_admitted (s : State) (a : Action) (hl : a.payload = .leave)
     admit C skew judge now s a = some (s.append a) := by
   refine (admit_some C).mpr ⟨⟨sig, tipped, headed, ?_, ?_⟩, rfl⟩
   · simp [hl, Payload.isGenesis]
-  · simp only [groupOk, Bool.and_eq_true]
+  · have on : (group C skew (s.chain a.gid)).judgedOn a =
+        (advance (group C skew (s.chain a.gid)) a.time).1 := by
+      simp [Group.judgedOn, hl, Payload.isCome]
+    simp only [groupOk, Bool.and_eq_true, on]
     refine ⟨⟨⟨timely, ?_⟩, ?_⟩, by simp [appOk, hl]⟩
     · rw [hl]; simpa [Payload.isGenesis] using member
     · simpa [membershipOk, hl] using guard

@@ -63,11 +63,12 @@ theorem server_step_prefix {skew : Nat} {judge : Judge} (w : Server) (r : Reques
     · exact List.prefix_refl _
   | admit now a =>
     simp only [Server.step]; split
-    · exact (step_prefix C skew judge w.state (.admit now a)).2 gid
+    · rw [(arrived_state C _ _ _).1]
+      exact (step_prefix C skew judge w.state (.admit now a)).2 gid
     · exact List.prefix_refl _
-  | start now here g copy recover =>
+  | start now here g copy =>
     simp only [Server.step]
-    cases hs : w.start C skew judge now here g copy recover with
+    cases hs : w.start C skew judge now here g copy with
     | none => exact List.prefix_refl _
     | some w' =>
       obtain ⟨_, ht, _⟩ := start_some C hs
@@ -81,12 +82,15 @@ theorem server_step_key {skew : Nat} {judge : Judge} (w : Server) (r : Request) 
   cases r with
   | host e => rfl
   | rotate r => simp only [Server.step]; split <;> rfl
-  | admit now a => simp only [Server.step]; split <;> rfl
-  | start now here g copy recover =>
+  | admit now a =>
+    simp only [Server.step]; split
+    · exact (arrived_state C _ _ _).2.2
+    · rfl
+  | start now here g copy =>
     simp only [Server.step]
-    cases hs : w.start C skew judge now here g copy recover with
+    cases hs : w.start C skew judge now here g copy with
     | none => rfl
-    | some w' => exact (start_some C hs).2.2.2.2.2.2
+    | some w' => exact (start_some C hs).2.2.2.2.2.1
 
 theorem later_prefix {skew : Nat} {judge : Judge} {w w' : Server} {t t' : Nat}
     (h : Goes C skew judge w t w' t') (gid : GroupId) :
@@ -203,7 +207,7 @@ theorem recorded_is_kept {skew : Nat} {judge : Judge} {w w' : Server} {now t' : 
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp took.2
   obtain ⟨_, rfl⟩ := (admit_some C).mp ht
   have after : (w.step C skew judge (.admit now a)).state = w.state.append a := by
-    simp [Server.step, took.1, step, ht]
+    simp [Server.step, took.1, step, ht, (arrived_state C _ _ _).1]
   constructor
   · simp [Server.answer, yes, Server.tells, after, State.append, head]
   · refine (later_prefix C h a.gid).subset ?_
@@ -286,7 +290,7 @@ theorem accepted_first {skew : Nat} {a : Action} {c : Config} {k : ServerKey}
     obtain ⟨p, hp, _⟩ := (later_ready Group.none a).proposals q hq
     cases hp
   have : group C skew [a] = (Group.none.step (idOf C) skew a).group := rfl
-  rw [this, step_group]
+  rw [this, step_group _ _ _ _ (by simp [Payload.isCome, create])]
   simp [direct, create, judge, none_open, enactFull, cleanup]
 
 /-- A group is created only with the key of the server that records it, so the
@@ -301,12 +305,16 @@ theorem founded_with {skew : Nat} {judge : Judge} {w : Server} {now : Nat} {a : 
   obtain ⟨adm, rfl⟩ := (admit_some C).mp ht
   have key : k = w.key := by
     have := took.1
-    simp only [Server.takes, create, Bool.and_eq_true, beq_iff_eq] at this
-    exact this.2
+    unfold Server.takes at this
+    cases hw : w.waits a.gid with
+    | some here => simp [hw, create] at this
+    | none =>
+      simp only [hw, create, Bool.and_eq_true, beq_iff_eq] at this
+      exact this.2
   have new : w.state.chain a.gid = [] := (adm.2.2.2.1 (by simp [create, Payload.isGenesis])).1
   refine ⟨key, ?_⟩
   have after : (w.step C skew judge (.admit now a)).state.chain a.gid = [a] := by
-    simp [Server.step, took.1, step, ht, State.append, new]
+    simp [Server.step, took.1, step, ht, State.append, new, (arrived_state C _ _ _).1]
   rw [accepted, after, accepted_first C create, key]
 
 
@@ -345,8 +353,8 @@ theorem Decides.key {due : Proposal → Prop} {g h : Group} (d : Decides due g h
     · obtain ⟨g', j, q, d', rest⟩ := ih same
       exact ⟨g', j, q, .vote i p hp hw d', rest⟩
 
-/-- Whatever a server records, the key its members check it with changes only
-    when a decision of this group for the new key takes effect. Either that is
+/-- Whatever a server records, short of a coming, the key its members check it
+    with changes only when a decision of this group for the new key takes effect. Either that is
     before the action, as time passes: the group goes from what was recorded to
     `g`, where a majority of all its admins approves the decision or its wait is
     over (`Fallen`), which a majority of those present had approved after every
@@ -354,7 +362,7 @@ theorem Decides.key {due : Proposal → Prop} {g h : Group} (d : Decides due g h
     action: the group goes from what the action itself does to `g`, where a
     majority of all its admins approves. -/
 theorem accepted_by_vote {skew : Nat} {l : List Action} {a : Action}
-    (later : a.payload.isGenesis = false)
+    (later : a.payload.isGenesis = false) (other : a.payload.isCome = false)
     (changed : (group C skew (l ++ [a])).place.key ≠ (group C skew l).place.key) :
     ∃ g i p, p ∈ g.proposals ∧ p.mutation.accepts (group C skew (l ++ [a])).place.key ∧
       (enact g i p).1.place.key = (group C skew (l ++ [a])).place.key ∧
@@ -365,7 +373,7 @@ theorem accepted_by_vote {skew : Nat} {l : List Action} {a : Action}
           passesFull g p = true)) := by
   rw [group_append] at changed ⊢
   generalize group C skew l = g at changed ⊢
-  rw [step_group] at changed ⊢
+  rw [step_group _ _ _ _ other] at changed ⊢
   have ready : (g.ready a).place = (advance g a.time).1.place := rfl
   have own : (direct (idOf C a) (g.ready a) a).place = (g.ready a).place := by
     unfold direct

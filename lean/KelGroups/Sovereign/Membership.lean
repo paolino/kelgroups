@@ -46,11 +46,14 @@ structure Group where
   last : Nat
   /-- Where its admins have it, and the server's key they accept. -/
   place : Site
+  /-- Who has said that the group comes to which place, since the last action
+      that was anything else. -/
+  coming : List (Ident × Site)
 
 /-- The state before a genesis. Its parameters are placeholders: no action but
     a genesis is admitted on it, and a genesis brings its own. -/
 def Group.none : Group :=
-  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0, 0⟩, [], 0, ⟨Option.none, 0⟩⟩
+  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0, 0⟩, [], 0, ⟨Option.none, 0⟩, []⟩
 
 /-- Members and admins of a group. -/
 def Group.roster (g : Group) : Roster := ⟨g.members, g.admins⟩
@@ -351,6 +354,7 @@ def direct (id : Digest) (g : Group) (a : Action) : Group :=
         if p.id == i then { p with approvals := p.approvals ++ [a.signer] } else p }
   | .present => g
   | .app _ => g
+  | .come _ _ => g
 
 /-- What the direct effect is to the application. -/
 def directHappening (g g' : Group) (a : Action) : List Happening :=
@@ -359,6 +363,56 @@ def directHappening (g g' : Group) (a : Action) : List Happening :=
   | .add x => [happening a.time (.added x) g g']
   | .leave => [happening a.time (.removed a.signer) g g']
   | _ => []
+
+/-! ## Coming to a place -/
+
+/-- The admins of `g` among those who have said it comes to `site`. -/
+def Group.saidBy (g : Group) (said : List (Ident × Site)) (site : Site) : List Ident :=
+  g.admins.filter fun x => said.contains (x, site)
+
+/-- More than half of all the admins, silent or not. Not `majority`, which is
+    half when their number is even. -/
+def Group.moreThanHalf (g : Group) (who : List Ident) : Bool :=
+  decide (g.admins.length < 2 * who.length)
+
+/-- The group as it arrives at `site`. The changes of place still open are
+    gone. Every member counts as heard at `t`: a silence while no server took
+    the group's actions is nobody's silence. No wait has started. -/
+def Group.landed (g : Group) (t : Nat) (site : Site) : Group :=
+  { g with
+    seen := fun x => if g.members.contains x then t else g.seen x
+    here := fun x => g.here x || g.members.contains x
+    proposals := (g.proposals.filter (!·.mutation.isPlace)).map
+      ({ · with due := Option.none })
+    place := site
+    coming := [] }
+
+/-- Whether one more admin saying `site` makes more than half of all of them. -/
+def Group.brings (g : Group) (x : Ident) (site : Site) : Bool :=
+  g.moreThanHalf (g.saidBy (g.coming ++ [(x, site)]) site)
+
+/-- One more admin says the group comes to `site`. Until more than half of all
+    the admins have said it, time does not run, nothing else happens, and a
+    coming is nobody's sign of presence. Then the group is there, and the
+    questions still open are judged with everybody heard. -/
+def Group.arrive (skew : Nat) (g : Group) (t : Nat) (x : Ident) (site : Site) :
+    Group :=
+  if g.brings x site then
+    { (judge skew (g.landed t site) t).1 with last := t, coming := [] }
+  else { g with coming := g.coming ++ [(x, site)], last := t }
+
+/-- Whether `a` is the coming that brings the group over. -/
+def Group.arrivesWith (g : Group) (a : Action) : Bool :=
+  match a.payload with
+  | .come to key => g.brings a.signer ⟨some to, key⟩
+  | _ => false
+
+/-- What arriving at `site` is to the application: the group is somewhere else,
+    and whoever was silent is back. -/
+def Group.arrivalHappenings (skew : Nat) (g g' : Group) (t : Nat) (site : Site) :
+    List Happening × List Happening :=
+  ((g.members.filter (!g.here ·)).map fun x => happening t (.cameBack x) g g',
+    happening t .configured g g' :: (judge skew (g.landed t site) t).2)
 
 /-- A recorded action: the group after it, what happened up to it, the view and
     threshold its data is judged on, and what it changed. -/
@@ -370,7 +424,7 @@ structure Stepped where
   threshold : ThresholdRule
   caused : List Happening
 
-def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
+def Group.stepOn (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
   let s := advance g a.time
   -- any admin's signature cancels an election, whatever it goes on to do
   let g₁ := cleanup (s.1.see a.signer a.time)
@@ -380,11 +434,24 @@ def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) 
     else []
   let g₂ := direct (idOf a) g₁ a
   let j := judge skew g₂ a.time
-  { group := { j.1 with last := a.time }
+  { group := { j.1 with last := a.time, coming := [] }
     passed := s.2 ++ back
     view := g₁.view
     threshold := g₁.config.threshold
     caused := directHappening g₁ g₂ a ++ j.2 }
+
+def Group.step (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) : Stepped :=
+  match a.payload with
+  | .come to key =>
+    let g' := g.arrive skew a.time a.signer ⟨some to, key⟩
+    let said := g.arrivalHappenings skew g' a.time ⟨some to, key⟩
+    let arrives := g.brings a.signer ⟨some to, key⟩
+    { group := g'
+      passed := if arrives then said.1 else []
+      view := g.view
+      threshold := g.config.threshold
+      caused := if arrives then said.2 else [] }
+  | _ => g.stepOn idOf skew a
 
 /-- The group of a chain: replay of its actions in admission order. -/
 def replay (idOf : Action → Digest) (skew : Nat) (chain : List Action) : Group :=
@@ -416,6 +483,10 @@ def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) :
   | .leave => guardOk (direct 0 g a).roster
   | .present => true
   | .app _ => true
+  -- an admin, once for each place, and not for where the group already is
+  | .come to key =>
+    g.admins.contains a.signer && !g.coming.contains (a.signer, ⟨some to, key⟩) &&
+      g.place != ⟨some to, key⟩
 
 /-- The application's judge of its own data, given the group's chain and the
     action. -/
@@ -432,10 +503,15 @@ def appOk (judge : Judge) (chain : List Action) (a : Action) : Bool :=
 def fresh (skew now last t : Nat) : Bool :=
   decide (last ≤ t) && decide (t ≤ now) && decide (now ≤ t + skew)
 
+/-- The group an action is judged on: as it is at the action's time, but for a
+    coming, which is judged on the group as its last action left it. -/
+def Group.judgedOn (g : Group) (a : Action) : Group :=
+  if a.payload.isCome then g else (advance g a.time).1
+
 /-- The group conditions of admission. -/
 def groupOk (skew : Nat) (ours : Ident → Bool) (judge : Judge) (now : Nat)
     (chain : List Action) (g : Group) (a : Action) : Bool :=
-  let s := (advance g a.time).1
+  let s := g.judgedOn a
   fresh skew now g.last a.time &&
   (a.payload.isGenesis || s.members.contains a.signer) &&
   membershipOk skew ours (s.see a.signer a.time) a &&

@@ -45,6 +45,7 @@ def encPayload : Payload → Nat
   | .leave => encList [4]
   | .present => encList [5]
   | .app d => encList [6, d]
+  | .come a k => encList [7, a, k]
 
 /-- Events are told apart by list length (4, 3, 7); digest-valued fields come
     first, where they are squared least, to keep codes small. -/
@@ -171,12 +172,16 @@ theorem encEvent_no_self_prev (a : Action) : a.prev ≠ some (encEvent (.ixn a))
   simp only [encOpt] at hlt; omega
 
 /-- The inceptions of the people below, by their identifiers: Alice, Bob, who
-    asked to join her group, Carol, who asked to join a group 9, and Dave. -/
+    asked to join her group, Carol, who asked to join a group 9, Dave, and
+    Elena, Franco and Gina, who also asked to join Alice's. -/
 def made : Ident → Option Inception
   | 1 => some ⟨1, none, none, 10⟩
   | 2 => some ⟨2, some 1, some 1, 20⟩
   | 3 => some ⟨3, some 9, none, 30⟩
   | 4 => some ⟨4, none, none, 40⟩
+  | 5 => some ⟨5, some 1, none, 50⟩
+  | 6 => some ⟨6, some 1, none, 60⟩
+  | 7 => some ⟨7, some 1, none, 70⟩
   | _ => none
 
 /-- A concrete witness: injective digests; a signature verifies iff it is the

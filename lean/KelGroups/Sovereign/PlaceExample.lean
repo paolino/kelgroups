@@ -65,38 +65,39 @@ def moved : Server := does asked 1 alice (.approve (opened asked))
 def ops (w : Server) : List Op :=
   [.host icpA, .host icpB] ++ (w.state.chain alice).map fun a => .admit a.time a
 
-def startAt (w : Server) (here : Address) (copy : List Op) (recover : Bool) : Option Server :=
-  w.start C 1 yes 9 here alice copy recover
+def startAt (w : Server) (here : Address) (copy : List Op) : Option Server :=
+  w.start C 1 yes 9 here alice copy
 
-def arrived : Option Server := startAt (.empty 200) there (ops moved) false
+def arrived : Option Server := startAt (.empty 200) there (ops moved)
+
+/-- The copy is taken, and the server serves the group at once. -/
+def takenAt (w : Server) (here : Address) (copy : List Op) : Option Bool :=
+  (startAt w here copy).map serves
 
 #guard (arrived.map fun w => (serves w, headOf w.state alice == headOf moved.state alice))
   == some (true, true)
 -- The same group: Bob goes on there.
 #guard arrived.any fun w => takes w 9 bob (.app 7)
--- Only at the address the admins chose, unless it is a recovery.
-#guard (startAt (.empty 300) elsewhere (ops moved) false).isNone
-#guard (startAt (.empty 300) elsewhere (ops moved) true).isSome
+-- Served only at the address the admins chose; elsewhere the server waits.
+#guard takenAt (.empty 300) elsewhere (ops moved) == some false
 -- Nor on a server with another key than the one the admins accepted with it.
-#guard (startAt (.empty 201) there (ops moved) false).isNone
-#guard (startAt (.empty 201) there (ops moved) true).map
-  (fun w => (accepted C 1 w.state alice, w.key)) == some (200, 201)
--- Before the vote there is nothing to continue.
-#guard (startAt (.empty 200) there (ops asked) false).isNone
+#guard takenAt (.empty 201) there (ops moved) == some false
+-- Before the vote nothing is served either.
+#guard takenAt (.empty 200) there (ops asked) == some false
 -- An action missing, a member's history missing, the wrong order, another payload.
-#guard (startAt (.empty 200) there ((ops moved).eraseIdx 4) true).isNone
-#guard (startAt (.empty 200) there ((ops moved).eraseIdx 1) true).isNone
-#guard (startAt (.empty 200) there (ops moved).reverse true).isNone
+#guard (startAt (.empty 200) there ((ops moved).eraseIdx 4)).isNone
+#guard (startAt (.empty 200) there ((ops moved).eraseIdx 1)).isNone
+#guard (startAt (.empty 200) there (ops moved).reverse).isNone
 #guard (startAt (.empty 200) there ((ops asked) ++
-  [.admit 1 { signs asked 1 alice (.approve (opened asked)) with payload := .leave }]) true).isNone
--- A copy that ends earlier is a valid history: nothing in it says that it is old.
-#guard (startAt (.empty 200) there (ops two) true).isSome
+  [.admit 1 { signs asked 1 alice (.approve (opened asked)) with payload := .leave }])).isNone
+-- A copy that ends earlier is a valid history: it is taken, and not served.
+#guard takenAt (.empty 200) there (ops two) == some false
 -- Not over a group that is here, nor a second time.
-#guard (startAt two there (ops moved) true).isNone
-#guard arrived.any fun w => (startAt w there (ops moved) true).isNone
+#guard (startAt two there (ops moved)).isNone
+#guard arrived.any fun w => (startAt w there (ops moved)).isNone
 -- Somebody who hosted Bob's identity there first, with another key, stops nobody.
 #guard (startAt (ask (ask (.empty 200) (.host icpB)) (.rotate ⟨bob, tipOf hosted.state bob, 21⟩))
-  there (ops moved) false).isSome
+  there (ops moved)).isSome
 
 /-! ### The key of the server -/
 
@@ -120,7 +121,7 @@ def back : Option Server := do
   let w ← arrived
   let w := does w 9 alice (.propose (.move elsewhere 100))
   let w := does w 9 alice (.approve (opened w))
-  startAt moved elsewhere (ops w) false
+  startAt moved elsewhere (ops w)
 
 -- The first server, reached at another address by now, goes on from what it had.
 #guard back.map (fun w => (recorded w, serves w)) == some (6, true)
@@ -146,7 +147,7 @@ def waiting : Server :=
 #guard !serves (does waiting 8 bob .present)
 #guard !takes (does waiting 8 bob .present) 8 alice .present
 -- Waiting is not enough for the other server.
-#guard (startAt (.empty 200) there (ops waiting) false).isNone
-#guard (startAt (.empty 200) there (ops (does waiting 8 alice .present)) false).isSome
+#guard takenAt (.empty 200) there (ops waiting) == some false
+#guard takenAt (.empty 200) there (ops (does waiting 8 alice .present)) == some true
 
 end KelGroups.Sovereign.Moving
