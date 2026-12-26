@@ -324,7 +324,7 @@ info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends o
 -/
 #guard_msgs in #print axioms a_coming_and_a_change_passed_at_once_share
 
-/-- info: 'KelGroups.Sovereign.two_places_two_actions_after_one' does not depend on any axioms -/
+/-- info: 'KelGroups.Sovereign.two_places_two_actions_after_one' depends on axioms: [propext] -/
 #guard_msgs in #print axioms two_places_two_actions_after_one
 
 /-- info: 'KelGroups.Sovereign.the_history_says_where' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -332,5 +332,29 @@ info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends o
 
 /-- info: 'KelGroups.Sovereign.arrived_waits' depends on axioms: [propext] -/
 #guard_msgs in #print axioms arrived_waits
+
+/-- info: 'KelGroups.Sovereign.the_questions_that_stay' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms the_questions_that_stay
+
+/-- info: 'KelGroups.Sovereign.waiting_is_elsewhere' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms waiting_is_elsewhere
+
+/-- info: 'KelGroups.Sovereign.an_admins_coming_is_recorded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms an_admins_coming_is_recorded
+
+/-- info: 'KelGroups.Sovereign.a_waiting_server_takes_the_longer_copy' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_waiting_server_takes_the_longer_copy
+
+/-- info: 'KelGroups.Sovereign.a_longer_copy_ends_as_a_first_start' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms a_longer_copy_ends_as_a_first_start
+
+/-- info: 'KelGroups.Sovereign.no_copy_once_signed' depends on axioms: [propext] -/
+#guard_msgs in #print axioms no_copy_once_signed
+
+/-- info: 'KelGroups.Sovereign.a_recorded_coming_is_signed_for' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_recorded_coming_is_signed_for
+
+/-- info: 'KelGroups.Sovereign.signatures_stay_until_it_arrives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms signatures_stay_until_it_arrives
 
 end KelGroups.Sovereign

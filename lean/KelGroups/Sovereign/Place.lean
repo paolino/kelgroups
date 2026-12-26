@@ -47,6 +47,14 @@ def accepted (skew : Nat) (s : State) (gid : GroupId) : ServerKey :=
 def Server.serves (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
   w.waits gid == none && place C skew w.state gid == w.since gid
 
+/-- Whether this group already has signatures to come here: the server waits for
+    it and has recorded that an admin says it comes. From then on no other copy
+    of the group is taken. -/
+def Server.signedFor (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
+  match w.waits gid with
+  | some here => (group C skew (w.state.chain gid)).coming.any (·.2 == ⟨some here, w.key⟩)
+  | none => false
+
 /-- Whether the server takes an action. When a move that was waiting has come
     to its instant by the time of the action, only a bare sign of presence is
     taken, for the move to be recorded. A group is created only with the key
@@ -107,7 +115,9 @@ def State.without (s : State) (gid : GroupId) : State :=
   { s with kel := fun i => if home (s.kel i) == some gid then [] else s.kel i }
 
 /-- Give a server a copy of a group, at the address it is reached at. Refused
-    while the group is served here. Where the recorded history ends up at this
+    while the group is served here, and once signatures to come here are
+    recorded. Before that a server that waits can be given a longer copy. Where
+    the recorded history ends up at this
     address and accepts this server's key, the server serves it at once: the
     admins had moved it here. Otherwise it waits: nobody's word alone makes it
     serve the group. Identities made for a group that was never here are taken
@@ -115,7 +125,7 @@ def State.without (s : State) (gid : GroupId) : State :=
 def Server.start (skew : Nat) (judge : Judge) (w : Server) (now : Nat) (here : Address)
     (gid : GroupId) (copy : List Op) : Option Server :=
   let absent := (w.state.chain gid).isEmpty
-  if !absent && w.serves C skew gid then none
+  if (!absent && w.serves C skew gid) || w.signedFor C skew gid then none
   else
     (perform_copy C skew judge gid copy (if absent then w.state.without gid else w.state)).bind
       fun t =>
@@ -399,7 +409,8 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
     w'.since = upd w.since gid (some here) ∧ w'.key = w.key ∧
     w'.waits = upd w.waits gid
       (if (group C skew (w'.state.chain gid)).place == ⟨some here, w.key⟩ then none
-       else some here) := by
+       else some here) ∧
+    w.signedFor C skew gid = false := by
   unfold Server.start at h
   simp only at h
   split at h
@@ -412,11 +423,12 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
       subst hs
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
         decide_eq_true_eq] at hok
-      refine ⟨?_, ?_, hok.1, hok.2, rfl, rfl, rfl⟩
+      simp only [Bool.not_eq_true, Bool.or_eq_false_iff] at hc
+      refine ⟨?_, ?_, hok.1, hok.2, rfl, rfl, rfl, hc.2⟩
       · by_cases e : w.state.chain gid = []
         · exact .inl e
         · refine .inr ?_
-          simpa [e] using hc
+          simpa [e] using hc.1
       · simpa [List.isEmpty_iff] using ht
     · cases hs
 
@@ -546,7 +558,7 @@ theorem nothing_after_move {skew : Nat} {judge : Judge} {w : Server}
     cases hs : w.start C skew judge now here g copy with
     | none => exact ⟨rfl, fun _ _ => rfl, moved⟩
     | some w' =>
-      obtain ⟨_, ht, _, _, since, _, waits⟩ := start_some C hs
+      obtain ⟨_, ht, _, _, since, _, waits, _⟩ := start_some C hs
       have other : gid ≠ g := fun e => hg e.symm
       have keep : w'.state.chain gid = w.state.chain gid ∧
           ∀ x, home (w.state.kel x) = some gid → w'.state.kel x = w.state.kel x := by
@@ -725,7 +737,7 @@ theorem no_quiet_second {skew : Nat} {judge : Judge} {w v v' : Server}
   have hv' : Lives C skew judge v' := by
     have := Lives.step (C := C) (.start now there gid copy) hv
     simpa [Server.step, h] using this
-  obtain ⟨_, _, _, _, since, _, _⟩ := start_some C h
+  obtain ⟨_, _, _, _, since, _, _, _⟩ := start_some C h
   have : place C skew v'.state gid = place C skew w.state gid := by
     unfold place; rw [same_after_move C hv' hw same]
   simp only [Server.serves, Bool.and_eq_true, beq_iff_eq] at served

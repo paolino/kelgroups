@@ -152,6 +152,82 @@ def overtaken : Server :=
 #guard !takes pairOfAdmins 9 alice (.come elsewhere 100)
 -- A copy whose history puts the group here under another key waits.
 #guard !serves (gives (.empty 300) 9 (copy flown))
+-- A question that stays is what it was: identifier, proposer, change, approvals.
+def asks (w : Server) := (groupOf w).proposals.map fun p =>
+  (p.id, p.proposer, p.mutation, p.approvals)
+#guard asks landedThere == asks pending && !(asks pending).isEmpty
+
+/-! An election does not stay: with everybody heard an admin is present. -/
+
+def quietAdmin : Server :=
+  let w := does founded 0 alice (.add bob)
+  let w := does w 5 bob .present
+  does w 5 bob (.propose (.elect bob))
+
+def electing : Server := comes (gives (.empty 200) 9 (copy quietAdmin)) 9 alice
+
+#guard (groupOf quietAdmin).proposals.map (·.mutation) == [.elect bob]
+#guard serves electing && (groupOf electing).proposals.isEmpty
+
+/-! ### A longer copy
+
+Before anybody has said it comes, a waiting server takes a longer copy: here
+one in which Alice has removed Bob and Elena. It ends as a server that is given
+that copy first. -/
+
+def starts (w : Server) (there_ : Address) (c : List Op) : Bool :=
+  (w.start C 1 yes 12 there_ alice c).isSome
+
+def early : Server := gives (.empty 200) 12 (copy three)
+def updated : Server := gives early 12 (copy removed)
+
+#guard admins early == [elena, bob, alice] && admins updated == [alice]
+#guard updated.state.chain alice ==
+  (gives (.empty 200) 12 (copy removed)).state.chain alice
+#guard !takes updated 12 bob (.come there 200)
+#guard serves (comes updated 12 alice)
+
+-- Once Bob has said it, no other copy is taken, the longer one included.
+def signed : Server := comes early 12 bob
+#guard !starts signed there (copy removed)
+#guard recorded (gives signed 12 (copy removed)) == recorded signed
+-- Nor the same copy again for another address.
+#guard starts early elsewhere (copy three)
+#guard !starts signed elsewhere (copy three)
+
+-- A key changed at the waiting server stays, with a longer copy that has
+-- nothing signed by that member since.
+def rekeyed : Server :=
+  ask early (.rotate ⟨bob, tipOf early.state bob, 21⟩)
+#guard tipOf rekeyed.state bob != tipOf early.state bob
+#guard tipOf (gives rekeyed 12 (copy removed)).state bob
+  == tipOf rekeyed.state bob
+#guard admins (gives rekeyed 12 (copy removed)) == [alice]
+
+-- But a longer copy in which that member signed with the old key after the
+-- first one was taken is refused, though a server that holds nothing takes it.
+def busy : Server := does pairOfAdmins 9 bob (.app 7)
+def rekeyedEarly : Server :=
+  ask waiting (.rotate ⟨bob, tipOf waiting.state bob, 21⟩)
+#guard starts (.empty 200) there (copy busy)
+#guard starts waiting there (copy busy)
+#guard !starts rekeyedEarly there (copy busy)
+
+/-! A shared admin, and no proof
+
+Bob says yes to the move on the old server, and afterwards says from the copy
+that the group comes elsewhere. His history is one line: no two actions follow
+the same one. -/
+
+def shared : Server :=
+  comes (comes (comes (gives (.empty 200) 9 (copy approved)) 9 bob) 9 elena) 9
+    franco
+
+#guard serves shared && placeOf shared == some there
+#guard placeOf gone == some elsewhere
+#guard (gone.state.kel bob).isPrefixOf (shared.state.kel bob)
+#guard (shared.state.kel bob).length == (gone.state.kel bob).length + 1
+
 -- What an admin said of one server does not count for another.
 def other : Server := gives (.empty 300) 9 (copy (comes waiting 9 alice))
 def told (w : Server) (x : Ident) : Server := does w 9 x (.come there 300)
