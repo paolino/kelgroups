@@ -294,6 +294,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.every_key_was_promised' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms every_key_was_promised
 
+/-- info: 'KelGroups.Sovereign.nothing_is_taken_unsigned' depends on axioms: [propext] -/
+#guard_msgs in #print axioms nothing_is_taken_unsigned
+
 /-- info: 'KelGroups.Sovereign.a_move_changes_no_group' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms a_move_changes_no_group
 

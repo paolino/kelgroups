@@ -197,12 +197,10 @@ theorem everything_stays_valid {C : Assumptions} {skew : Nat} {judge : Judge} {s
         exact grown a.signer (.ixn a) ok.1
       · exact ih x
 
-/-- Each key a member has moved to was promised, by its digest, in the history
-    as it stood before the move. -/
-theorem every_key_was_promised {C : Assumptions} {skew : Nat} {judge : Judge} {s : State}
-    (h : S.Run C skew judge s) (x : Ident) (before after : List Event) (r : Rotation)
-    (there : s.kel x = before ++ .rot r :: after) :
-    ∃ v, S.reads r.body = some v ∧ S.promiseOf before = some (S.commit v.key) := by
+/-- An event of a history that checks out is right where it stands. -/
+theorem right_where_it_stands {C : Assumptions} {skew : Nat} {judge : Judge} {s : State}
+    (h : S.Run C skew judge s) (x : Ident) (before after : List Event) (e : Event)
+    (there : s.kel x = before ++ e :: after) : S.eventOk before e = true := by
   have whole : ∀ (b kel : List Event), S.verifiedFrom b kel = true →
       ∀ pre e post, kel = pre ++ e :: post → S.eventOk (b ++ pre) e = true := by
     intro b kel
@@ -218,8 +216,46 @@ theorem every_key_was_promised {C : Assumptions} {skew : Nat} {judge : Judge} {s
       | cons z zs =>
         cases split
         simpa using ih (b ++ [y]) rest zs e post rfl
-  have ok := whole [] (s.kel x) (everything_stays_valid S h x) before (.rot r) after there
-  rw [List.nil_append] at ok
+  simpa using whole [] (s.kel x) (everything_stays_valid S h x) before e after there
+
+/-- Nothing is recorded unsigned: a first key and a new key have signed their
+    own event, and an action is signed by the key in force where it stands. -/
+theorem nothing_is_taken_unsigned {C : Assumptions} {skew : Nat} {judge : Judge}
+    {s : State} (h : S.Run C skew judge s) (x : Ident) (before after : List Event)
+    (e : Event) (there : s.kel x = before ++ e :: after) :
+    match e with
+    | .icp i => ∃ v, S.reads i.body = some v ∧
+        S.holds v.key (.inception i.pfx i.group i.intro v.next) v.sig = true
+    | .rot r => ∃ v, S.reads r.body = some v ∧
+        S.holds v.key (.rotation r.pfx r.p v.next) v.sig = true
+    | .ixn a => ∃ k, S.keyOf before = some k ∧
+        S.holds k (.action a.signer a.gid a.p a.payload a.prev a.time) a.sig = true := by
+  have ok := right_where_it_stands S h x before after e there
+  cases e with
+  | icp i =>
+    simp only [Scheme.eventOk] at ok
+    obtain ⟨_, signed⟩ := Bool.and_eq_true_iff.mp ok
+    split at signed
+    · rename_i v read; exact ⟨v, read, signed⟩
+    · cases signed
+  | rot r =>
+    simp only [Scheme.eventOk] at ok
+    split at ok
+    · rename_i v read; exact ⟨v, read, (Bool.and_eq_true_iff.mp ok).2⟩
+    · cases ok
+  | ixn a =>
+    simp only [Scheme.eventOk] at ok
+    split at ok
+    · rename_i k held; exact ⟨k, held, ok⟩
+    · cases ok
+
+/-- Each key a member has moved to was promised, by its digest, in the history
+    as it stood before the move. -/
+theorem every_key_was_promised {C : Assumptions} {skew : Nat} {judge : Judge} {s : State}
+    (h : S.Run C skew judge s) (x : Ident) (before after : List Event) (r : Rotation)
+    (there : s.kel x = before ++ .rot r :: after) :
+    ∃ v, S.reads r.body = some v ∧ S.promiseOf before = some (S.commit v.key) := by
+  have ok := right_where_it_stands S h x before after (.rot r) there
   unfold Scheme.eventOk at ok
   split at ok
   case h_2 r' come =>
