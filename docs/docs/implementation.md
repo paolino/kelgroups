@@ -57,6 +57,8 @@ and is told every change to the members.
 | `KelGroups.Copy` | pure | A whole group in one value, and what a server makes of one |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
 | `KelGroups.X25519` | pure | What two X25519 keys agree on |
+| `KelGroups.ServerKey` | pure | The key a server signs with, as it is written |
+| `KelGroups.Said` | pure | What a server signs of its answers, and when two of them, or one and a history, cannot both be true |
 | `KelGroups.Kel.Store` | main | The database file: member KELs, re-checked on open; action admission |
 | `KelGroups.Access` | main | Challenges and sessions of readers, in memory |
 | `KelGroups.History` | main | How much of a history a member of a group reads |
@@ -134,7 +136,8 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps four tables: `member_kel_events`,
+`KelGroups.Kel.Store` opens the database file itself and keeps five tables: `server_key`, the
+secret of [the key the server signs with](#what-the-server-signs); `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
 server the address its admins had last moved it to; `waiting_since`, when an identity that
@@ -236,7 +239,7 @@ anchor names the group, the payload, `prev` (the digest of the group head the ac
 and `time` (when it was signed, in seconds). The group chain is nothing but the `prev` links.
 
 ```json
-{"payload": {"t": "genesis", "config": <config>}, "time": 1800000000}
+{"payload": {"t": "genesis", "config": <config>, "server": "<server key>"}, "time": 1800000000}
 {"group": "<group id>", "payload": <payload>, "prev": "<head digest>", "time": 1800000000}
 ```
 
@@ -248,13 +251,14 @@ The settings also hold `"rules": n`, the version of the application's rules, whe
 In a group that has a key, `"key"` and `"locked"` can be beside the payload:
 [Groups only their members can read](locked-groups.md).
 
-A genesis names no group and no `prev`: its group id is its signer's identifier, whose
+A genesis names the key of the server it is sent to, which the group accepts by it
+([What the server signs](#what-the-server-signs)). It names no group and no `prev`: its group id is its signer's identifier, whose
 inception says that it founds one, and its signer becomes the sole member and admin. So an
 identity founds one group, the same on every server.
 
 | Payload | Effect |
 |---|---|
-| `{"t": "genesis", "config": c}` | the group exists with these settings |
+| `{"t": "genesis", "config": c, "server": k}` | the group exists with these settings, on the server with the key `k` |
 | `{"t": "add", "member": x}` | `x` is a member |
 | `{"t": "propose", "mutation": m}` | a proposal is open; its id is this action's digest |
 | `{"t": "approve", "proposal": id}` | the signer approves it |
@@ -263,8 +267,10 @@ identity founds one group, the same on every server.
 | `{"t": "app", "data": d}` | judged by the application |
 
 A mutation is `{"t": "remove" | "grant" | "revoke" | "elect", "member": x}` or
-`{"t": "configure", "config": c}` or `{"t": "move", "to": address}`, where the address is a host
-name in lower case, with its port when it is not the usual one. Any other shape — no anchor, two anchors, a missing or extra
+`{"t": "configure", "config": c}` or `{"t": "accept", "key": k}`, the key this server signs with
+from now on, or `{"t": "move", "to": address, "key": k}`, where the address is a host
+name in lower case, with its port when it is not the usual one, and `k` the key of the server
+there. Any other shape — no anchor, two anchors, a missing or extra
 key, an unknown tag — is not a group action. An action without a `time` was recorded by an
 earlier version of the server: it is not migrated, and a database holding one does not open.
 
@@ -279,6 +285,7 @@ replayGroup :: AppRules s -> Map Text MemberKel -> Text -> Text -> Either Replay
 advanceTo :: AppRules s -> Integer -> (Group, s) -> (Group, s)
 
 admitAction :: MemberKels s -> SignedEvent -> IO (Either GroupRefusal Admission)
+deliverAction :: MemberKels s -> SignedEvent -> IO (Either GroupRefusal Admission, Maybe Said)
 lookupApplication :: MemberKels s -> Text -> IO (Maybe (Group, s))
 ```
 
@@ -320,6 +327,7 @@ action that creates a group: the group's id is its founder's identifier.
 | the last action ahead of the server's clock | 422 | `copyAhead` |
 | the application refuses an action | 422 | the application's own name |
 | the history moves the group elsewhere, or nowhere; the detail is that address or empty | 403 | `notMovedHere` |
+| the admins moved the group to this address and to another key; the detail is that key | 403 | `movedToAnotherKey` |
 | the group is served here | 409 | `stillServed` |
 | a history other than the one recorded here, with the identifier | 409 | `diverges` |
 
@@ -328,9 +336,9 @@ from them which groups are here.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/actions` | POST | Admit a signed group action (wire form of `POST /kel`); 200 `{"group", "head", "prefix", "sn"}`, the same body for an identical retry |
+| `/actions` | POST | Admit a signed group action (wire form of `POST /kel`); 200 `{"group", "head", "prefix", "sn", "said"}`, the same for an identical retry but for `said`, which is of now |
 
-A refusal stores nothing.
+A refusal stores nothing. `said` is [what the server signs](#what-the-server-signs).
 
 | Refusal | Status | `error` |
 |---|---|---|
@@ -356,10 +364,52 @@ A refusal stores nothing.
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
 | a move to where the admins last moved the group | 409 | `alreadyThere` |
+| a genesis naming another server's key; the detail is this one's | 409 | `keyOfAnotherServer` |
+| accepting the key the group accepts already | 409 | `alreadyAccepted` |
 | a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
 | an older version of the application's rules is proposed | 409 | `olderRules` |
 | what is asked of a group that has a key, or of one that has none | 409, 422 | see [Groups only their members can read](locked-groups.md#the-wire-form) |
+
+### What the server signs
+
+A server orders the actions of a group. It signs what it says of that order, so that whoever
+keeps an answer can show it later.
+
+- `GET /server` answers `{"key": k}` to anybody, and to the page of any other server: `k` is a
+  CESR Ed25519 key (`D…`), made at the server's first start and kept in its database.
+- The group accepts a key in its genesis, by a vote (`accept`) or with the vote that moves it.
+  The [index](#group-index) gives the accepted one as `server`. An answer signed with another key
+  is worth nothing to the group.
+- The answers to `POST /actions`, and `GET /groups/<gid>`, carry `said`:
+
+```json
+{"said": {"key": "D…", "text": "kelgroups last\n<group>\n<count>\n<head>\n<time>", "signature": "0B…"}}
+```
+
+There are two texts, of lines joined by a line feed, without a last one:
+
+| First line | Then | It says |
+|---|---|---|
+| `kelgroups last` | group, number of actions, digest of the last, time | this is how far the group's line goes, and where |
+| `kelgroups refused` | digest of the action, digest of the group's last action, the signer's last event, time | this action was not recorded |
+
+- **Two answers that cannot both be true** (`clash`): the same number of actions of one group and
+  another last action; or fewer actions at a later time. Times never go back, whatever the clock
+  does, and equal times prove nothing.
+- **An answer a history denies** (`contradicts`): the line has, at that place, another action or
+  none. Compare it with a line at least as new.
+- A refusal is signed when the event holds together and is signed by its signer's current keys.
+  Only a current member is told the group's last action in it; anybody else reads `-`, whether or
+  not there is such a group.
+- An identical retry says how far the group goes now, and only to a current member.
+
+The proof is the two signatures, and needs nobody's memory. What it is worth, and what it cannot
+show, is in [Security design](security-design.md).
+
+Whoever has the database has the key: a copy of the file is enough to sign in this server's name.
+A server that loses its database has another key, and its groups accept it by a vote, or with the
+recovery on the new server.
 
 ### Application
 
@@ -387,7 +437,7 @@ and re-checks everything.
  "settings": <config>, "time": 1800000000,
  "proposals": [{"id": "<digest>", "proposer": "<prefix>", "mutation": <mutation>,
                 "approvals": ["<prefix>"], "due": null}],
- "movedTo": null}
+ "movedTo": null, "server": "<server key>", "said": {"key": "…", "text": "…", "signature": "…"}}
 ```
 
 `movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
@@ -412,7 +462,9 @@ KELs see the same group, whatever order the KELs arrive in.
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |
 | `KelGroups.Client.Sync` | The `Transport`, `sync` and refresh, `submit` with identical resend, `act` (sign, submit, re-sign on a stale head or tip), `taken` |
 | `KelGroups.Client.Reader` | Signing in with a member's current key and reading with the session |
-| `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `systemClock` |
+| `KelGroups.Client.Api` | `httpTransport` over a reader: the group, its histories, the reader's own history, `POST /actions`; `askServerKey`, the key a server says it signs with; `systemClock` |
+| `KelGroups.Client.ServerKey` | The key a server signs with, in its only spelling |
+| `KelGroups.Client.Said` | [What the server signs](#what-the-server-signs): `holds`, `clash`, `contradicts` |
 | `KelGroups.Client.Address` | The address of a server, in its only spelling |
 | `KelGroups.Client.Copy` | A whole group in a file: `downloadCopy`, `readCopy` (every signature checked and every action performed again), `startCopy` where the admins moved the group |
 | `KelGroups.Client.Jwk` | Ed25519 key export and import as JWK |
@@ -426,6 +478,7 @@ inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array S
 replayGroup :: GroupId -> Digest -> Map Prefix ValidatedKel -> Either SyncRefusal GroupView
 signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
+syncHeard :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal { view :: GroupView, word :: Word })
 submit :: Transport -> SignedEvent -> Aff Submission
 act :: Effect BigInt -> Transport -> Signer -> GroupView -> Payload -> Aff (Either SyncRefusal Submission)
 taken :: Transport -> Prefix -> Digest -> Aff (Either SyncRefusal Boolean)
@@ -469,6 +522,12 @@ moved one is fetched as `?after=<local s>` only and must extend the local tip an
 `HistoryRewritten {prefix, s}`; a new prefix is fetched whole; a known prefix the index no longer
 names is kept. Validated history is never fetched again. A failed or refused read is
 `Transport {status, detail}`; no refusal yields a view.
+
+**The server's word.** `syncHeard` also says what the server's signed answer is worth beside the
+group it showed: `Agreed` with the key the group accepts and with its history, `Denied` by that
+history, signed by an `OtherKey`, or `Unsigned`. None of them refuses the sync, because the history
+is proved without it. Keep the last `Agreed` answer and those of `submit` (`said`), and hold a
+later one against them with `clash`: that is the proof when a server tells two stories.
 
 **Signing and retry.** `signAction` signs an interaction on the signer's validated tip (`p`) whose
 anchor extends the view head (`prev`), at the given time or the group's last one if that is later,
