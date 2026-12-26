@@ -27,8 +27,10 @@ server sees who is a member and who signed when, not what was written
   ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))
 - **Group actions** — `POST /actions` admits a signed interaction carrying
   one group anchor with the time it was signed: genesis, add, propose,
-  approve, leave, sign of presence or application data
-- **Voted changes** — removing a member, the admin role and the settings are
+  approve, leave, sign of presence, application data, or an admin's word that
+  the group comes to this server
+- **Voted changes** — removing a member, the admin role, the settings, the
+  server's key and moving the group are
   decided by majority; a majority of those present decides after a wait. Among
   three or more admins, an approval by the one a removal concerns is recorded
   and not counted
@@ -36,8 +38,9 @@ server sees who is a member and who signed when, not what was written
   members start it again from a copy that the server checks signature by
   signature ([how](https://paolino.github.io/kelgroups/moving-a-group/))
 - **Elections** — with no admin present, the members present can elect one
-- **No server identity** — the server holds no key; every action is signed
-  by a member
+- **The server has no say** — every action is signed by a member; the server's
+  one key signs what it answers, so that a server that keeps something back can
+  be shown up ([how](https://paolino.github.io/kelgroups/security-design/#trust))
 - **SQLite storage** — the member KEL events and little beside them; KELs and
   chains are re-checked when the database is opened
 - **Bounded for strangers** — identities in no group are limited, and after
@@ -64,19 +67,31 @@ server sees who is a member and who signed when, not what was written
 
 - [Group rules](https://paolino.github.io/kelgroups/group-rules/)
 - [Moving a group](https://paolino.github.io/kelgroups/moving-a-group/)
+- [Groups only their members can read](https://paolino.github.io/kelgroups/locked-groups/)
 - [Security design](https://paolino.github.io/kelgroups/security-design/)
 - [Implementation](https://paolino.github.io/kelgroups/implementation/)
+- [Key export](https://paolino.github.io/kelgroups/key-export/)
 - [Old roadmap](https://paolino.github.io/kelgroups/roadmap/), kept as history
 
 ## Quick start
 
 ```bash
 nix develop -c just ci                  # format + lint + build + test + lean + client + e2e
+nix develop -c just build-client        # before serving: installs the browser client's packages
 nix develop -c just serve               # port 8080, database kelgroups.db
 nix develop -c just serve 10001 my.db   # custom port and database
-kelgroups-server <port> <db>            # the executable itself, for this machine
-kelgroups-server <port> <db> --name groups.example   # under its public name
 ```
+
+The server program by itself:
+
+```bash
+nix build '.#kelgroups:exe:kelgroups-server'
+./result/bin/kelgroups-server 8080 kelgroups.db                         # for this machine
+./result/bin/kelgroups-server 8080 kelgroups.db --name groups.example   # under its public name
+```
+
+It serves the group viewer from `client/kelgroups-trivial/dist` below the folder it is started
+in: at the root of this repository, after `just bundle-client`.
 
 ## License
 

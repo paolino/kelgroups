@@ -31,6 +31,7 @@ no defaults.
 | `silence` | seconds a member stays present after their last sign of presence |
 | `wait` | seconds a decision waits when it lacks a majority of all admins |
 | `threshold` | approvals an application question needs: at least `num/den` of the voters, or more than `num/den` of them |
+| `rules` | the version of the application's rules, 1 when not written; a change never lowers it |
 
 `silence` and `wait` must both exceed 300 seconds, the age the server accepts
 for a signed time. A threshold must ask for at least one approval and at most
@@ -75,10 +76,16 @@ A member is present or silent, and either can end with them out of the group.
 | leave | the member | not the last admin while others remain |
 | sign of presence | the member | none |
 
+A server that is waiting for a group takes one action more: an admin's word that
+the group comes there. It is no proposal, and it takes effect once
+[more than half of all the admins](moving-a-group.md#what-the-admins-sign) have
+given it.
+
 ## Changes that are voted
 
-Removing a member, granting the admin role, revoking it, changing the settings
-and [moving the group](moving-a-group.md) to another server are proposals. An admin proposes and other admins approve. The proposer
+Removing a member, granting the admin role, revoking it, changing the settings,
+[moving the group](moving-a-group.md) to another server and accepting a new key
+of the [server](security-design.md#trust) are proposals. An admin proposes and other admins approve. The proposer
 approves in a separate action, and only when no other admin is there to do it.
 The identifier of a proposal is the digest of the action that opened it.
 
@@ -213,7 +220,7 @@ silent, who came back and when the settings changed. It cannot refuse any of
 those. It judges only the actions that carry its own data, and an action it
 refuses is not stored.
 
-In the built-in vote state, a ballot cast keeps counting when whoever cast it
+In the vote state the library offers to applications (`KelGroups.Vote`), a ballot cast keeps counting when whoever cast it
 goes silent. A silent admin who has not voted is not counted in the number a
 question needs. A permission asked of one admin waits while that admin is
 silent.

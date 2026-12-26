@@ -13,8 +13,8 @@
 **`kelgroups.cabal`** — two libraries, an executable and a test suite:
 
 - the public sublibrary `kelgroups:pure` (`lib/`) depends on `aeson`, `base`,
-  `bytestring`, `containers`, `keri-hs` and `text` only, so a program without a
-  database or web server can replay a group
+  `bytestring`, `containers`, `crypton`, `keri-hs`, `mlkem`, `ram` and `text`, none
+  of them a database or a web server, so a program without either can replay a group
 - the main library (`server/`) adds the SQLite store and the WAI application
 - the executable depends on both, `warp`, `wai-app-static` and `time`
 - the test suite uses `hspec` and `QuickCheck` and runs the built
@@ -67,10 +67,9 @@ and is told every change to the members.
 ### Server
 
 `kelApp access kels fallback` routes `POST /kel`, `POST /actions`, `POST /groups` (a group
-[moved here](moving-a-group.md)) and the [reading](#reading) routes (below). An unmatched GET or
-HEAD goes to an optional fallback application; any other unmatched request answers 404. The
-removed group path (`POST /events`, `GET /events`, `GET /condition`, `GET /stream`, `GET /info`,
-the `?key=` guard) answers 404.
+[moved here](moving-a-group.md)), `GET /server` ([the server's key](#what-the-server-signs)) and
+the [reading](#reading) routes (below). An unmatched GET or HEAD goes to an optional fallback
+application; any other unmatched request answers 404.
 
 **Executable:** `kelgroups-server <port> <db> [--name <host[:port]>]...` — opens the member KEL
 store on the database file, with the system clock and an application that accepts any data, and
@@ -136,14 +135,15 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps six tables: `server_key`, the
+`KelGroups.Kel.Store` opens the database file itself and keeps seven tables: `server_key`, the
 secret of [the key the server signs with](#what-the-server-signs); `last_answer`, the time of the
 latest thing it signed; `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
 server the address its admins had last moved it to; `waiting_since`, when an identity that
-may still be forgotten arrived; and `removed_history`, how long the history of one removed from
-a group was at their first rotation after that. It neither reads nor drops any other table the
+may still be forgotten arrived; `removed_history`, how long the history of one removed from
+a group was at their first rotation after that; and `group_waits`, the groups it
+[waits for](moving-a-group.md#leaving-a-server-that-does-not-help). It neither reads nor drops any other table the
 file holds. A
 submission is decided under an append lock: a refusal writes nothing but the time of its answer; an acceptance is one
 transaction, which also forgets who has waited too long, and memory is updated after it commits.
@@ -222,9 +222,6 @@ What can be checked is checked first, so that a history that was altered is stil
 What is left (a promised key of a newer kind, or a first event with one) cannot be checked further.
 The words then vouch for nothing: *holds a kind of key this program does not know, so it cannot say
 whether it is right; a newer version may*.
-
-Other query keys of a history are ignored. A client that already holds a validated KEL
-up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip.
 ### Reading
 
 An identity reads its own history, in a group or in none. A group and the histories in it are
@@ -243,6 +240,8 @@ the text a reader signs.
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
+Other query keys of a history are ignored. A client that already holds a validated KEL
+up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip.
 
 | Refusal | Status | `error` |
 |---|---|---|
@@ -603,8 +602,8 @@ history, so the transport must read as the signer:
 
 | `Submission` | When |
 |---|---|
-| `Admitted {group, head, prefix, sn}` | the server admitted it, or the history holds it |
-| `Refused {status, error}` | the history does not hold it; this came back, from the server or on the way |
+| `Admitted {group, head, prefix, sn, said}` | the server admitted it, or the history holds it |
+| `Refused {status, error, said}` | the history does not hold it; this came back, from the server or on the way |
 | `Unanswered` | the history does not hold it; nothing came back |
 | `Unknown {digest, why}` | the history could not be read; `taken` asks again |
 
@@ -620,6 +619,7 @@ then lets the group go.
 | `RuleViolation {digest, class}` | an action breaks the group conditions at its position |
 | `HistoryRewritten {prefix, s}` | a refreshed suffix does not extend the local tip or breaks the rule |
 | `NotSigner {prefix}` | no usable signing key for the view |
+| `NewerKind {prefix, s}` | the history holds a kind of key this program does not know, and what can be checked holds |
 | `Transport {status, detail}` | a read failed or was refused |
 
 `client/kelgroups-trivial` is a read-only group viewer over `sync` and `httpTransport`: a member's
@@ -638,8 +638,10 @@ integers past 2^53 are rounded.
 Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
-(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`), the key of a group and what is read with it (`Locked`, `Keeping`, `Reading`), and the scenarios the rules are
-checked against (`Example`, `PlaceExample`), which `lake build` evaluates. The Haskell suite runs the group
+(`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`,
+`Fly`), what a server signs (`Answers`), the key of a group and what is read with it (`Locked`,
+`Keeping`, `Reading`), and the scenarios the rules are checked against (the files whose name ends in
+`Example`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
 
 `lake build` also checks the proofs, and `Axioms` fails the build if one of the theorems it lists
@@ -695,7 +697,11 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `ServerRulesSpec` | Clock tolerance, the application's refusals and the state read over HTTP |
 | `GroupSpec`, `GroupStoreSpec`, `GroupServerSpec` | Group action admission: rule, store (concurrency, retry, atomicity, reopen), `POST /actions` |
 | `GroupMembershipSpec`, `GroupMembershipStoreSpec`, `GroupMembershipServerSpec` | Membership and admin rules: generated sequences against an oracle of the rules, store, `POST /actions` |
-| `ServerIdentitySpec` | The server holds no key |
+| `ServerIdentitySpec` | The one key a server holds signs its answers, and the executable neither takes it in nor gives it out |
+| `SaidSpec` | What a server signs, and to whom it says what |
+| `LeaveSpec` | A group leaving a server that does not help |
+| `NewerKindSpec` | A history with a kind of key this program does not know |
+| `MlKemSpec` | ML-KEM-768 against the values of FIPS 203 |
 | `MoveSpec` | A copy of a group, the server a group left, the one that starts it, and `POST /groups` |
 | `InterruptionSpec` | An admission stopped at named points, by killing the program and by an exception |
 | `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
@@ -726,6 +732,9 @@ answer after the server received the request.
 | `JwkSpec` | Key export and import as JWK |
 | `ReaderSpec` | `INV-44-SIGNIN/unit`: what a reader signs, and when it signs in again |
 | `SubmitSpec` | `INV-44-OUTCOME/unit`: what became of a posted action, whatever came back |
+| `SaidSpec` | What a server signs, held against a history and against another answer |
+| `LeaveSpec` | A group leaving a server that does not help |
+| `NewerKindSpec` | A history with a kind of key this program does not know |
 
 ## CI
 
@@ -744,7 +753,7 @@ answer after the server received the request.
 | `cabal-fmt` | `cabal-fmt -i kelgroups.cabal` |
 | `lean` | `cd lean && lake build` |
 | `build-client` | `cd client && npm install && spago build` |
-| `bundle-client` | build + bundle PureScript client |
+| `bundle-client` | bundle the group viewer; needs the packages `build-client` installs |
 | `format-client` | `purs-tidy` over the client packages |
 | `lint-client` | `spago build` of the client packages |
 | `test-client` | `cd client && spago test -p kelgroups-client` (unit checks) |

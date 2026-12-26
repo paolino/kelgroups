@@ -9,9 +9,7 @@ place in the group when a key is stolen or lost.
 > **Status.** The design of signing, admission and identity was settled on
 > 2026-10-01 and is what the server does, reads for current members only
 > included. Who may change a group is described in
-> [Group rules](group-rules.md). Where other pages of this site describe a
-> server identity, a bootstrap mode or a server that writes outcomes, this page
-> supersedes them.
+> [Group rules](group-rules.md).
 
 ## What you get
 
@@ -96,7 +94,7 @@ The member signs:
 
 | Field | Value |
 |---|---|
-| group id | the identifier of the founder's identity |
+| group id | the identifier of the founder's identity; none at genesis, where it is the signer's |
 | KERI `p` | the digest of the member's previous event in its own KEL |
 | time | when the action was signed, in seconds |
 | payload | opaque to the core, except the core group actions |
@@ -276,8 +274,9 @@ is opaque to it. The rules are in [Group rules](group-rules.md). In short:
 
 - the creator is the initial sole admin;
 - an admin adds a member alone, and a member leaves alone;
-- removing a member, granting or revoking admin, changing the settings and
-  moving the group to another server are decided by a majority of admins, or of the admins present after a wait; among
+- removing a member, granting or revoking admin, changing the settings,
+  accepting a new key of the server and moving the group to another server are
+  decided by a majority of admins, or of the admins present after a wait; among
   three or more admins, the one concerned by a removal does not vote on it;
 - with no admin present, the members present can elect one;
 - a group with members always has an admin;
