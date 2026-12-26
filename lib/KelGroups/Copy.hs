@@ -18,10 +18,12 @@ The wire form is
 
 A copy says nothing of whether it is the latest. A server continues a
 group when its recorded history reaches a move of its admins to the
-address and the key of that server. Anything else is a recovery: whoever
-runs the server asks for it, knowing that another server may still have
-the group. A group so recovered goes on accepting the key it had, until
-its admins accept the one of this server.
+address and the key of that server. Given any other copy, it keeps it and
+waits until more than half of all the admins have said that the group
+comes (Lean @Server.start@). A recovery starts a copy without them:
+whoever runs the server asks for it, knowing that another server may
+still have the group. A group so recovered goes on accepting the key it
+had, until its admins accept the one of this server.
 -}
 module KelGroups.Copy
     ( Copy (..)
@@ -34,22 +36,32 @@ module KelGroups.Copy
     , startGroup
     ) where
 
-import Control.Monad (foldM, forM, unless, when)
+import Control.Monad (foldM, forM, forM_, unless, when)
 import Data.Aeson (Encoding, Value, withObject, (.:))
 import Data.Aeson.Encoding (list, pair, pairs, text)
 import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe
+    ( fromMaybe
+    , isJust
+    , isNothing
+    , listToMaybe
+    , mapMaybe
+    )
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (Address)
 import KelGroups.Group
-    ( Chain
+    ( Action (..)
+    , Chain
+    , Coming (..)
     , Group (..)
     , GroupIndex (..)
     , Hosted (..)
+    , actionDigest
+    , chainActions
     , chainGroup
     , chainPeople
     , groupIndex
@@ -128,6 +140,14 @@ data How
 data StartRefusal
     = -- | The group is being served here
       StillServed
+    | {- | An admin has said that the group comes here: no other copy of it
+      is taken
+      -}
+      SignedToComeHere
+    | {- | The group left this server, and the copy lacks actions that are
+      recorded of it here
+      -}
+      LacksRecorded
     | -- | A history that breaks the KERI rule
       BadHistory KelRefusal
     | {- | A history of an identity made for another group, never in this
@@ -140,10 +160,10 @@ data StartRefusal
       BadLine String
     | -- | The last action is ahead of the server's clock
       CopyAhead
-    | -- | The history moves the group to another address, or to none
+    | {- | A server without an address cannot wait for a group at one; the
+      history moves it to this address, or to none
+      -}
       NotMovedHere (Maybe Address)
-    | -- | The history moves the group here, to a server with another key
-      MovedToAnotherKey ServerKey
     deriving stock (Show, Eq)
 
 -- | What a start leads to.
@@ -182,7 +202,7 @@ startGroup key now here how hosted copy =
             Just
             (const Nothing)
             (startOn key now Nothing Recover empty copy)
-    empty = Hosted Map.empty Map.empty Map.empty
+    empty = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 startOn
     :: ServerKey
@@ -193,29 +213,49 @@ startOn
     -> Copy
     -> Either StartRefusal Started
 startOn key now here how hosted Copy{copyGroup, copyKels} = do
-    when (present && isNothing (movedAway hosted copyGroup)) $
+    when (present && isNothing waited && isNothing moved) $
         Left StillServed
+    -- once an admin has said it, the group waits for this copy
+    when (how == Continue && signedFor) $ Left SignedToComeHere
     (newer, copied) <- foldM one (Nothing, Map.empty) copyKels
     grown <- forM copied $ \kel -> case Map.lookup (kelPrefix kel) kept of
         Nothing -> pure (kel, kelEvents kel)
         Just old -> continued old kel
     -- a history that is only newer is said once no other has a fault
     mapM_ Left newer
+    {- The copy carries the group itself: what this server holds does not
+    complete it, so that who sends less learns nothing of what is here -}
+    sent <- first BadLine (rebuildChains copied)
+    given <- maybe (Left noGroup) Right $ Map.lookup copyGroup sent
+    -- a copy that parts from what is recorded here says that it does
+    forM_ recorded $ \old ->
+        mapM_ (Left . Diverges) (parted old given)
+    {- A server that the group left takes only every action it has recorded
+    of it, Lean @Server.covered@: parting is seen just above, so the longer
+    history has them all. A member's own history is joined as at any
+    waiting server. -}
+    when (how == Continue && hadLeft) $
+        forM_ recorded $ \old ->
+            unless (length (chainActions given) >= length (chainActions old)) $
+                Left LacksRecorded
     let ofGroup = Map.union (Map.map fst grown) kept
     chains <- first BadLine (rebuildChains ofGroup)
-    chain <-
-        maybe (Left (BadLine "no genesis of the group")) Right $
-            Map.lookup copyGroup chains
+    chain <- maybe (Left noGroup) Right $ Map.lookup copyGroup chains
     -- A copy is not a way around the limit on who waits
     let strangers = Map.keysSet copied `Set.difference` chainPeople chain
     unless (Set.null strangers) $
         Left (NotOfThisGroup (Set.findMin strangers))
     let Group{lastTime, place, acceptedKey} = chainGroup chain
     unless (lastTime <= now) $ Left CopyAhead
-    unless (how == Recover || (isJust place && place == here)) $
-        Left (NotMovedHere place)
-    unless (how == Recover || acceptedKey == key) $
-        Left (MovedToAnotherKey acceptedKey)
+    unless (how == Recover || isJust here) $ Left (NotMovedHere place)
+    {- A history that does not move the group to this address and this key
+    is taken too: the group then waits for its admins to say that it comes -}
+    let waitsAt = case how of
+            Continue | place /= here || acceptedKey /= key -> here
+            _ -> Nothing
+        since = case how of
+            Continue -> here
+            Recover -> place
     pure
         Started
             { startedHosted =
@@ -224,14 +264,42 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
                     , hostedChains =
                         Map.insert copyGroup chain (hostedChains hosted)
                     , hostedSince =
-                        Map.alter (const place) copyGroup (hostedSince hosted)
+                        Map.alter (const since) copyGroup (hostedSince hosted)
+                    , hostedWaits =
+                        Map.alter (const waitsAt) copyGroup (hostedWaits hosted)
+                    , hostedLeft =
+                        (if isJust waitsAt && hadLeft then Set.insert else Set.delete)
+                            copyGroup
+                            (hostedLeft hosted)
                     }
             , startedChain = chain
             , startedDrops = if present then [] else Map.keys mine
             , startedAdds = concatMap snd grown
             }
   where
+    noGroup = BadLine "no genesis of the group"
     present = Map.member copyGroup (hostedChains hosted)
+    waited = Map.lookup copyGroup (hostedWaits hosted)
+    moved = movedAway hosted copyGroup
+    -- Lean @Server.departed@
+    hadLeft =
+        present
+            && (isJust moved || Set.member copyGroup (hostedLeft hosted))
+    recorded = Map.lookup copyGroup (hostedChains hosted)
+
+    parted old new =
+        listToMaybe
+            [ signer x
+            | (x, y) <- zip (chainActions old) (chainActions new)
+            , actionDigest x /= actionDigest y
+            ]
+    signedFor =
+        or
+            [ comeTo c == there && comeKey c == key
+            | Just there <- [waited]
+            , Just chain <- [Map.lookup copyGroup (hostedChains hosted)]
+            , c <- coming (chainGroup chain)
+            ]
     (mine, others) =
         Map.partition ((== copyGroup) . kelHome) (hostedKels hosted)
     kept = if present then mine else Map.empty

@@ -63,6 +63,7 @@ module KelGroups.Group
       -- * Actions
     , Mutation (..)
     , Payload (..)
+    , Coming (..)
     , Action (..)
     , decodeAction
     , decodePayload
@@ -124,6 +125,7 @@ module KelGroups.Group
     , admit
     , retried
     , movedAway
+    , whereItWent
     , chainFrom
     , rebuildChains
     ) where
@@ -300,6 +302,19 @@ data Payload
       Present
     | -- | Application data, opaque to the core
       App Value
+    | {- | The signer's word that the group comes to this address, with a
+      server that signs with this key. No proposal and no vote: the group is
+      there once more than half of all the admins have said it
+      -}
+      Come Address ServerKey
+    deriving stock (Show, Eq)
+
+-- | One admin's word on where the group comes.
+data Coming = Coming
+    { comer :: Text
+    , comeTo :: Address
+    , comeKey :: ServerKey
+    }
     deriving stock (Show, Eq)
 
 -- | Lean @Action@, with the signed event it was decoded from.
@@ -410,9 +425,14 @@ parseAnchor founder = withObject "group anchor" $ \o -> do
             exactKeys "genesis anchor" (["payload", "time"] <> carried) o
             pure (founder, pl, Nothing, t, locking)
         _ -> do
+            -- the word that the group comes somewhere carries no key
             exactKeys
                 "group anchor"
-                (["group", "prev", "payload", "time"] <> carried)
+                ( ["group", "prev", "payload", "time"]
+                    <> case pl of
+                        Come{} -> []
+                        _ -> carried
+                )
                 o
             g <- o .: "group"
             h <- o .: "prev"
@@ -506,6 +526,12 @@ parsePayload = withObject "payload" $ \o -> do
         "app" -> do
             exactKeys "app payload" ["t", "data"] o
             App <$> o .: "data"
+        "come" -> do
+            exactKeys "come payload" ["t", "to", "key"] o
+            to <- o .: "to"
+            Come
+                <$> either (fail . T.unpack . ("to: " <>)) pure (address to)
+                <*> (o .: "key" >>= parseKey)
         other -> fail ("unknown payload " <> show other)
 
 parseMutation :: Value -> Parser Mutation
@@ -574,6 +600,8 @@ encodePayload = \case
     Leave -> tagged "leave" []
     Present -> tagged "present" []
     App d -> tagged "app" ["data" .= d]
+    Come a k ->
+        tagged "come" ["to" .= addressText a, "key" .= serverKeyText k]
   where
     tagged t rest = object (("t" .= (t :: Text)) : rest)
     mutation' = \case
@@ -649,6 +677,10 @@ data Group = Group
     -- ^ The key the group takes its server's answers with
     , place :: Maybe Address
     -- ^ Where the admins last moved the group
+    , coming :: [Coming]
+    {- ^ Who has said that the group comes where, since the last action that
+    was anything else
+    -}
     }
     deriving stock (Show, Eq)
 
@@ -666,6 +698,7 @@ emptyGroup =
         , lastTime = 0
         , place = Nothing
         , acceptedKey = noServerKey
+        , coming = []
         }
 
 groupMembers, groupAdmins :: Group -> [Text]
@@ -1092,6 +1125,7 @@ direct Move{moveId, mover, moveTime, moved} g = case moved of
             }
     Present -> g
     App _ -> g
+    Come{} -> g
 
 directChange :: Move -> Maybe Change
 directChange m = case moved m of
@@ -1120,9 +1154,11 @@ signer present, apply the action and judge the open proposals. It
 checks nothing; 'membershipOk' and 'fresh' do.
 -}
 step :: Integer -> Group -> Move -> Stepped
+step skew g Move{mover, moveTime, moved = Come to k} =
+    arrive skew g mover moveTime (to, k)
 step skew g m@Move{mover, moveTime} =
     Stepped
-        { stepGroup = g3{lastTime = moveTime}
+        { stepGroup = g3{lastTime = moveTime, coming = []}
         , passed = before <> back
         , stepView = viewOf g1
         , stepThreshold = thresholdOf (ruleOf (config g1))
@@ -1144,6 +1180,72 @@ step skew g m@Move{mover, moveTime} =
     own = mapMaybe (fmap (\c -> happening c g1 g2)) [directChange m]
     (g3, after) = judge skew moveTime g2
     ruleOf Config{threshold} = threshold
+
+{- | Lean @Group.step@ of a coming. Until more than half of all the admins,
+silent or not, have said the same address and key, time does not run,
+nothing else happens and nobody is heard. Then the group is there: every
+member counts as heard, the open questions about where it is are gone, no
+wait has started, and the questions still open are judged.
+-}
+arrive
+    :: Integer
+    -> Group
+    -> Text
+    -> Integer
+    -> (Address, ServerKey)
+    -> Stepped
+arrive skew g who t (to, k)
+    | 2 * length saying > length (groupAdmins g) =
+        unmoved
+            { stepGroup = arrived{lastTime = t, coming = []}
+            , passed =
+                [ happening (CameBack x) g arrived
+                | x <- groupMembers g
+                , x `Set.notMember` here g
+                ]
+            , caused = happening Configured g arrived : after
+            }
+    | otherwise = unmoved
+  where
+    said = coming g <> [Coming who to k]
+    saying = [x | x <- groupAdmins g, Coming x to k `elem` said]
+    landed =
+        g
+            { seen = foldr (`Map.insert` t) (seen g) (groupMembers g)
+            , here = here g <> Set.fromList (groupMembers g)
+            , proposals =
+                [ q{due = Nothing}
+                | q <- proposals g
+                , not (ofPlace (mutation q))
+                ]
+            , place = Just to
+            , acceptedKey = k
+            , coming = []
+            }
+    (arrived, after) = judge skew t landed
+    -- what a coming that brings nothing leaves
+    unmoved =
+        Stepped
+            { stepGroup = g{coming = said, lastTime = t}
+            , passed = []
+            , stepView = viewOf g
+            , stepThreshold = thresholdOf (ruleOf (config g))
+            , stepRules = rulesVersion (config g)
+            , caused = []
+            }
+    ruleOf Config{threshold} = threshold
+    ofPlace = \case
+        MoveTo{} -> True
+        Accept{} -> True
+        _ -> False
+
+{- | The group an action is judged against: run forward to its time, but
+for a coming, which leaves time where it was.
+-}
+judgedOn :: Integer -> Payload -> Group -> Group
+judgedOn t p g = case p of
+    Come{} -> g
+    _ -> fst (advance t g)
 
 {- | Not before the group's last action, not after the server's clock
 @now@, and not more than @skew@ older than it.
@@ -1202,6 +1304,11 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
             Left LastAdmin
     Present -> pure ()
     App _ -> pure ()
+    Come to k -> do
+        byAdmin
+        when (Coming mover to k `elem` coming g) $ Left AlreadySaid
+        when (place g == Just to && acceptedKey g == k) $
+            Left AlreadyThere
   where
     byAdmin = unless (mover `elem` groupAdmins g) $ Left NotAnAdmin
 
@@ -1292,6 +1399,14 @@ data Hosted = Hosted
     { hostedKels :: Map Text MemberKel
     , hostedChains :: Map Text Chain
     , hostedSince :: Map Text Address
+    , hostedWaits :: Map Text Address
+    {- ^ The groups this server does not serve yet, with the address it
+    waits for them at
+    -}
+    , hostedLeft :: Set Text
+    {- ^ Lean @Server.left@: those of the waited for that had left this
+    server
+    -}
     }
     deriving stock (Show, Eq)
 
@@ -1368,6 +1483,14 @@ data GroupRefusal
       AlreadyThere
     | -- | The key the group has accepted already
       AlreadyAccepted
+    | {- | The server waits for the admins to say the group comes to it, at
+      this address: it takes nothing else of the group
+      -}
+      WaitingFor Address
+    | -- | A word that the group comes, to a server that has it already
+      ServedHere
+    | -- | The admin has said it already
+      AlreadySaid
     | -- | A genesis with the key of another server
       KeyOfAnotherServer
     | -- | An older version of the application's rules
@@ -1405,7 +1528,7 @@ admit
     -> Hosted
     -> SignedEvent
     -> Either GroupRefusal Admitted
-admit key now Hosted{hostedKels, hostedChains, hostedSince} se = do
+admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits, hostedLeft} se = do
     a <- case decodeAction se of
         -- as in a history: what can be checked of it comes first
         Left (KelRefused NewerKind) -> do
@@ -1419,12 +1542,16 @@ admit key now Hosted{hostedKels, hostedChains, hostedSince} se = do
         maybe (Left (KelRefused Unhosted)) Right $
             Map.lookup (signer a) hostedKels
     kel' <- first KelRefused $ appendInteraction kel se
+    let waitsAt = Map.lookup (gid a) hostedWaits
     (chain, stepped) <-
         extend
             (`Map.lookup` hostedKels)
-            (Just (Server now (Map.lookup (gid a) hostedSince) key))
+            (Just (Server now (Map.lookup (gid a) hostedSince) key waitsAt))
             (Map.lookup (gid a) hostedChains)
             a
+    -- a group waited for is served once it is at that address with this key
+    let Group{place, acceptedKey} = chainGroup chain
+        arrived = isJust waitsAt && place == waitsAt && acceptedKey == key
     pure
         Admitted
             { admittedState =
@@ -1432,6 +1559,14 @@ admit key now Hosted{hostedKels, hostedChains, hostedSince} se = do
                     { hostedKels = Map.insert (signer a) kel' hostedKels
                     , hostedChains = Map.insert (gid a) chain hostedChains
                     , hostedSince
+                    , hostedWaits =
+                        if arrived
+                            then Map.delete (gid a) hostedWaits
+                            else hostedWaits
+                    , hostedLeft =
+                        if arrived
+                            then Set.delete (gid a) hostedLeft
+                            else hostedLeft
                     }
             , admission = answer a
             , admittedMove = moveOf a
@@ -1456,7 +1591,7 @@ groupOk skew ours clock g m@Move{mover, moveTime, moved} = do
         Just now -> fresh skew now (lastTime g) moveTime
         Nothing ->
             unless (lastTime g <= moveTime) $ Left TimeBeforeLast
-    let (settled, _) = advance moveTime g
+    let settled = judgedOn moveTime moved g
     unless (isGenesis moved || mover `elem` groupMembers settled) $
         Left NotAMember
     membershipOk skew ours (see mover moveTime settled) m
@@ -1473,6 +1608,8 @@ data Server = Server
     , serverSince :: Maybe Address
     -- ^ 'hostedSince' of the action's group
     , serverSigns :: ServerKey
+    , serverWaits :: Maybe Address
+    -- ^ 'hostedWaits' of the action's group
     }
 
 {- | Where the group is now, when that is no longer the server that was
@@ -1483,12 +1620,24 @@ awayFrom since g
     | place g == since = Nothing
     | otherwise = place g
 
+{- | Lean @Server.wentTo@: where the server says a group that left it went,
+as its history has it, also while it waits for the group again.
+-}
+whereItWent :: Hosted -> Text -> Maybe Address
+whereItWent h@Hosted{hostedChains, hostedLeft} g
+    | Set.member g hostedLeft = do
+        chain <- Map.lookup g hostedChains
+        let Group{place} = chainGroup chain
+        place
+    | otherwise = movedAway h g
+
 {- | Where the group is now, when its admins moved it away from this
 server: nothing more of it, nor of the identities made for it, is
 recorded here.
 -}
 movedAway :: Hosted -> Text -> Maybe Address
-movedAway Hosted{hostedChains, hostedSince} g = do
+movedAway Hosted{hostedChains, hostedSince, hostedWaits} g = do
+    guard (Map.notMember g hostedWaits)
     chain <- Map.lookup g hostedChains
     awayFrom (Map.lookup g hostedSince) (chainGroup chain)
 
@@ -1496,13 +1645,24 @@ movedAway Hosted{hostedChains, hostedSince} g = do
 run forward to the action's time. When a move that was waiting has
 come to its instant, only a bare sign of presence is taken, by which
 the move is recorded.
+
+A server waiting for the group takes only the word that it comes there,
+to a server with this key; one that serves it takes no such word.
 -}
 stillHere
     :: Server -> Group -> Group -> Action -> Either GroupRefusal ()
-stillHere Server{serverSince} recorded settled a = do
-    mapM_ (Left . MovedAway) (awayFrom serverSince recorded)
-    unless (payload a == Present && isNothing (content (locking a))) $
-        mapM_ (Left . MovedAway) (awayFrom serverSince settled)
+stillHere Server{serverSince, serverSigns, serverWaits} recorded settled a =
+    case serverWaits of
+        Just there ->
+            unless (payload a == Come there serverSigns) $
+                Left (WaitingFor there)
+        Nothing -> do
+            mapM_ (Left . MovedAway) (awayFrom serverSince recorded)
+            case payload a of
+                Come{} -> Left ServedHere
+                _ -> pure ()
+            unless (payload a == Present && isNothing (content (locking a))) $
+                mapM_ (Left . MovedAway) (awayFrom serverSince settled)
 
 {- | Lean @Locked.takes@: for whom the group's key is made after this action,
 given for whom it was before and who should read the action. A new key has a
@@ -1573,14 +1733,19 @@ extend people server mchain a = case (payload a, mchain) of
     (Genesis{}, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
     (_, Just chain@(Chain g rest group before)) -> do
-        let (settled, _) = advance (time a) group
+        let settled = judgedOn (time a) (payload a) group
         unless (signer a `elem` groupMembers settled) $
             Left NotAMember
         mapM_ (\s -> stillHere s group settled a) server
         unless (prev a == Just (head chain)) $ Left PrevNotHead
         stepped <- check group
-        made <-
-            keyed before (groupMembers settled <> [x | Add x <- [payload a]])
+        -- a coming changes neither the members nor the group's key
+        made <- case payload a of
+            Come{} -> pure before
+            _ ->
+                keyed
+                    before
+                    (groupMembers settled <> [x | Add x <- [payload a]])
         pure (Chain g (rest |> a) (stepGroup stepped) made, stepped)
   where
     home x = kelHome <$> people x

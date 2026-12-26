@@ -59,6 +59,7 @@ module KelGroups.Client.Group
   , encodeAnchor
   , replayGroup
   , closedFor
+  , waitedFor
   , Word(..)
   , wordOf
   , signAction
@@ -71,7 +72,7 @@ import Control.Monad.Rec.Class (Step(..), tailRec)
 import Data.Argonaut.Core (Json, fromArray, fromNumber, fromObject, fromString, jsonNull)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
-import Data.Either (Either(..), note)
+import Data.Either (Either(..), hush, note)
 import Data.Foldable (all, minimum)
 import Data.Map (Map)
 import Data.Map as Map
@@ -182,7 +183,8 @@ type Holder = { member :: Prefix, key :: String }
 -- | (genesis first), its roster and the rest of its state as of the last
 -- | action (parameters, open proposals, who is present), the validated KELs it
 -- | came from, and for whom its key was last made, none when it has no key. `movedTo` is where the group went when the server it
--- | was read from no longer records anything of it.
+-- | was read from no longer records anything of it; `waits` is the address
+-- | a server that does not serve it yet waits for it at.
 newtype GroupView = GroupView
   { group :: GroupId
   , head :: Digest
@@ -192,6 +194,7 @@ newtype GroupView = GroupView
   , kels :: Map Prefix ValidatedKel
   , locked :: Maybe (Array Holder)
   , movedTo :: Maybe Address
+  , waits :: Maybe Address
   }
 
 derive instance eqGroupView :: Eq GroupView
@@ -204,7 +207,7 @@ instance showGroupView :: Show GroupView where
 -- | `replayGroup`.
 viewRecord
   :: GroupView
-  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, locked :: Maybe (Array Holder), movedTo :: Maybe Address }
+  -> { group :: GroupId, head :: Digest, chain :: Array Action, roster :: Roster, state :: State, kels :: Map Prefix ValidatedKel, locked :: Maybe (Array Holder), movedTo :: Maybe Address, waits :: Maybe Address }
 viewRecord (GroupView v) = v
 
 -- | The view of a group that its server says has moved to this address. Its
@@ -213,6 +216,12 @@ closedFor :: String -> GroupView -> Maybe GroupView
 closedFor to (GroupView v) = case v.state.place of
   Just a | addressText a == to -> Just (GroupView v { movedTo = Just a })
   _ -> Nothing
+
+-- | The view of a group that its server says it waits for at this address:
+-- | it serves it once more than half of the admins have said, to it, that the
+-- | group comes there. None when what it says is no address.
+waitedFor :: String -> GroupView -> Maybe GroupView
+waitedFor at (GroupView v) = hush (address at) <#> \a -> GroupView v { waits = Just a }
 
 -- | What a server's signed answer is worth beside the group it showed.
 data Word
@@ -289,7 +298,12 @@ parseAnchor founder json = do
       exactKeys "genesis anchor" ([ "payload", "time" ] <> carried) o
       pure { gid: founder, payload, locking, prev: Nothing, time }
     _ -> do
-      exactKeys "group anchor" ([ "group", "prev", "payload", "time" ] <> carried) o
+      -- the word that the group comes somewhere carries nothing beside it
+      let
+        beside = case payload of
+          Come _ _ -> []
+          _ -> carried
+      exactKeys "group anchor" ([ "group", "prev", "payload", "time" ] <> beside) o
       gid <- field o "group" >>= string "group"
       prev <- field o "prev" >>= string "prev"
       pure { gid, payload, locking, prev: Just prev, time }
@@ -375,6 +389,9 @@ parsePayload json = do
     "app" -> do
       exactKeys "app payload" [ "t", "data" ] o
       App <<< valueExact <$> field o "data"
+    "come" -> do
+      exactKeys "come payload" [ "t", "to", "key" ] o
+      Come <$> (field o "to" >>= string "to" >>= address) <*> (field o "key" >>= string "key" >>= serverKey)
     other -> Left ("unknown payload " <> show other)
 
 parseMutation :: Exact -> Either String Mutation
@@ -483,6 +500,7 @@ payloadJson = case _ of
   Leave -> obj [ tag "leave" ]
   Present -> obj [ tag "present" ]
   App d -> obj [ Tuple "data" d, tag "app" ]
+  Come a k -> obj [ Tuple "key" (fromString (serverKeyText k)), tag "come", Tuple "to" (fromString (addressText a)) ]
 
 mutationJson :: Mutation -> Json
 mutationJson = case _ of
@@ -556,6 +574,7 @@ replayGroup g h kels = do
     , kels
     , locked: made
     , movedTo: Nothing
+    , waits: Nothing
     }
   where
   maybe' d = case _ of
@@ -617,6 +636,8 @@ replayGroup g h kels = do
     made' <- case a.payload of
       Genesis _ _ -> keyKept kels a ([] <$ a.locking.keyChange) [ a.signer ]
       Add x -> keyKept kels a made (membersAt a s <> [ x ])
+      -- a coming changes neither the members nor the group's key
+      Come _ _ -> pure made
       _ -> keyKept kels a made (membersAt a s)
     pure { s: s', made: made' }
 

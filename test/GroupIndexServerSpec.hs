@@ -229,6 +229,8 @@ indexBody tips Seen{..} w g =
         , "proposals" .= map proposal (openOf g w)
         , "time" .= testTime
         , "movedTo" .= Null
+        , "waits" .= Null
+        , "coming" .= ([] :: [Value])
         ]
   where
     ros = roster <$> chainOf g w

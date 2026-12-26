@@ -129,6 +129,14 @@ view gv =
   in
     HH.div [ HP.class_ (HH.ClassName "members") ]
       [ HH.p_ [ HH.text ("Head: " <> v.head) ]
+      , case v.waits of
+          Nothing -> HH.text ""
+          Just at -> HH.p_
+            [ HH.text
+                ( "This server does not serve the group yet. It waits at " <> addressText at
+                    <> " for more than half of all the admins to say that the group comes here."
+                )
+            ]
       , HH.h2_ [ HH.text "Members" ]
       , HH.ul_ (map (\m -> HH.li_ [ HH.text (m <> role m) ]) r.members)
       , HH.h2_ [ HH.text ("Chain (" <> show (Array.length v.chain) <> " actions)") ]
@@ -144,6 +152,7 @@ payload = case _ of
   Leave -> "leave"
   Present -> "present"
   App _ -> "app"
+  Come a k -> "the group comes to " <> addressText a <> ", with the key " <> serverKeyText k
 
 mutation :: Mutation -> String
 mutation = case _ of

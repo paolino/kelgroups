@@ -11,6 +11,7 @@ module KelGroups.Client.Copy
   , readCopy
   , startCopy
   , StartRefusal
+  , Start
   ) where
 
 import Prelude
@@ -26,6 +27,7 @@ import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff, attempt)
 import Effect.Exception (message)
 import Foreign.Object as Object
+import KelGroups.Client.Address (Address, address)
 import KelGroups.Client.Exact (exactArray, exactObject, exactString, parseExact)
 import KelGroups.Client.Group (GroupId, GroupView, Payload(..), decodeAction, replayGroup)
 import KelGroups.Client.Kel
@@ -89,14 +91,23 @@ genesisOf g = Array.findMap founding <<< Array.concat
 -- | when it did not move. Status 0 is no answer.
 type StartRefusal = { status :: Int, error :: String, detail :: String }
 
+-- | What a copy started: `waits` is the address the server waits for the
+-- | group at, until the admins say there that it comes; none when it serves
+-- | the group already.
+type Start = { waits :: Maybe Address }
+
 -- | Start the group of a copy on this server, where the admins moved it.
-startCopy :: Reader -> String -> Aff (Either StartRefusal Unit)
+startCopy :: Reader -> String -> Aff (Either StartRefusal Start)
 startCopy r text = attempt (readerPost r "/groups" text) <#> case _ of
   Left e -> Left { status: 0, error: "", detail: message e }
-  Right { status: 200 } -> Right unit
-  Right { status, body } -> Left
-    { status, error: textOf "error" body, detail: textOf "detail" body }
+  Right { status: 200 } -> Right { waits: Nothing }
+  Right answer@{ status: 202, body } -> case hush (address (textOf "waits" body)) of
+    Just at -> Right { waits: Just at }
+    Nothing -> refused answer
+  Right answer -> refused answer
   where
+  refused { status, body } = Left
+    { status, error: textOf "error" body, detail: textOf "detail" body }
   textOf k body = fromMaybe "" do
     o <- hush (jsonParser body) >>= toObject
     Object.lookup k o >>= toString

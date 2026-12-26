@@ -34,6 +34,12 @@ import Data.Text.Encoding qualified as TE
 import GroupFixtures (actWith, testKey)
 import KelGroups.Address (address)
 import KelGroups.App
+import KelGroups.Copy
+    ( How (..)
+    , Started (..)
+    , copyOf
+    , startGroup
+    )
 import KelGroups.Group hiding (Chain, head)
 import KelGroups.Group qualified as Group
 import KelGroups.Kel (currentKeys, replayKel, rotate)
@@ -126,7 +132,7 @@ cast = do
     c <- member
     let w0 =
             World
-                { server = Hosted Map.empty Map.empty Map.empty
+                { server = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
                 , people = Map.empty
                 , seeds = Map.empty
                 , count = 1
@@ -403,6 +409,46 @@ spec = describe "a group that has a key" $ do
         wire `shouldSatisfy` (not . ("strawberries" `T.isInfixOf`))
         [payload a | a <- drop 1 (chainActions (chainOf w))]
             `shouldBe` [Present]
+
+    it "comes to another server, a key replaced while it waits too" $ do
+        Cast{..} <- generate cast
+        next <- generate (genKeySetSized 1)
+        let two = says bruno "one" . does anna (Add bruno) $ world
+            here = either (error . show) id (address "there.example")
+            copy =
+                fromJust . copyOf (server two) $
+                    Group.chainId (chainOf two)
+            empty = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
+            waiting =
+                two
+                    { server =
+                        startedHosted . ok $
+                            startGroup
+                                testKey
+                                (clock two)
+                                (Just here)
+                                Continue
+                                empty
+                                copy
+                    }
+            turned = replacesKey bruno next waiting
+            flown =
+                ok $
+                    signs
+                        anna
+                        (Come here testKey)
+                        (ok (writes anna (Come here testKey) Nothing turned))
+                        turned
+        hostedWaits (server flown) `shouldBe` Map.empty
+        -- what was said is still read, and the next action brings a new key
+        hears anna flown `shouldBe` Right ["one"]
+        let old =
+                (ok (writes anna Present (Just "two") flown))
+                    { keyChange = Nothing
+                    }
+        either Just (const Nothing) (signs anna Present old flown)
+            `shouldBe` Just KeyNeeded
+        hears anna (says anna "two" flown) `shouldBe` Right ["one", "two"]
 
     it "gives nothing new to who was removed" $ do
         Cast{..} <- generate cast

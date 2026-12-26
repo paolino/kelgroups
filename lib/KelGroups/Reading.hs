@@ -101,7 +101,7 @@ import KelGroups.Group
     , KeyCopy (..)
     , Locking (..)
     , Move (..)
-    , Payload (Add, App, Present)
+    , Payload (Add, App, Come, Present)
     , Roster (..)
     , Stepped (..)
     , actionDigest
@@ -567,6 +567,8 @@ write
     -> Move
     -> Maybe Value
     -> Either Unwritten Locking
+-- the word that the group comes somewhere carries nothing beside it
+write _ _ _ _ _ _ Move{moved = Come{}} _ = Right noLocking
 write program me kels chain Reading{..} Fresh{..} m given = do
     rules <-
         maybe

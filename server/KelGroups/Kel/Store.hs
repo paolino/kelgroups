@@ -10,8 +10,8 @@ The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
 store opens and closes itself; it creates only that table and
 neither reads nor drops any other table the file holds, but
-@group_since@, @waiting_since@, @removed_history@, @server_key@ and
-@last_answer@: prefix, sequence
+@group_since@, @group_waits@, @waiting_since@, @removed_history@,
+@server_key@ and @last_answer@: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
 rows of those KELs; the group chains, their groups and the state of
@@ -24,7 +24,8 @@ with the KERI rule of "KelGroups.Kel", rebuilds every chain with
 open on a violation. A database holding group actions from before
 actions carried a time is refused: there is no migration. A group that came from
 another server also has a row in @group_since@: the address its admins
-had last moved it to by then. Member
+had last moved it to by then. A group this server does not serve yet has
+a row in @group_waits@: the address it waits for the admins at. Member
 events and group actions are decided against the in-memory state
 and persisted under one lock: a refusal writes nothing, an
 acceptance is one SQLite transaction and the state in
@@ -292,9 +293,23 @@ openMemberKelsWith firstKey waiting rules clock path =
             \( one INTEGER PRIMARY KEY CHECK (one = 1) \
             \, time INTEGER NOT NULL \
             \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS group_waits \
+            \( group_id TEXT PRIMARY KEY \
+            \, address TEXT NOT NULL \
+            \, had_left INTEGER NOT NULL \
+            \)"
         signer <- keptSigner conn firstKey
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
+        expected <-
+            query_ conn "SELECT group_id, address FROM group_waits"
+        departed <-
+            Set.fromList . map fromOnly
+                <$> query_
+                    conn
+                    "SELECT group_id FROM group_waits WHERE had_left = 1"
         rows <-
             query_
                 conn
@@ -308,12 +323,16 @@ openMemberKelsWith firstKey waiting rules clock path =
                     kels <- loadKels rows
                     chains <- rebuildChains kels
                     since <- Map.fromList <$> traverse (cameFrom chains) came
+                    waited <-
+                        Map.fromList <$> traverse (cameFrom chains) expected
                     apps <- traverse (application rules) chains
                     pure
                         ( Hosted
                             { hostedKels = kels
                             , hostedChains = chains
                             , hostedSince = since
+                            , hostedWaits = waited
+                            , hostedLeft = departed
                             }
                         , apps
                         )
@@ -439,7 +458,7 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                         Just gives -> plainly kel gives
                         Nothing -> pure (Left TooManyWaiting)
                 Just group
-                    | kelPrefix kel `elem` memberNow now group ->
+                    | kelPrefix kel `elem` membersNow hosted now (kelHome kel) group ->
                         plainly kel []
                     | otherwise -> do
                         kept <-
@@ -460,7 +479,12 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                                     \(prefix, events) VALUES (?, ?)"
                                     (kelPrefix kel, atRemoval)
   where
-    memberNow now = members . groupRoster . fst . advance now
+    -- while a group is waited for its time does not run
+    membersNow hosted now home group =
+        members . groupRoster $
+            if Map.member home (hostedWaits hosted)
+                then group
+                else fst (advance now group)
 
 -- | The group of an identity, if it is or was in it.
 groupOfPerson :: Hosted -> MemberKel -> Maybe Group
@@ -594,7 +618,14 @@ deliverAction
                     case judged hosted apps now of
                         Left r -> (Left r,) <$> sayRefused kels now hosted se
                         Right (state, answered) -> do
-                            commitWith addedAgain kels se state
+                            let g = admittedGroup answered
+                                arrives =
+                                    Map.member g (hostedWaits hosted)
+                                        && Map.notMember g (hostedWaits (fst state))
+                                noted conn = do
+                                    addedAgain conn
+                                    when arrives $ stopsWaiting conn g
+                            commitWith noted kels se state
                             said <-
                                 sayLast kels now (fst state) (admittedGroup answered)
                             pure (Right answered, said)
@@ -667,6 +698,17 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
                                     "INSERT INTO group_since (group_id, address) \
                                     \VALUES (?, ?)"
                                     (g, addressText a)
+                            stopsWaiting mksConn g
+                            forM_ (Map.lookup g (hostedWaits startedHosted)) $ \a ->
+                                execute
+                                    mksConn
+                                    "INSERT INTO group_waits \
+                                    \(group_id, address, had_left) \
+                                    \VALUES (?, ?, ?)"
+                                    ( g
+                                    , addressText a
+                                    , Set.member g (hostedLeft startedHosted)
+                                    )
                         atomically $
                             writeTVar mksState (startedHosted, Map.insert g app apps)
                     pure (Right (chainGroup startedChain))
@@ -680,6 +722,11 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
             first (uncurry AppRefusedCopy) $
                 snd <$> replayChain mksRules (startedChain s)
         pure (s, app)
+
+-- | Forget the address a group was waited for at.
+stopsWaiting :: Connection -> Text -> IO ()
+stopsWaiting conn =
+    execute conn "DELETE FROM group_waits WHERE group_id = ?" . Only
 
 -- | Why a copy is not stored.
 data StoreRefusal

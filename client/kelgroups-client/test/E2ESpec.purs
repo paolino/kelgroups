@@ -24,13 +24,14 @@ import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref as Ref
 import FFI.Fetch as Fetch
+import KelGroups.Client.Address (address, addressText)
 import KelGroups.Client.Api (askServerKey, httpTransport, systemClock)
 import KelGroups.Client.Copy (downloadCopy, readCopy, startCopy)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
 import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
 import KelGroups.Client.Said (Answer(..), holds)
-import KelGroups.Client.ServerKey (serverKeyText)
+import KelGroups.Client.ServerKey (serverKey, serverKeyText)
 import KelGroups.Client.Sync (Submission(..), Transport, act, submit, sync, syncHeard)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
@@ -40,7 +41,7 @@ import Test.Fixtures (genKeys, incept, inceptAs, interactText, joining)
 import Test.PurposeSpec as Purpose
 import Keri.Crypto.Digest (computeSaid)
 import Test.GroupSpec (matches)
-import Test.MoveSpec (movedBy)
+import Test.MoveSpec (copyOf, movedBy)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (randomSampleOne)
 import Test.Transports (dropEvent, kelCalls, losing, newCalls, omitPrefix, posts, recording, reverseIndex)
@@ -560,9 +561,36 @@ checks base =
           pure
             [ Tuple "closed where it was" (says "movedAway" closed === true)
             , Tuple "the file is the group" (matches moved (readCopy file))
-            , Tuple "started" (started === Right unit)
+            , Tuple "started" (map _.waits started === Right Nothing)
             , Tuple "the same group" (matches moved served)
             , Tuple "and later files too" (matches after (readCopy later))
+            ]
+      ]
+  , check "leave/e2e"
+      "a server given a copy it never saw waits, and serves once the admins say the group comes"
+      [ effectful "handed in by a member, signed for by its admin, served" do
+          now <- liftEffect systemClock
+          key <- keyOf base
+          t <- liftEffect (randomSampleOne (genTeamAt key now))
+          let
+            here = fromMaybe base (stripPrefix (Pattern "http://") base)
+            -- the histories of the group alone: c and u never were in it
+            alone = t.world { ids = Map.delete t.c (Map.delete t.u t.world.ids) }
+          reader <- signer t.a t.world >>= liftEffect <<< newReader base
+          started <- startCopy reader (copyOf alone)
+          held <- sync (httpTransport reader) t.world.group Nothing >>= viewOf
+          sa <- signer t.a t.world
+          said <- case address here, serverKey key of
+            Right a, Right k -> act systemClock (httpTransport reader) sa held (Come a k)
+            _, _ -> fail "no address or key of the server"
+          served <- sync (httpTransport reader) t.world.group Nothing >>= viewOf
+          let waitsOf v = addressText <$> (viewRecord v).waits
+          pure
+            [ Tuple "taken to wait" (map (map addressText <<< _.waits) started === Right (Just here))
+            , Tuple "and the reader is told" (waitsOf held === Just here)
+            , Tuple "the word is taken" (map isAdmitted said === Right true)
+            , Tuple "served" (waitsOf served === Nothing)
+            , Tuple "and here" (map addressText (viewRecord served).state.place === Just here)
             ]
       ]
   , check "said/e2e"

@@ -41,6 +41,7 @@ module Test.Fixtures
   , actionAnchor
   , addP
   , proposeP
+  , comeP
   , approveP
   , removeM
   , grantM
@@ -377,6 +378,10 @@ addP = memberP "add"
 
 proposeP :: Json -> Json
 proposeP m = obj [ Tuple "mutation" m, Tuple "t" (fromString "propose") ]
+
+-- | An admin's word that the group comes to this address, with this key.
+comeP :: String -> String -> Json
+comeP to key = obj [ Tuple "key" (fromString key), Tuple "t" (fromString "come"), Tuple "to" (fromString to) ]
 
 approveP :: String -> Json
 approveP i = obj [ Tuple "proposal" (fromString i), Tuple "t" (fromString "approve") ]

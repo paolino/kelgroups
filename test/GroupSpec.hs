@@ -24,6 +24,7 @@ import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import GroupFixtures
     ( actWith
@@ -130,6 +131,8 @@ hostedOf chs =
         { hostedKels = Map.fromList [(chPrefix c, kelOf c) | c <- chs]
         , hostedChains = Map.empty
         , hostedSince = Map.empty
+        , hostedWaits = Map.empty
+        , hostedLeft = Set.empty
         }
   where
     kelOf c = case chEvents c of

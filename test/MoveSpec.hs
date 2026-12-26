@@ -9,7 +9,7 @@ License     : Apache-2.0
 
 The model's @PlaceExample@ with real keys and signatures, then the same on
 a stored server: a group closes with the vote that moves it, continues at
-the voted address and nowhere else, and starts elsewhere only as a
+the voted address, waits anywhere else, and starts there only as a
 recovery.
 -}
 module MoveSpec (spec) where
@@ -23,6 +23,7 @@ import Data.Either (isLeft)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (execute_, withConnection)
@@ -131,7 +132,7 @@ data Cast = Cast
     }
 
 none :: Hosted
-none = Hosted Map.empty Map.empty Map.empty
+none = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 hosting :: Chain -> Hosted -> Hosted
 hosting c h = case chEvents c of
@@ -315,17 +316,20 @@ spec = describe "Moving a group" $ do
                     (hostedChains (server gone) Map.! theGroup gone)
             answer 9000 bob (App "x") gone{server = new} `shouldBe` Right ()
 
-        it "starts anywhere else only as a recovery" $ do
+        it "waits anywhere else, and starts there only as a recovery" $ do
             Cast{..} <- cast
             let gone = alone 1 alice (MoveTo there testKey) world
-            void (starting none elsewhere Continue (copied gone))
-                `shouldBe` Left (NotMovedHere (Just there))
-            void (starting none there Continue (copied world))
-                `shouldBe` Left (NotMovedHere Nothing)
-            void (starting none elsewhere Recover (copied gone))
-                `shouldBe` Right ()
-            void (starting none there Recover (copied world))
-                `shouldBe` Right ()
+                waitsFor how to c =
+                    Map.lookup (theGroup gone) . hostedWaits
+                        <$> starting none to how c
+            waitsFor Continue elsewhere (copied gone)
+                `shouldBe` Right (Just elsewhere)
+            waitsFor Continue there (copied world)
+                `shouldBe` Right (Just there)
+            waitsFor Recover elsewhere (copied gone)
+                `shouldBe` Right Nothing
+            waitsFor Recover there (copied world)
+                `shouldBe` Right Nothing
 
         it "does not continue a server without an address" $ do
             Cast{..} <- cast
@@ -386,9 +390,9 @@ spec = describe "Moving a group" $ do
                 home' = ok (starting (server gone) elsewhere Continue (copied again))
             recorded again{server = home'} `shouldBe` recorded again
             answer 9000 bob Present again{server = home'} `shouldBe` Right ()
-            -- not from a copy that is behind, nor from one that parted
+            -- a copy that is behind is refused, and so is one that parted
             void (starting (server gone) elsewhere Continue (copied world))
-                `shouldBe` Left (NotMovedHere (Just there))
+                `shouldBe` Left LacksRecorded
             let parted = ok (does 1 bob (App "other") world)
                 parted' = alone 1 alice (MoveTo elsewhere testKey) parted
             void (starting (server gone) elsewhere Continue (copied parted'))
@@ -463,7 +467,7 @@ spec = describe "Moving a group" $ do
                 replay kels (world other)
                 rows <- withConnection path dumpTables
                 was <- hostedNow kels
-                r <- startFrom kels (Just elsewhere) Continue (copied gone)
+                r <- startFrom kels Nothing Continue (copied gone)
                 r `shouldBe` Left (CopyRefused (NotMovedHere (Just there)))
                 withConnection path dumpTables `shouldReturn` rows
                 hostedNow kels `shouldReturn` was
@@ -538,17 +542,20 @@ spec = describe "Moving a group" $ do
                         Nothing
                     `shouldReturn` 401
 
-        it "starts nothing the admins did not send there" $
+        it "serves nothing the admins did not send there" $
             twoServers $ \old new Cast{..} w -> do
                 let start srv headers =
                         requestWith srv headers "POST" "/groups"
                             . Just
                             . encodingToLazyByteString
                             . encodeCopy
-                start new [] (copied world)
-                    `shouldReturn` refusal 403 "notMovedHere" ""
-                start old [] (copied w)
-                    `shouldReturn` refusal 403 "notMovedHere" (hostName new)
+                let waiting srv =
+                        ( 202
+                        , object
+                            ["group" .= theGroup w, "waits" .= hostName srv]
+                        )
+                start new [] (copied world) `shouldReturn` waiting new
+                start old [] (copied w) `shouldReturn` waiting old
                 fst <$> start new [("Host", "evil.example")] (copied w)
                     `shouldReturn` 421
                 fst <$> request new "POST" "/groups" (Just "{}")
