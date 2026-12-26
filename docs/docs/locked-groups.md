@@ -156,7 +156,7 @@ hash. Like `tweetnacl`, it sees the members' secrets.
 ## For an application
 
 ```haskell
-readChain :: Program s -> Reader -> Map Text MemberKel -> Chain -> Either Stopped (Reading s)
+readChain :: Program s -> Reader -> Map Text MemberKel -> Set Text -> Chain -> Either Stopped (Reading s)
 write :: Program s -> Reader -> Map Text MemberKel -> Chain -> Reading s -> Fresh -> Move -> Maybe Value -> Either Unwritten Locking
 ```
 
@@ -164,6 +164,14 @@ write :: Program s -> Reader -> Map Text MemberKel -> Chain -> Reading s -> Fres
 group, the application's state and what every action came to. `write` gives what goes beside a payload, the new key included when one is
 due, and refuses what the application would. `lineOf` in `KelGroups.Replay` gives the chain from the histories
 a server hands out, and `readAt` the same reading at a later time.
+
+To see that a change of key is right, a program makes all its copies again, and in a group of some size
+that is most of what a reading costs. `readChecked` names the checks that came out right. A program may keep
+the names and give them to the next reading, which makes no copy for those; the first time it gives none.
+Signatures, promises, rules and the print of the member's own key are checked as before. A name takes in all
+that its check reads, so where anything differs the copies are made again, and a list that is lost, broken or
+of another history costs only time. Whoever can write the list can make the program take a wrong change for
+right: it is kept where the member's secrets are, and never taken from a file or from a server.
 
 When a move of the group has come by waiting, the server takes only a presence with nothing locked in it, which records the
 move: `write` then locks nothing.

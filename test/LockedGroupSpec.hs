@@ -22,6 +22,8 @@ import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust, isJust, listToMaybe)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures (actWith, testKey)
@@ -40,7 +42,14 @@ import Keri.Event
     , eventPrefix
     )
 import MemberKelFixtures
-import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.Hspec
+    ( Spec
+    , describe
+    , it
+    , shouldBe
+    , shouldNotBe
+    , shouldSatisfy
+    )
 import Test.QuickCheck
     ( Gen
     , choose
@@ -191,7 +200,33 @@ reads' who w =
         wordsSaid
         (reader who w)
         (hostedKels (server w))
+        Set.empty
         (chainOf w)
+
+-- | As 'reads'', by a member who kept these checks
+readsWith
+    :: Set Text
+    -> Text
+    -> World
+    -> Either Stopped (Reading ([Text], [Text]))
+readsWith kept who w =
+    readChain
+        wordsSaid
+        (reader who w)
+        (hostedKels (server w))
+        kept
+        (chainOf w)
+
+keptBy :: Text -> World -> Set Text
+keptBy who = either (const Set.empty) readChecked . reads' who
+
+-- | What a reader of the words makes of a history
+made
+    :: Either Stopped (Reading ([Text], [Text]))
+    -> Either Stopped (([Text], [Text]), Bool, [Shown])
+made =
+    fmap $ \r ->
+        (readState r, lastGood r, [s | (_, _, s) <- readShown r])
 
 -- | The words as this member reads them.
 hears :: Text -> World -> Either Stopped [Text]
@@ -280,6 +315,49 @@ with other who pl w = ok (signs who pl locked w)
 
 changes :: World -> [Bool]
 changes = map (isJust . keyChange . locking) . chainActions . chainOf
+
+{- | A removal, the change of key an honest member would bring next, and the
+histories where he brings it right and with Anna's copy spoiled.
+-}
+data Changed = Changed
+    { gone, good, bad :: World
+    , honest, spoiled :: KeyChange
+    }
+
+changed :: Cast -> Changed
+changed Cast{..} = Changed{..}
+  where
+    gone =
+        removes anna carla
+            . says bruno "one"
+            . does anna (Add carla)
+            . does anna (Add bruno)
+            $ world
+    honest = fromJust (keyChange (ok (writes bruno Present Nothing gone)))
+    spoiled = spoiling anna honest
+    bringing c = ok (signs bruno Present noLocking{keyChange = Just c} gone)
+    good = bringing honest
+    bad = bringing spoiled
+
+spoiling :: Text -> KeyChange -> KeyChange
+spoiling who c =
+    c
+        { keyCopies =
+            [ if copyMember x == who then x{copyLocked = nothing} else x
+            | x <- keyCopies c
+            ]
+        }
+
+{- | The last action, the key in force before it, and Bruno's name for its
+check.
+-}
+lastCheck
+    :: Cast -> Changed -> World -> KeyChange -> (Action, Maybe Held, Text)
+lastCheck Cast{bruno} Changed{gone} w c =
+    (a, before, checkTag (hostedKels (server w)) a before c)
+  where
+    a = last (chainActions (chainOf w))
+    before = either (const Nothing) (listToMaybe . readKeys) (reads' bruno gone)
 
 -- | A copy of zeros.
 nothing :: Text
@@ -392,6 +470,85 @@ spec = describe "a group that has a key" $ do
         (lastGood <$> reads' bruno bad) `shouldBe` Right False
         for_ [anna, bruno] $ \who -> hears who on `shouldBe` Right ["one", "two"]
         last (changes on) `shouldBe` True
+
+    it "names each change of key it found right, and not a wrong one" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{..} = changed cast'
+        Set.size (keptBy bruno gone)
+            `shouldBe` length (filter id (changes gone))
+        keptBy bruno bad `shouldBe` keptBy bruno gone
+        Set.size (keptBy bruno good)
+            `shouldBe` length (filter id (changes good))
+        made (readsWith (keptBy bruno good) bruno good)
+            `shouldBe` made (reads' bruno good)
+
+    it "makes no copies for a change whose check it kept" $ do
+        cast'@Cast{..} <- generate cast
+        let w@Changed{..} = changed cast'
+            (_, _, tag) = lastCheck cast' w bad spoiled
+        -- the name of a wrong one, which no program keeps: it shows that
+        -- the copies are not looked at
+        (lastGood <$> reads' bruno bad) `shouldBe` Right False
+        (lastGood <$> readsWith (Set.singleton tag) bruno bad)
+            `shouldBe` Right True
+
+    it "finds a wrong copy although it kept the check of the right one" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{..} = changed cast'
+        (lastGood <$> readsWith (keptBy bruno good) bruno bad)
+            `shouldBe` Right False
+
+    it "makes the copies again for a member with another key" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{..} = changed cast'
+            kels = hostedKels (server good)
+            other =
+                good
+                    { server =
+                        (server good)
+                            { hostedKels =
+                                Map.insert anna (kels Map.! carla) kels
+                            }
+                    }
+        -- every change had a copy for her, so not one is right with it
+        (lastGood <$> readsWith (keptBy bruno good) bruno other)
+            `shouldBe` Left NoKeyYet
+
+    it "names a check by all that it reads" $ do
+        cast'@Cast{..} <- generate cast
+        let w@Changed{..} = changed cast'
+            (a, before, tag) = lastCheck cast' w good honest
+            kels = hostedKels (server good)
+            swapped = Map.insert anna (kels Map.! carla) kels
+        isJust before `shouldBe` True
+        for_
+            [ checkTag kels a{prev = Just "another"} before honest
+            , checkTag kels a{gid = "another"} before honest
+            , checkTag kels a Nothing honest
+            , checkTag swapped a before honest
+            , checkTag kels a before spoiled
+            , checkTag kels a before honest{keyPrint = "another"}
+            , checkTag kels a before honest{keyBack = Nothing}
+            , checkTag kels a before honest{keyRecipe = Recipe "another" 1}
+            , checkTag kels a before honest{keyRecipe = recipe{recipeNumber = 2}}
+            ]
+            (`shouldNotBe` tag)
+
+    it "holds its reader to the print of the key, kept check or not" $ do
+        cast'@Cast{..} <- generate cast
+        let w@Changed{..} = changed cast'
+            misnamed = honest{keyPrint = T.replicate 43 "A"}
+            lying = ok (signs bruno Present noLocking{keyChange = Just misnamed} gone)
+            (_, _, tag) = lastCheck cast' w lying misnamed
+        (lastGood <$> readsWith (Set.singleton tag) bruno lying)
+            `shouldBe` Right False
+
+    it "loses only time to a list it cannot use" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{..} = changed cast'
+            junk = Set.fromList ["", "nothing of this kind", T.replicate 43 "A"]
+        for_ [good, bad] $ \w ->
+            made (readsWith junk bruno w) `shouldBe` made (reads' bruno w)
 
     it "puts right who was told wrong when they came in, at the next key" $ do
         Cast{..} <- generate cast
@@ -627,11 +784,17 @@ spec = describe "a group that has a key" $ do
         "is read alike after any run of comings, goings, new and wrong keys and words"
         $ forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` step')))
         $ \(Cast{..}, steps) ->
-            let w =
-                    -- Anna is never deceived, and signs last
-                    says anna "last" $ foldl (one anna [bruno, carla]) world steps
+            let run = foldl (one anna [bruno, carla])
+                half = run world (take (length steps `div` 2) steps)
+                -- Anna is never deceived, and signs last
+                w = says anna "last" $ run world steps
                 ms = groupMembers' w
-            in  map (`hears` w) ms === map (const (hears anna w)) ms
+                -- with what was kept on the way, the same is read
+                again m = made (readsWith (keptBy m half) m w)
+            in  (map (`hears` w) ms, map again ms)
+                    === ( map (const (hears anna w)) ms
+                        , map (\m -> made (reads' m w)) ms
+                        )
   where
     groupMembers' = members . groupRoster . chainGroup . chainOf
     step' :: Gen (Int, Int, Int, KeySet)

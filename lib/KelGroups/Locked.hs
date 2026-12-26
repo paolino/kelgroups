@@ -46,6 +46,7 @@ module KelGroups.Locked
     , openBefore
     , lockContent
     , openContent
+    , checkedName
     ) where
 
 import Control.Monad (guard)
@@ -256,6 +257,10 @@ openContent p k who locked = do
 contentKey :: Place -> GroupKey -> Text -> ByteString
 contentKey p (GroupKey k) who =
     derive "kelgroups content 1" [k, placed p, TE.encodeUtf8 who]
+
+-- | The name of a check, by all that it read.
+checkedName :: [ByteString] -> ByteString
+checkedName = derive "kelgroups checked change 1"
 
 -- ----------------------------------------------------------
 -- The pieces
