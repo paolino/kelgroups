@@ -131,6 +131,7 @@ test-suite invariants
     GroupStoreSpec
     GroupWorld
     InterruptionSpec
+    LeaveSpec
     LockedGroupSpec
     LockedSpec
     MemberKelFixtures

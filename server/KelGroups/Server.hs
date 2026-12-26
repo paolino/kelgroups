@@ -82,6 +82,7 @@ import KelGroups.Copy
 import KelGroups.Group
     ( Admission (..)
     , Chain
+    , Coming (..)
     , Config (..)
     , Group (..)
     , GroupIndex (..)
@@ -133,6 +134,7 @@ import Network.HTTP.Types
     , methodHead
     , mkStatus
     , status200
+    , status202
     , status400
     , status401
     , status403
@@ -270,7 +272,7 @@ saidField said =
 
 groupFields :: Group -> [Pair]
 groupFields
-    group@Group{groupRoster, config, proposals, lastTime, acceptedKey} =
+    group@Group{groupRoster, config, proposals, lastTime, acceptedKey, coming} =
         [ "members" .= members groupRoster
         , "admins" .= admins groupRoster
         , "silent" .= silentMembers group
@@ -278,6 +280,7 @@ groupFields
         , "server" .= serverKeyText acceptedKey
         , "proposals" .= map proposal proposals
         , "time" .= lastTime
+        , "coming" .= map comer' coming
         ]
       where
         settings Config{silence, wait, threshold, rulesVersion} =
@@ -287,6 +290,12 @@ groupFields
                 , "threshold" .= rule threshold
                 ]
                     <> ["rules" .= rulesVersion | rulesVersion /= 1]
+        comer' Coming{comer, comeTo, comeKey} =
+            object
+                [ "admin" .= comer
+                , "to" .= addressText comeTo
+                , "key" .= serverKeyText comeKey
+                ]
         rule = \case
             AtLeast n d -> ruled "atLeast" n d
             MoreThan n d -> ruled "moreThan" n d
@@ -389,6 +398,9 @@ groupRefusalStatus = \case
     CandidateSilent -> status409
     AlreadyThere -> status409
     AlreadyAccepted -> status409
+    WaitingFor _ -> status409
+    ServedHere -> status409
+    AlreadySaid -> status409
     KeyOfAnotherServer -> status409
     OlderRules -> status409
     NotLocked -> status422
@@ -430,6 +442,9 @@ groupRefusalName = \case
     CandidateSilent -> "candidateSilent"
     AlreadyThere -> "alreadyThere"
     AlreadyAccepted -> "alreadyAccepted"
+    WaitingFor _ -> "waitingForAdmins"
+    ServedHere -> "groupIsHere"
+    AlreadySaid -> "alreadySaid"
     KeyOfAnotherServer -> "keyOfAnotherServer"
     OlderRules -> "olderRules"
     NotLocked -> "notLocked"
@@ -445,6 +460,7 @@ groupRefusalDetail :: GroupRefusal -> Text
 groupRefusalDetail = \case
     ApplicationRefused r -> refusalDetail r
     MovedAway a -> addressText a
+    WaitingFor a -> addressText a
     KelRefused r -> kelRefusalDetail r
     other -> T.pack (show other)
 
@@ -708,6 +724,10 @@ handleGetGroup access kels g req respond =
                                        ]
                                 , "movedTo"
                                     .= (addressText <$> movedAway hosted g)
+                                , "waits"
+                                    .= ( addressText
+                                            <$> Map.lookup g (hostedWaits hosted)
+                                       )
                                 ]
                                     <> groupFields (chainGroup chain)
                                     <> saidField said
@@ -763,13 +783,15 @@ handleGetCopy access kels g req respond =
                 responseLBS status200 jsonHeaders $
                     Encoding.encodingToLazyByteString (encodeCopy copy)
 
-{- | Start a group from its copy, sent by anybody: 200 with its id when its
+{- | Take a group from its copy, sent by anybody: 200 with its id when its
 history ends with the move to this server, under the name the request was
 sent to. 421 @wrongServerName@ for a name that is not this server's;
 otherwise the refusal status of 'startRefusalStatus', nothing stored.
 
-A copy that does not end here is never started by asking the server: that
-is a recovery, for whoever runs it.
+A copy that does not end here is taken too and answered 202 with the
+address it @waits@ at: the group is not served until more than half of all
+its admins have said that it comes. Until one of them has, a longer copy
+takes its place.
 -}
 handlePostGroup :: Access -> MemberKels s -> Application
 handlePostGroup access kels req respond = do
@@ -780,11 +802,20 @@ handlePostGroup access kels req respond = do
         Right copy -> case sentTo req of
             Just host | ownName access host -> do
                 r <- startFrom kels (rightToMaybe (address host)) Continue copy
+                waited <-
+                    Map.lookup (copyGroup copy) . hostedWaits
+                        <$> hostedNow kels
                 respond $ case r of
                     Right _ ->
-                        responseLBS status200 jsonHeaders $
-                            encode $
-                                object ["group" .= copyGroup copy]
+                        responseLBS
+                            (maybe status200 (const status202) waited)
+                            jsonHeaders
+                            $ encode
+                            $ object
+                            $ ("group" .= copyGroup copy)
+                                : [ "waits" .= addressText a
+                                  | Just a <- [waited]
+                                  ]
                     Left (CopyRefused refusal) ->
                         refusalResponse
                             (startRefusalStatus refusal)
@@ -803,25 +834,25 @@ handlePostGroup access kels req respond = do
 startRefusalStatus :: StartRefusal -> Status
 startRefusalStatus = \case
     StillServed -> status409
+    SignedToComeHere -> status409
     BadHistory _ -> status422
     NotOfThisGroup _ -> status422
     Diverges _ -> status409
     BadLine _ -> status422
     CopyAhead -> status422
     NotMovedHere _ -> status403
-    MovedToAnotherKey _ -> status403
 
 -- | Stable machine-readable name of the refusal of a copy.
 startRefusalName :: StartRefusal -> Text
 startRefusalName = \case
     StillServed -> "stillServed"
+    SignedToComeHere -> "signedToComeHere"
     BadHistory _ -> "badHistory"
     NotOfThisGroup _ -> "notOfThisGroup"
     Diverges _ -> "diverges"
     BadLine _ -> "badLine"
     CopyAhead -> "copyAhead"
     NotMovedHere _ -> "notMovedHere"
-    MovedToAnotherKey _ -> "movedToAnotherKey"
 
 {- | What the refusal is about: an identity, the reason, or the address the
 history moves the group to, empty when it moves it nowhere.
@@ -829,13 +860,13 @@ history moves the group to, empty when it moves it nowhere.
 startRefusalDetail :: StartRefusal -> Text
 startRefusalDetail = \case
     StillServed -> "the group is served here"
+    SignedToComeHere -> "this group already has signatures to come here"
     BadHistory r -> kelRefusalDetail r
     NotOfThisGroup pfx -> pfx
     Diverges pfx -> pfx
     BadLine why -> T.pack why
     CopyAhead -> "its last action is ahead of the server's clock"
     NotMovedHere to -> maybe "" addressText to
-    MovedToAnotherKey key -> serverKeyText key
 
 -- | The chain of a group, to a current member of it.
 memberOf :: Hosted -> Text -> Text -> Maybe Chain
