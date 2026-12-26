@@ -12,12 +12,36 @@ itself (Lean @Reading@). An action that breaks the application's rules, or
 whose signer saw another state, stays in the history and counts for nothing,
 for everybody alike. The program that has not the version of the rules in
 force stops and says so.
+
+To tell whether a change of key is right, a program makes every copy of it
+again, which is nearly all that a reading costs. It may keep the names of the
+checks that came out right ('readChecked') and give them to the next reading,
+which then makes no copy of those. Signatures, promises, order, the rules and
+the print of the key the reader finds in their own copy are checked as before.
+
+A kept name cannot stand for another check, because 'checkTag' takes in all
+that the check reads: everything the change says, the recipe this program
+makes copies by, the action, its group and the head it goes on from, the
+action that brought the key before, and for every copy the member and the two
+public keys that would be used. The copies are a fixed function of these and
+of the two keys of the group, and each of those two has its print in an action
+named among them. Where one of these differs, the name differs and the copies
+are made again. The action's digest stands for the action because the line of
+actions has been checked before a reading. A change of what the check demands
+needs a new recipe number, or a new label in the name (see "KelGroups.Locked").
+
+Only right checks are named, so a list that is missing, broken or of another
+history costs time and nothing else. A name holds no secret: whoever has the
+history, the server too, can work out the name of a wrong change, and with
+that name in the list a program takes the change for right. So the list is
+kept where the reader's secrets are safe, and never comes from anybody else.
 -}
 module KelGroups.Reading
     ( -- * An application
       Program (..)
 
       -- * Reading
+    , checkTag
     , Reader (..)
     , Reading (..)
     , Held (..)
@@ -60,7 +84,10 @@ import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import KelGroups.App (AppRefusal (..), AppRules (..), Happening)
 import KelGroups.Group
@@ -150,6 +177,8 @@ data Reading s = Reading
     -- ^ Oldest first, with what the application was given
     , lastGood :: Bool
     -- ^ Whether the last change of key was right
+    , readChecked :: Set Text
+    -- ^ The names of the checks of changes of key that came out right
     }
 
 -- | Why a program cannot say what the state is.
@@ -248,6 +277,38 @@ mine Reader{readerId, readerSeeds} a = do
     seed <- Map.lookup copyWith readerSeeds
     bytes64 copyLocked >>= openCopy (placeOf a) readerId seed
 
+{- | The name of one check of a change: of this action, with the change it
+brings, after the key that this one before brought.
+-}
+checkTag
+    :: Map Text MemberKel -> Action -> Maybe Held -> KeyChange -> Text
+checkTag kels a before KeyChange{..} =
+    text64 . checkedName $
+        named recipe
+            <> named keyRecipe
+            <> map
+                TE.encodeUtf8
+                [ actionDigest a
+                , gid a
+                , fromMaybe "" (prev a)
+                , maybe "" heldAt before
+                , keyPrint
+                , maybe "" backAt keyBack
+                , maybe "" backLocked keyBack
+                ]
+            <> concatMap copy keyCopies
+  where
+    named Recipe{recipeName, recipeNumber} =
+        map TE.encodeUtf8 [recipeName, T.pack (show recipeNumber)]
+    copy KeyCopy{copyMember, copyWith, copyLocked} =
+        let Keys who signing quantum = keysFor kels (copyMember, copyWith)
+        in  [ TE.encodeUtf8 who
+            , TE.encodeUtf8 copyWith
+            , TE.encodeUtf8 copyLocked
+            , signing
+            , quantum
+            ]
+
 -- | Lean @brings@: the change is what the recipe makes of this key.
 brings
     :: Map Text MemberKel
@@ -289,22 +350,35 @@ key they find now, the history is judged again from its start (Lean
 @judged@), so one right change puts right whoever was told wrong. Who has
 been out has none until a right one is made for them.
 -}
-trail :: Reader -> Map Text MemberKel -> Chain -> ([Held], Bool)
-trail me kels chain
+trail
+    :: Reader
+    -> Map Text MemberKel
+    -> Set Text
+    -> Chain
+    -> ([Held], Bool, Set Text)
+trail me kels known chain
     | any ((`elem` map actionDigest sinceIn) . heldAt) (take 1 held) =
-        (held, good)
-    | otherwise = ([], False)
+        (held, good, checked)
+    | otherwise = ([], False, checked)
   where
     actions = chainActions chain
     keys = gathered me actions
-    (held, good) = List.foldl' next ([], False) actions
-    next (before, right) a = case keyChange (locking a) of
-        Nothing -> (before, right)
+    (held, good, checked) =
+        List.foldl' next ([], False, Set.empty) actions
+    next (before, right, names) a = case keyChange (locking a) of
+        Nothing -> (before, right, names)
         Just c -> case Map.lookup (actionDigest a) keys of
             Just k
-                | brings kels a (listToMaybe before) c k ->
-                    (Held (actionDigest a) k : before, True)
-            _ -> (before, False)
+                | name `Set.member` known
+                    || brings kels a prior c k ->
+                    ( Held (actionDigest a) k : before
+                    , True
+                    , Set.insert name names
+                    )
+              where
+                prior = listToMaybe before
+                name = checkTag kels a prior c
+            _ -> (before, False, names)
     sinceIn = takeWhile (maybe True toMe . keyChange . locking) (reverse actions)
     toMe c = any ((== readerId me) . copyMember) (keyCopies c)
 
@@ -313,15 +387,17 @@ trail me kels chain
 -- ----------------------------------------------------------
 
 {- | The group and the state of a chain, as this member reads them, who has
-the KELs of everybody who is or was in it.
+the KELs of everybody who is or was in it, and what they kept from earlier
+readings, or nothing.
 -}
 readChain
     :: Program s
     -> Reader
     -> Map Text MemberKel
+    -> Set Text
     -> Chain
     -> Either Stopped (Reading s)
-readChain program me kels chain = do
+readChain program me kels known chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
     (group, state, shown) <-
         foldM (one keys) (emptyGroup, start program, []) actions
@@ -332,10 +408,11 @@ readChain program me kels chain = do
             , readKeys = now
             , readShown = reverse shown
             , lastGood = good
+            , readChecked = checked
             }
   where
     actions = chainActions chain
-    (now, good) = trail me kels chain
+    (now, good, checked) = trail me kels known chain
     allKeys held
         | isNothing (chainLocked chain) = Just Map.empty
         | null held = Nothing
