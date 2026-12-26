@@ -24,7 +24,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import GroupFixtures (actWith)
+import GroupFixtures (actWith, testKey)
 import KelGroups.Address (address)
 import KelGroups.App
 import KelGroups.Group hiding (Chain, head)
@@ -115,7 +115,7 @@ cast = do
             { anna = chPrefix a
             , bruno = chPrefix b
             , carla = chPrefix c
-            , world = ok (signs (chPrefix a) (Genesis settings) first w1)
+            , world = ok (signs (chPrefix a) (Genesis settings testKey) first w1)
             }
 
 keyOf :: Chain -> Text
@@ -188,10 +188,10 @@ signs
     :: Text -> Payload -> Locking -> World -> Either GroupRefusal World
 signs who pl locking w@World{server, people, clock} = do
     let place = case (pl, Map.lookupMin (hostedChains server)) of
-            (Genesis _, _) -> Nothing
+            (Genesis{}, _) -> Nothing
             (_, found') -> second Group.head <$> found'
         (se, c) = actWith [actionAnchor clock place pl locking] (people Map.! who)
-    Admitted{admittedState} <- admit clock server se
+    Admitted{admittedState} <- admit testKey clock server se
     pure
         w
             { server = admittedState
@@ -453,7 +453,7 @@ spec = describe "a group that has a key" $ do
             there = ok (address "gas.example.org")
             -- Bruno, an admin, is silent by then
             waiting =
-                (vote (MoveTo there) two{clock = 6000}){clock = 7000}
+                (vote (MoveTo there testKey) two{clock = 6000}){clock = 7000}
             two = vote (Grant bruno) . does anna (Add bruno) $ world
             recorded = place . Group.chainGroup . chainOf
         recorded (does anna Present waiting) `shouldBe` Nothing

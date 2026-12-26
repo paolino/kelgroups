@@ -55,6 +55,8 @@ module KelGroups.Client.Kel
   , anchorText
   , eventText
   , interaction
+  , canonical
+  , signaturesMeet
   ) where
 
 import Prelude

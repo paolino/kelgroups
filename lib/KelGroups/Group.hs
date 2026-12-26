@@ -22,7 +22,7 @@ judged ('step'). Every change is reported, in order, as a
 
 The anchor is a JSON object with exactly these keys:
 
-> {"time": <seconds>, "payload": {"t": "genesis", "config": <config>}}
+> {"time": <seconds>, "payload": {"t": "genesis", "config": <config>, "server": <key>}}
 > {"time": .., "group": <id>, "prev": <digest>, "payload": <payload>}
 
 a @\<config\>@ is
@@ -39,8 +39,14 @@ is one of
 > {"t": "present"}
 > {"t": "app", "data": <any>}
 
-where a mutation is @{"t": "remove" | "grant" | "revoke" | "elect",
-"member": \<prefix\>}@ or @{"t": "configure", "config": \<config\>}@.
+where a mutation is one of
+
+> {"t": "remove" | "grant" | "revoke" | "elect", "member": <prefix>}
+> {"t": "configure", "config": <config>}
+> {"t": "move", "to": <address>, "key": <key>}
+> {"t": "accept", "key": <key>}
+
+and a @\<key\>@ is that of the server ("KelGroups.ServerKey").
 A genesis names no group: its group id is its signer's identifier, whose
 inception says that it founds one. The signer is the sole member and admin.
 -}
@@ -172,6 +178,12 @@ import KelGroups.Kel
     )
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (exactKeys)
+import KelGroups.ServerKey
+    ( ServerKey
+    , noServerKey
+    , serverKey
+    , serverKeyText
+    )
 import KelGroups.Vote.Types (Threshold)
 import Keri.Event
     ( Event (..)
@@ -264,14 +276,16 @@ data Mutation
       Configure Config
     | -- | Members make one of them an admin while none is present
       Elect Text
-    | -- | Move the group to the server at this address
-      MoveTo Address
+    | -- | Move the group to the server at this address, that signs with this key
+      MoveTo Address ServerKey
+    | -- | From now on this is the key of the server
+      Accept ServerKey
     deriving stock (Show, Eq)
 
 -- | Lean @Payload@.
 data Payload
-    = -- | Create a group with these parameters
-      Genesis Config
+    = -- | Create a group with these parameters, on the server with this key
+      Genesis Config ServerKey
     | -- | Make an identity a member
       Add Text
     | -- | Open a proposal; its id is this action's digest
@@ -386,7 +400,7 @@ parseAnchor founder = withObject "group anchor" $ \o -> do
         carried =
             ["key" | isJust keyChange] <> ["locked" | isJust content]
     case pl of
-        Genesis _ -> do
+        Genesis{} -> do
             exactKeys "genesis anchor" (["payload", "time"] <> carried) o
             pure (founder, pl, Nothing, t, locking)
         _ -> do
@@ -485,8 +499,10 @@ parsePayload = withObject "payload" $ \o -> do
     t <- o .: "t"
     case t :: Text of
         "genesis" -> do
-            exactKeys "genesis payload" ["t", "config"] o
-            Genesis <$> (o .: "config" >>= parseConfig)
+            exactKeys "genesis payload" ["t", "config", "server"] o
+            Genesis
+                <$> (o .: "config" >>= parseConfig)
+                <*> (o .: "server" >>= parseKey)
         "add" -> do
             exactKeys "add payload" ["t", "member"] o
             Add <$> o .: "member"
@@ -518,10 +534,18 @@ parseMutation = withObject "mutation" $ \o -> do
             exactKeys "mutation" ["t", "config"] o
             Configure <$> (o .: "config" >>= parseConfig)
         "move" -> do
-            exactKeys "mutation" ["t", "to"] o
+            exactKeys "mutation" ["t", "to", "key"] o
             to <- o .: "to"
-            either (fail . T.unpack . ("to: " <>)) (pure . MoveTo) (address to)
+            MoveTo
+                <$> either (fail . T.unpack . ("to: " <>)) pure (address to)
+                <*> (o .: "key" >>= parseKey)
+        "accept" -> do
+            exactKeys "mutation" ["t", "key"] o
+            Accept <$> (o .: "key" >>= parseKey)
         other -> fail ("unknown mutation " <> show other)
+
+parseKey :: Text -> Parser ServerKey
+parseKey = either (fail . T.unpack) pure . serverKey
 
 parseConfig :: Value -> Parser Config
 parseConfig = withObject "config" $ \o -> do
@@ -553,7 +577,8 @@ parseConfig = withObject "config" $ \o -> do
 -- | The wire form of a payload, the inverse of the parser.
 encodePayload :: Payload -> Value
 encodePayload = \case
-    Genesis c -> tagged "genesis" ["config" .= config' c]
+    Genesis c k ->
+        tagged "genesis" ["config" .= config' c, "server" .= serverKeyText k]
     Add x -> tagged "add" ["member" .= x]
     Propose m -> tagged "propose" ["mutation" .= mutation' m]
     Approve i -> tagged "approve" ["proposal" .= i]
@@ -568,7 +593,9 @@ encodePayload = \case
         Revoke x -> tagged "revoke" ["member" .= x]
         Elect x -> tagged "elect" ["member" .= x]
         Configure c -> tagged "configure" ["config" .= config' c]
-        MoveTo a -> tagged "move" ["to" .= addressText a]
+        MoveTo a k ->
+            tagged "move" ["to" .= addressText a, "key" .= serverKeyText k]
+        Accept k -> tagged "accept" ["key" .= serverKeyText k]
     config' Config{silence, wait, threshold, rulesVersion} =
         object $
             [ "silence" .= silence
@@ -629,6 +656,8 @@ data Group = Group
     -- ^ Open proposals, oldest first
     , lastTime :: Integer
     -- ^ Time of the last recorded action
+    , acceptedKey :: ServerKey
+    -- ^ The key the group takes its server's answers with
     , place :: Maybe Address
     -- ^ Where the admins last moved the group
     }
@@ -647,6 +676,7 @@ emptyGroup =
         , proposals = []
         , lastTime = 0
         , place = Nothing
+        , acceptedKey = noServerKey
         }
 
 groupMembers, groupAdmins :: Group -> [Text]
@@ -816,7 +846,8 @@ applyMutation t m g = case m of
                     }
             }
     Configure c -> g{config = c}
-    MoveTo a -> g{place = Just a}
+    MoveTo a k -> g{place = Just a, acceptedKey = k}
+    Accept k -> g{acceptedKey = k}
     Elect x -> promote x
   where
     promote x =
@@ -828,7 +859,8 @@ mutationChange = \case
     Grant x -> Granted x
     Revoke x -> Revoked x
     Configure _ -> Configured
-    MoveTo _ -> Configured
+    MoveTo _ _ -> Configured
+    Accept _ -> Configured
     Elect x -> Granted x
 
 {- | Whether the change makes sense on the group: checked when it is
@@ -842,7 +874,8 @@ validAt g m = do
         Revoke x ->
             unless (x `elem` groupAdmins g) $ Left TargetNotAdmin
         Configure c -> when (rulesVersion c < rulesVersion (config g)) $ Left OlderRules
-        MoveTo a -> when (place g == Just a) $ Left AlreadyThere
+        MoveTo a _ -> when (place g == Just a) $ Left AlreadyThere
+        Accept k -> when (acceptedKey g == k) $ Left AlreadyAccepted
         Elect x -> do
             member x
             notAdmin x
@@ -1039,8 +1072,12 @@ data Stepped = Stepped
 
 direct :: Move -> Group -> Group
 direct Move{moveId, mover, moveTime, moved} g = case moved of
-    Genesis c ->
-        g{groupRoster = Roster [mover] [mover], config = c}
+    Genesis c k ->
+        g
+            { groupRoster = Roster [mover] [mover]
+            , config = c
+            , acceptedKey = k
+            }
     Add x ->
         see
             x
@@ -1069,7 +1106,7 @@ direct Move{moveId, mover, moveTime, moved} g = case moved of
 
 directChange :: Move -> Maybe Change
 directChange m = case moved m of
-    Genesis _ -> Just (Added (mover m))
+    Genesis{} -> Just (Added (mover m))
     Add x -> Just (Added x)
     Leave -> Just (Removed (mover m))
     _ -> Nothing
@@ -1101,7 +1138,7 @@ step skew g m@Move{mover, moveTime} =
         , stepView = viewOf g1
         , stepThreshold = thresholdOf (ruleOf (config g1))
         , stepRules = case moved m of
-            Genesis c -> rulesVersion c
+            Genesis c _ -> rulesVersion c
             _ -> rulesVersion (config g1)
         , caused = own <> after
         }
@@ -1145,7 +1182,7 @@ membershipOk
     -> Move
     -> Either GroupRefusal ()
 membershipOk skew ours g m@Move{mover, moved} = case moved of
-    Genesis c ->
+    Genesis c _ ->
         unless (configValid skew c) $ Left InvalidConfig
     Add x -> do
         byAdmin
@@ -1340,6 +1377,10 @@ data GroupRefusal
       CandidateSilent
     | -- | A move to the address the group was last moved to
       AlreadyThere
+    | -- | The key the group has accepted already
+      AlreadyAccepted
+    | -- | A genesis with the key of another server
+      KeyOfAnotherServer
     | -- | An older version of the application's rules
       OlderRules
     | -- | Something locked, or a key, in a group that has no key
@@ -1362,16 +1403,18 @@ data GroupRefusal
       ApplicationRefused AppRefusal
     deriving stock (Show, Eq)
 
-{- | Lean @admit@ at the server's clock @now@: the action appended to
+{- | Lean @admit@ at the clock @now@ of the server with this key: the action
+appended to
 its signer's KEL and its group's chain, or the first refusal. The
 application's judgement of its own data is not made here.
 -}
 admit
-    :: Integer
+    :: ServerKey
+    -> Integer
     -> Hosted
     -> SignedEvent
     -> Either GroupRefusal Admitted
-admit now Hosted{hostedKels, hostedChains, hostedSince} se = do
+admit key now Hosted{hostedKels, hostedChains, hostedSince} se = do
     a <- decodeAction se
     kel <-
         maybe (Left (KelRefused Unhosted)) Right $
@@ -1380,7 +1423,7 @@ admit now Hosted{hostedKels, hostedChains, hostedSince} se = do
     (chain, stepped) <-
         extend
             (`Map.lookup` hostedKels)
-            (Just (Server now (Map.lookup (gid a) hostedSince)))
+            (Just (Server now (Map.lookup (gid a) hostedSince) key))
             (Map.lookup (gid a) hostedChains)
             a
     pure
@@ -1422,7 +1465,7 @@ groupOk skew ours clock g m@Move{mover, moveTime, moved} = do
 
 isGenesis :: Payload -> Bool
 isGenesis = \case
-    Genesis _ -> True
+    Genesis{} -> True
     _ -> False
 
 -- | What the rules ask of the server an action reaches.
@@ -1430,6 +1473,7 @@ data Server = Server
     { serverClock :: Integer
     , serverSince :: Maybe Address
     -- ^ 'hostedSince' of the action's group
+    , serverSigns :: ServerKey
     }
 
 {- | Where the group is now, when that is no longer the server that was
@@ -1505,7 +1549,8 @@ holdersOf kels = traverse one . Set.toAscList . Set.fromList
         kel <- Map.lookup x kels
         (x,) <$> listToMaybe (fst (currentKeys kel))
 
-{- | A genesis of an unused id by an identity made to found it, or an
+{- | A genesis of an unused id by an identity made to found it, at a server
+with the key of this one, or an
 existing group whose head is
 @prev@ and whose settled members include the signer; then 'groupOk'. At a
 server, the group must also be 'stillHere'.
@@ -1517,12 +1562,13 @@ extend
     -> Action
     -> Either GroupRefusal (Chain, Stepped)
 extend people server mchain a = case (payload a, mchain) of
-    (Genesis _, Nothing) -> do
+    (Genesis _ k, Nothing) -> do
         unless (home (signer a) == Just (gid a)) $ Left NotAFounder
+        unless (all ((== k) . serverSigns) server) $ Left KeyOfAnotherServer
         stepped <- check emptyGroup
         made <- keyed ([] <$ keyChange (locking a)) [signer a]
         pure (Chain a Seq.empty (stepGroup stepped) made, stepped)
-    (Genesis _, Just _) -> Left GroupExists
+    (Genesis{}, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
     (_, Just chain@(Chain g rest group before)) -> do
         let (settled, _) = advance (time a) group

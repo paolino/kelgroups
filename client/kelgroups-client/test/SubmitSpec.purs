@@ -67,7 +67,7 @@ admission s = do
     Just kel -> pure kel
     Nothing -> throwError (error "no own history")
   pure $ Admitted
-    { group: (viewRecord s.view).group, head, prefix: s.signer.prefix, sn: kelSn own + 1 }
+    { group: (viewRecord s.view).group, head, prefix: s.signer.prefix, sn: kelSn own + 1, said: Nothing }
 
 -- | The action reaches the server, and this comes back instead of its
 -- | answer.
@@ -156,11 +156,11 @@ checks =
       , effectful "not taken: the refusal stands, with its reason" do
           s <- setUp
           r <- act clock (never { status: 403, body: refusalBody "notAMember" } s.tr) s.signer s.view Leave
-          pure [ Tuple "refused" (r === Right (Refused { status: 403, error: "notAMember" })) ]
+          pure [ Tuple "refused" (r === Right (Refused { status: 403, error: "notAMember", said: Nothing })) ]
       , effectful "not taken: a gateway's error stands" do
           s <- setUp
           r <- act clock (never { status: 502, body: "" } s.tr) s.signer s.view Leave
-          pure [ Tuple "refused" (r === Right (Refused { status: 502, error: "" })) ]
+          pure [ Tuple "refused" (r === Right (Refused { status: 502, error: "", said: Nothing })) ]
       , effectful "not taken: no answer at all" do
           s <- setUp
           let down = s.tr { postAction = \_ -> throwError (error "no network") }

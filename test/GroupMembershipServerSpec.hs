@@ -64,7 +64,7 @@ import MemberKelStoreSpec qualified as MKS
 import Network.HTTP.Client qualified as HC
 import Network.Wai (Application)
 import Network.Wai.Handler.Warp qualified as Warp
-import ServerFixtures (storedKel, testAccess)
+import ServerFixtures (storedKel, testAccess, withoutSaid)
 import Test.Hspec (Spec, describe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
@@ -125,7 +125,7 @@ admittedBody g se =
         ]
 
 admitted :: Text -> SignedEvent -> (Int, Value) -> Property
-admitted g se r = r === (200, admittedBody g se)
+admitted g se r = fmap withoutSaid r === (200, admittedBody g se)
 
 -- | The KEL of a prefix as GET /kel returns it.
 kelOf :: Srv -> Text -> IO (Int, Either String [SignedEvent])

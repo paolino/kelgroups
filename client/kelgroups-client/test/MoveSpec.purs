@@ -24,20 +24,20 @@ import KelGroups.Client.Kel (SyncRefusal(..), encodeSignedEvent, validateKel)
 import KelGroups.Client.Sync (Transport, sync)
 import Test.Check (check, effectful, examples, property)
 import Test.FakeServer (fakeTransport, newFake)
-import Test.Fixtures (approveP, proposeP)
+import Test.Fixtures (approveP, otherKey, proposeP, testKey)
 import Test.GroupSpec (matches)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen, chooseInt, randomSampleOne)
 import Test.World (Intent(..), Team, World, act, genRun, genTeam, kels, sign)
 
-moveTo :: String -> Json
-moveTo a = proposeP (fromObject (Object.fromFoldable [ Tuple "t" (fromString "move"), Tuple "to" (fromString a) ]))
+moveTo :: String -> String -> Json
+moveTo k a = proposeP (fromObject (Object.fromFoldable [ Tuple "key" (fromString k), Tuple "t" (fromString "move"), Tuple "to" (fromString a) ]))
 
 -- | The team after its only admin moved it to this address.
-movedBy :: String -> Team -> World
-movedBy a t = sign w.head t.a (approveP w.head) w
+movedBy :: String -> String -> Team -> World
+movedBy k a t = sign w.head t.a (approveP w.head) w
   where
-  w = sign t.world.head t.a (moveTo a) t.world
+  w = sign t.world.head t.a (moveTo k a) t.world
 
 replayed :: World -> Either SyncRefusal GroupView
 replayed w = do
@@ -76,17 +76,17 @@ checks =
   , check "move/vote" "the group is where the admins moved it, and only once decided"
       [ property "moved" 10 do
           t <- genTeam
-          let proposed = sign t.world.head t.a (moveTo there) t.world
+          let proposed = sign t.world.head t.a (moveTo otherKey there) t.world
           pure $ all
             [ placeOf (replayed proposed) === Right Nothing
-            , placeOf (replayed (movedBy there t)) === Right (Just there)
+            , placeOf (replayed (movedBy otherKey there t)) === Right (Just there)
             ]
       , property "refused" 10 do
           t <- genTeam
           let
-            moved = movedBy there t
-            again = sign moved.head t.a (moveTo there) moved
-            spelled = sign t.world.head t.a (moveTo "Example.org") t.world
+            moved = movedBy otherKey there t
+            again = sign moved.head t.a (moveTo otherKey there) moved
+            spelled = sign t.world.head t.a (moveTo otherKey "Example.org") t.world
           pure $ all
             [ refusedFor "alreadyThere" (replayed again)
             , if isLeft (replayed spelled) then Success else Failed "an address of another spelling was read"
@@ -95,7 +95,7 @@ checks =
   , check "move/closed" "a server that says the group has left is believed only when the history says it"
       [ property "view" 10 do
           t <- genTeam
-          pure case replayed (movedBy there t), replayed t.world of
+          pure case replayed (movedBy otherKey there t), replayed t.world of
             Right moved, Right still -> all
               [ (closedFor there moved >>= movedToOf) === Just there
               , (closedFor "other.example.org" moved >>= movedToOf) === Nothing
@@ -105,7 +105,7 @@ checks =
             _, _ -> Failed "not replayed"
       , effectful "sync" do
           t <- liftEffect (randomSampleOne genTeam)
-          let w = movedBy there t
+          let w = movedBy otherKey there t
           served <- fakeTransport <$> liftEffect (newFake w.group w.head (kels w))
           before <- fakeTransport <$> liftEffect (newFake t.world.group t.world.head (kels t.world))
           silent <- sync served w.group Nothing

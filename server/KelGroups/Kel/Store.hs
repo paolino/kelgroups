@@ -10,7 +10,8 @@ The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
 store opens and closes itself; it creates only that table and
 neither reads nor drops any other table the file holds, but
-@group_since@, @waiting_since@ and @removed_history@: prefix, sequence
+@group_since@, @waiting_since@, @removed_history@, @server_key@ and
+@last_answer@: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
 rows of those KELs; the group chains, their groups and the state of
@@ -52,9 +53,12 @@ module KelGroups.Kel.Store
     , submitMemberEvent
     , lookupMemberKel
     , admitAction
+    , deliverAction
     , startFrom
     , StoreRefusal (..)
+    , ownKey
     , hostedNow
+    , sayNow
     , lookupChain
     , lookupGroup
     , lookupIndexed
@@ -70,12 +74,13 @@ import Control.Concurrent.STM
     , writeTVar
     )
 import Control.Exception (bracketOnError, uninterruptibleMask_)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (forM, forM_, guard, unless, when)
 import Data.Aeson (eitherDecodeStrict)
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Function (on)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (groupBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -115,12 +120,15 @@ import KelGroups.Group
     , Hosted (..)
     , Payload (..)
     , Roster (..)
+    , actionDigest
     , admit
     , advance
+    , chainActions
     , chainGroup
     , chainPeople
     , decodeAction
     , groupIndex
+    , head
     , movedAway
     , rebuildChains
     , retried
@@ -135,12 +143,23 @@ import KelGroups.Kel
     , replayKel
     , rotate
     )
+import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec
     ( decodeEvent
     , decodeSignatures
     , encodeSignatures
     )
 import KelGroups.Replay (applyStep, replayChain)
+import KelGroups.Said (Answer (..), Said, say)
+import KelGroups.ServerKey
+    ( ServerKey
+    , ServerSigner
+    , newSigner
+    , signerFrom
+    , signerKey
+    , signerSeed
+    )
+import Keri.Crypto.SAID (verifySaid)
 import Keri.Event
     ( Event (..)
     , eventDigest
@@ -150,6 +169,7 @@ import Keri.Event
     )
 import Keri.Event.Serialize (serializeEvent)
 import Keri.Kel (SignedEvent (..))
+import Prelude hiding (head)
 
 {- | The hosted member KELs, the group chains derived from them and the
 application state of each group.
@@ -162,6 +182,13 @@ data MemberKels s = MemberKels
     , mksRules :: AppRules s
     , mksClock :: IO Integer
     -- ^ The current time in seconds
+    , mksSigner :: ServerSigner
+    -- ^ What it signs its answers with
+    , mksSaidAt :: IORef Integer
+    {- ^ The time of the latest answer, also from before a restart: one after
+    it never has an earlier time, whatever the clock does. Used under the
+    lock
+    -}
     , mksState :: TVar (Hosted, Map Text s)
     -- ^ KELs, chains and application states, as committed
     }
@@ -178,7 +205,7 @@ its genesis, or the application refuses one of them.
 -}
 openMemberKels
     :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
-openMemberKels = openMemberKelsWith publicWaiting
+openMemberKels = openMemberKelsWith newSigner publicWaiting
 
 -- | What is kept of identities that are in no group.
 data Waiting = Waiting
@@ -208,14 +235,17 @@ publicWaiting =
         , waitingAfterRemoval = 100
         }
 
--- | The same, with other limits.
+{- | The same, with other limits, and with what gives the server its key when
+the file holds none.
+-}
 openMemberKelsWith
-    :: Waiting
+    :: IO ServerSigner
+    -> Waiting
     -> AppRules s
     -> IO Integer
     -> FilePath
     -> IO (MemberKels s)
-openMemberKelsWith waiting rules clock path =
+openMemberKelsWith firstKey waiting rules clock path =
     bracketOnError (open path) close $ \conn -> do
         -- Somebody may be reading the file while it is served, as who
         -- copies it: a write waits for them instead of failing
@@ -248,6 +278,19 @@ openMemberKelsWith waiting rules clock path =
             \( prefix TEXT PRIMARY KEY \
             \, time INTEGER NOT NULL \
             \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS server_key \
+            \( one INTEGER PRIMARY KEY CHECK (one = 1) \
+            \, seed BLOB NOT NULL \
+            \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS last_answer \
+            \( one INTEGER PRIMARY KEY CHECK (one = 1) \
+            \, time INTEGER NOT NULL \
+            \)"
+        signer <- keptSigner conn firstKey
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
         rows <-
@@ -286,6 +329,8 @@ openMemberKelsWith waiting rules clock path =
                 forM_ (Map.keys unknown) (arrived conn now)
         lock <- newMVar ()
         var <- newTVarIO state
+        answered <- query_ conn "SELECT time FROM last_answer"
+        said <- newIORef (maybe 0 fromOnly (listToMaybe answered))
         pure
             MemberKels
                 { mksConn = conn
@@ -293,8 +338,28 @@ openMemberKelsWith waiting rules clock path =
                 , mksWaiting = waiting
                 , mksRules = rules
                 , mksClock = clock
+                , mksSigner = signer
+                , mksSaidAt = said
                 , mksState = var
                 }
+
+-- | The server's key as the file holds it, or a first one, kept there.
+keptSigner :: Connection -> IO ServerSigner -> IO ServerSigner
+keptSigner conn firstKey = do
+    kept <- query_ conn "SELECT seed FROM server_key"
+    case kept of
+        Only seed : _ ->
+            either
+                (fail . ("member KEL store: the server's key: " <>))
+                pure
+                (signerFrom seed)
+        [] -> do
+            signer <- firstKey
+            execute
+                conn
+                "INSERT INTO server_key (one, seed) VALUES (1, ?)"
+                (Only (signerSeed signer))
+            pure signer
 
 -- | A row of @group_since@; its group must be here.
 cameFrom
@@ -496,21 +561,52 @@ admitAction
     :: MemberKels s
     -> SignedEvent
     -> IO (Either GroupRefusal Admission)
-admitAction
+admitAction kels se = fst <$> deliverAction kels se
+
+{- | 'admitAction' with what the server says of it, signed (Lean
+@Server.answer@): the group as it is with the action, or that it refuses it
+and on which histories. It says nothing of what is no action of its signer:
+an event that does not hold together, or that no current key of theirs
+signed.
+-}
+deliverAction
+    :: MemberKels s
+    -> SignedEvent
+    -> IO (Either GroupRefusal Admission, Maybe Said)
+deliverAction
     kels@MemberKels{mksLock, mksRules, mksClock, mksState}
     se =
         withMVar mksLock $ \() -> do
             (hosted, apps) <- readTVarIO mksState
             case retried hosted se of
-                Just answered -> pure (Right answered)
+                Just answered ->
+                    (Right answered,)
+                        <$> if inGroup hosted answered
+                            then do
+                                now <- mksClock
+                                sayLast kels now hosted (admittedGroup answered)
+                            else pure Nothing
                 Nothing -> do
+                    -- the time it is judged at is the time of the answer
                     now <- mksClock
                     case judged hosted apps now of
-                        Left r -> pure (Left r)
+                        Left r -> (Left r,) <$> sayRefused kels now hosted se
                         Right (state, answered) -> do
                             commitWith addedAgain kels se state
-                            pure (Right answered)
+                            said <-
+                                sayLast kels now (fst state) (admittedGroup answered)
+                            pure (Right answered, said)
       where
+        -- Who has left learns nothing of the group by sending an old action
+        inGroup hosted answered =
+            maybe
+                False
+                ( elem (admittedPrefix answered)
+                    . members
+                    . groupRoster
+                    . chainGroup
+                )
+                (Map.lookup (admittedGroup answered) (hostedChains hosted))
         -- Who is added again adds to their history as any member does
         addedAgain conn =
             forM_ (decodeAction se) $ \a ->
@@ -524,7 +620,7 @@ admitAction
                 , admittedMove
                 , admittedStep
                 } <-
-                admit now hosted se
+                admit (ownKey kels) now hosted se
             let g = admittedGroup admission
                 before =
                     Map.findWithDefault (appStart mksRules) g apps
@@ -546,7 +642,7 @@ startFrom
     -> How
     -> Copy
     -> IO (Either StoreRefusal Group)
-startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how copy =
+startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how copy =
     withMVar mksLock $ \() -> do
         (hosted, apps) <- readTVarIO mksState
         now <- mksClock
@@ -575,7 +671,9 @@ startFrom MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how co
   where
     g = copyGroup copy
     started now hosted = do
-        s <- first CopyRefused (startGroup now here how hosted copy)
+        s <-
+            first CopyRefused $
+                startGroup (ownKey kels) now here how hosted copy
         app <-
             first (uncurry AppRefusedCopy) $
                 snd <$> replayChain mksRules (startedChain s)
@@ -593,6 +691,68 @@ to decide and answer a read from.
 -}
 hostedNow :: MemberKels s -> IO Hosted
 hostedNow MemberKels{mksState} = fst <$> readTVarIO mksState
+
+-- | The key this server signs its answers with.
+ownKey :: MemberKels s -> ServerKey
+ownKey = signerKey . mksSigner
+
+{- | The state as committed now, and what the server says of a group in it,
+signed: nothing for one that is not here. Under the lock, so that no answer
+has a time at which the group already had more.
+-}
+sayNow :: MemberKels s -> Text -> IO (Hosted, Maybe Said)
+sayNow kels@MemberKels{mksLock, mksClock, mksState} g =
+    withMVar mksLock $ \() -> do
+        hosted <- fst <$> readTVarIO mksState
+        now <- mksClock
+        (hosted,) <$> sayLast kels now hosted g
+
+-- | Lean @Server.tells@. Called under the lock.
+sayLast
+    :: MemberKels s -> Integer -> Hosted -> Text -> IO (Maybe Said)
+sayLast kels now Hosted{hostedChains} g =
+    forM (Map.lookup g hostedChains) $ \chain ->
+        saying kels now $
+            Last g (length (chainActions chain)) (head chain)
+
+{- | That an action is refused. The last action of the group is told only to
+who is in it. Called under the lock.
+-}
+sayRefused
+    :: MemberKels s -> Integer -> Hosted -> SignedEvent -> IO (Maybe Said)
+sayRefused kels now Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
+    forM theirs $ \(a, kel) -> do
+        let told = do
+                chain <- Map.lookup (gid a) hostedChains
+                guard (signer a `elem` members (groupRoster (chainGroup chain)))
+                pure (head chain)
+        saying kels now $ Refused (actionDigest a) told (Kel.tip kel)
+  where
+    theirs = do
+        a <- either (const Nothing) Just (decodeAction se)
+        kel <- Map.lookup (signer a) hostedKels
+        guard (verifySaid event)
+        guard $
+            any
+                (Kel.signedByCurrentKey kel (serializeEvent event) . snd)
+                (signatures se)
+        pure (a, kel)
+
+{- | Sign an answer decided at a time. When the clock was put back since the
+latest answer it has the time of that one, which is kept in the file before
+the answer is given: an honest server is never caught between two answers.
+Called under the lock.
+-}
+saying :: MemberKels s -> Integer -> (Integer -> Answer) -> IO Said
+saying MemberKels{mksConn, mksSigner, mksSaidAt} now answer = do
+    latest <- readIORef mksSaidAt
+    when (now > latest) $ do
+        execute
+            mksConn
+            "INSERT OR REPLACE INTO last_answer (one, time) VALUES (1, ?)"
+            (Only now)
+        writeIORef mksSaidAt now
+    pure (say mksSigner (answer (max now latest)))
 
 -- | The hosted KEL of a prefix.
 lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)

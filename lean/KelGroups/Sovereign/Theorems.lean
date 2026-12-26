@@ -269,7 +269,7 @@ theorem member_gained_only_by_add (s : State) (op : Op) (g : GroupId) (x : Ident
     (hx' : x ∈ (roster C skew ((step C skew judge s op).chain g)).members) :
     ∃ now a, op = .admit now a ∧ a.gid = g ∧
       (a.payload = .add x ∨
-        ((∃ c, a.payload = .genesis c) ∧ a.signer = x)) := by
+        ((∃ c k, a.payload = .genesis c k) ∧ a.signer = x)) := by
   cases op with
   | host e =>
     exfalso; apply hx

@@ -48,6 +48,7 @@ import GroupFixtures
     , genesisOf
     , groupOf
     , memberPayload
+    , openTestKels
     , testTime
     )
 import KelGroups.App (noApp)
@@ -59,7 +60,6 @@ import KelGroups.Kel.Store
     , closeMemberKels
     , lookupChain
     , lookupMemberKel
-    , openMemberKels
     , submitMemberEvent
     )
 import Keri.Event (eventDigest)
@@ -238,7 +238,7 @@ killedAt point path r = do
                 now <- readIORef armed
                 when (now && point == BeforeDeciding) stop
                 pure testTime
-        kels <- openMemberKels noApp clock path
+        kels <- openTestKels noApp clock path
         writeIORef armed True
         answer <- admitAction kels (action r)
         when (point == BeforeTheAnswer && isStored answer) stop
@@ -281,7 +281,7 @@ spec = describe "INV-39-ATOMIC/store: an admission that is stopped" $ do
                         now <- readIORef armed
                         when now $ putMVar there () >> takeMVar never
                         pure testTime
-                kels <- openMemberKels noApp clock path
+                kels <- openTestKels noApp clock path
                 flip finally (closeMemberKels kels) $ do
                     writeIORef armed True
                     done <- newEmptyMVar
@@ -304,7 +304,7 @@ spec = describe "INV-39-ATOMIC/store: an admission that is stopped" $ do
                 r <- ready path
                 holdAt path "AFTER INSERT ON member_kel_events" (Just 3)
                 size <- getFileSize path
-                kels <- openMemberKels noApp (pure testTime) path
+                kels <- openTestKels noApp (pure testTime) path
                 flip finally (closeMemberKels kels) $ do
                     done <- newEmptyMVar
                     tid <- forkFinally (admitAction kels (action r)) (putMVar done)

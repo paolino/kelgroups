@@ -38,6 +38,7 @@ import Test.Fixtures
   , incept
   , interact
   , joining
+  , testKey
   , testTime
   )
 import Keri.Crypto.Digest (computeSaid)
@@ -322,13 +323,13 @@ checks =
             ]
       , property "a founding by an identity made for a group" 8 do
           a <- joining elsewhere <$> genKeys <*> genKeys
-          let w = foundAt testTime a []
+          let w = foundAt testKey testTime a []
           pure $ refusedWith (RuleViolation { digest: w.head, class: "notAFounder" })
             (replay w (kels w) w.head)
       , property "notAFounder before the settings are judged" 8 do
           a <- joining elsewhere <$> genKeys <*> genKeys
           let
-            Tuple se a' = interact [ genesisWith (configJ 1.0 1.0) testTime ] a
+            Tuple se a' = interact [ genesisWith (configJ 1.0 1.0) testKey testTime ] a
           pure case validateKel a'.events of
             Left r -> Failed ("KEL refused: " <> show r)
             Right kel ->
@@ -340,7 +341,7 @@ checks =
             Nothing -> pure (Failed "no founder")
             Just a -> do
               let
-                Tuple se a' = interact [ genesisAnchorAt testTime ] a
+                Tuple se a' = interact [ genesisAnchorAt testKey testTime ] a
                 w = t.world { ids = Map.insert t.a a' t.world.ids }
               pure $ refusedWith (NotOnLine { digest: digestOf se }) (replay w (kels w) w.head)
       ]

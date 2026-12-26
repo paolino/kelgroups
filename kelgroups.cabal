@@ -39,8 +39,8 @@ library pure
   hs-source-dirs:  lib
   exposed-modules:
     KelGroups.Address
-    KelGroups.Copy
     KelGroups.App
+    KelGroups.Copy
     KelGroups.Group
     KelGroups.GroupView
     KelGroups.Kel
@@ -49,6 +49,8 @@ library pure
     KelGroups.Reading
     KelGroups.ReadProof
     KelGroups.Replay
+    KelGroups.Said
+    KelGroups.ServerKey
     KelGroups.Vote.Event
     KelGroups.Vote.Fold
     KelGroups.Vote.State
@@ -139,15 +141,16 @@ test-suite invariants
     MoveSpec
     NeverStallsSpec
     ReadAccessServerSpec
+    SaidSpec
     ServerFixtures
     ServerIdentitySpec
     ServerRulesSpec
-    WaitingSpec
     VoteFixtures
     VoteGroupViewSpec
     VotePropertySpec
     VoteReference
     VoteWitnessSpec
+    WaitingSpec
 
   build-depends:
     , aeson           >=2.1  && <2.3

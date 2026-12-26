@@ -24,12 +24,14 @@ import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref as Ref
 import FFI.Fetch as Fetch
-import KelGroups.Client.Api (httpTransport, systemClock)
+import KelGroups.Client.Api (askServerKey, httpTransport, systemClock)
 import KelGroups.Client.Copy (downloadCopy, readCopy, startCopy)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, replayGroup, signAction, viewRecord)
+import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
-import KelGroups.Client.Sync (Submission(..), Transport, act, sync)
+import KelGroups.Client.Said (Answer(..), holds)
+import KelGroups.Client.ServerKey (serverKeyText)
+import KelGroups.Client.Sync (Submission(..), Transport, act, submit, sync, syncHeard)
 import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
@@ -64,12 +66,17 @@ admitted what r =
 serverTeam :: String -> Aff Team
 serverTeam base = do
   now <- liftEffect systemClock
-  t <- liftEffect (randomSampleOne (genTeamAt now))
+  key <- keyOf base
+  t <- liftEffect (randomSampleOne (genTeamAt key now))
   for_ [ t.a, t.b, t.c, t.u ] \p -> case ident p t.world >>= \id -> Array.head id.events of
     Just icp -> postTo base "/kel" icp >>= admitted "inception"
     Nothing -> throwError (error "no inception")
   for_ t.world.log \l -> postTo base "/actions" l.event >>= admitted "setup action"
   pure t
+
+-- | The key the server signs with, as it tells it.
+keyOf :: String -> Aff String
+keyOf base = askServerKey fetchHttp base >>= either' (fail "the server's key") (pure <<< serverKeyText)
 
 -- | A change signed by the scenario, every action of it admitted by the
 -- | server.
@@ -327,11 +334,12 @@ checks base =
             Just kp -> pure { prefix: a.prefix, secretKey: kp.secretKey }
             Nothing -> fail "no key"
           http <- httpTransport <$> liftEffect (newReader base sa)
+          key <- keyOf base
           case Array.head a.events of
             Just icp -> postTo base "/kel" icp >>= admitted "inception"
             Nothing -> fail "no inception"
           let
-            Tuple genesis _ = interactText [ genesisText now beyond ] a
+            Tuple genesis _ = interactText [ genesisText key now beyond ] a
             g = a.prefix
           postTo base "/actions" genesis >>= admitted "genesis"
           v0 <- sync http g Nothing >>= viewOf
@@ -436,7 +444,8 @@ checks base =
           case Array.head a.events of
             Just icp -> postTo base "/kel" icp >>= admitted "inception"
             Nothing -> throwError (error "no inception")
-          let w = foundAt now a []
+          key <- keyOf base
+          let w = foundAt key now a []
           r <- case Array.head w.log of
             Just l -> postTo base "/actions" l.event
             Nothing -> throwError (error "no genesis")
@@ -537,7 +546,8 @@ checks base =
             here = fromMaybe base (stripPrefix (Pattern "http://") base)
             again = W.act t.b (IApp (fromString "after"))
           before <- serverAct base t.b (IApp (fromString "before")) t.world
-          moved <- serverSigned base before (movedBy here t { world = before })
+          key <- keyOf base
+          moved <- serverSigned base before (movedBy key here t { world = before })
           reader <- signer t.b moved >>= liftEffect <<< newReader base
           closed <- case Array.last (again moved).log of
             Just l -> postTo base "/actions" l.event
@@ -553,6 +563,42 @@ checks base =
             , Tuple "started" (started === Right unit)
             , Tuple "the same group" (matches moved served)
             , Tuple "and later files too" (matches after (readCopy later))
+            ]
+      ]
+  , check "said/e2e"
+      "what the server signs of a group holds with the key the group accepts, and a refusal is signed too"
+      [ effectful "an action taken, an action refused, and the group read" do
+          t <- serverTeam base
+          http <- asReader base t.a t.world
+          sa <- signer t.a t.world
+          v0 <- sync http t.world.group Nothing >>= viewOf
+          taken <- act systemClock http sa v0 (App (fromString "one"))
+          heard <- syncHeard http t.world.group (Just v0)
+          -- the same place of the line again, on a view that is behind
+          now <- liftEffect systemClock
+          late <- case signAction sa now v0 (App (fromString "two")) of
+            Right se -> submit http se
+            Left _ -> fail "not signed"
+          let
+            chain = either' [] (chainDigests <<< _.view) heard
+            answerOf s = s >>= holds
+          pure
+            [ Tuple "taken" case taken of
+                Right (Admitted a) -> case answerOf a.said of
+                  Just (Last l) -> Tuple l.group l.last === Tuple t.world.group a.head
+                  _ -> Failed "no signed answer"
+                _ -> Failed "not admitted"
+            , Tuple "read" case heard of
+                Right { view, word: Agreed s } -> case holds s of
+                  Just (Last l) -> l.last === headOf view
+                  _ -> Failed "no signed answer"
+                Right { word } -> Failed (show word)
+                Left r -> Failed (show r)
+            , Tuple "refused" case late of
+                Refused r -> case answerOf r.said of
+                  Just (Refusal a) -> a.head === Array.last chain
+                  _ -> Failed "no signed answer"
+                _ -> Failed "not refused"
             ]
       ]
   ]
