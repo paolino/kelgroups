@@ -10,6 +10,7 @@ import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.Locked
+import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Keeping
 
@@ -227,5 +228,29 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.Reading.counted_was_right' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Reading.counted_was_right
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.one_lock_is_enough' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.one_lock_is_enough
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.holder_opens' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.holder_opens
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.reader_makes_it_again' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.reader_makes_it_again
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.both_broken_opens' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.both_broken_opens
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.curveAlone_falls' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.curveAlone_falls
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.chained_falls' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.chained_falls
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.openCoins_falls' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.openCoins_falls
+
+/-- info: 'KelGroups.Sovereign.TwoLocks.oneSecret_falls' does not depend on any axioms -/
+#guard_msgs in #print axioms TwoLocks.oneSecret_falls
 
 end KelGroups.Sovereign
