@@ -125,6 +125,7 @@ module KelGroups.Group
     , admit
     , retried
     , movedAway
+    , whereItWent
     , chainFrom
     , rebuildChains
     ) where
@@ -1402,6 +1403,10 @@ data Hosted = Hosted
     {- ^ The groups this server does not serve yet, with the address it
     waits for them at
     -}
+    , hostedLeft :: Set Text
+    {- ^ Lean @Server.left@: those of the waited for that had left this
+    server
+    -}
     }
     deriving stock (Show, Eq)
 
@@ -1523,7 +1528,7 @@ admit
     -> Hosted
     -> SignedEvent
     -> Either GroupRefusal Admitted
-admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits} se = do
+admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits, hostedLeft} se = do
     a <- case decodeAction se of
         -- as in a history: what can be checked of it comes first
         Left (KelRefused NewerKind) -> do
@@ -1558,6 +1563,10 @@ admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits} se = do
                         if arrived
                             then Map.delete (gid a) hostedWaits
                             else hostedWaits
+                    , hostedLeft =
+                        if arrived
+                            then Set.delete (gid a) hostedLeft
+                            else hostedLeft
                     }
             , admission = answer a
             , admittedMove = moveOf a
@@ -1610,6 +1619,17 @@ awayFrom :: Maybe Address -> Group -> Maybe Address
 awayFrom since g
     | place g == since = Nothing
     | otherwise = place g
+
+{- | Lean @Server.wentTo@: where the server says a group that left it went,
+as its history has it, also while it waits for the group again.
+-}
+whereItWent :: Hosted -> Text -> Maybe Address
+whereItWent h@Hosted{hostedChains, hostedLeft} g
+    | Set.member g hostedLeft = do
+        chain <- Map.lookup g hostedChains
+        let Group{place} = chainGroup chain
+        place
+    | otherwise = movedAway h g
 
 {- | Where the group is now, when its admins moved it away from this
 server: nothing more of it, nor of the identities made for it, is

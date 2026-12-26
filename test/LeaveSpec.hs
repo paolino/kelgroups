@@ -23,6 +23,7 @@ import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust, isJust)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures
@@ -30,6 +31,7 @@ import GroupFixtures
     , openTestKels
     , otherKey
     , testKey
+    , testSigner
     , testTime
     )
 import KelGroups.Address (Address, address)
@@ -62,6 +64,7 @@ import KelGroups.Group
     , movedAway
     , noLocking
     , presentAdmins
+    , whereItWent
     )
 import KelGroups.Group qualified as Group
 import KelGroups.Kel (replayKel, rotate)
@@ -69,9 +72,12 @@ import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , StoreRefusal (..)
+    , Waiting (..)
     , admitAction
     , closeMemberKels
     , hostedNow
+    , openMemberKelsWith
+    , publicWaiting
     , startFrom
     , submitMemberEvent
     )
@@ -140,7 +146,7 @@ data Cast = Cast
     }
 
 none :: Hosted
-none = Hosted Map.empty Map.empty Map.empty Map.empty
+none = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 hosting :: Chain -> Hosted -> Hosted
 hosting c h = case chEvents c of
@@ -300,6 +306,21 @@ actions :: World -> [Text]
 actions w =
     map Group.actionDigest . chainActions $
         hostedChains (server w) Map.! theGroup w
+
+{- | The five admins vote the group from this server to 'elsewhere': the
+history before the vote, the one with the vote pending, and the server
+once the group has left it.
+-}
+voted :: Cast -> (World, World, World)
+voted c@Cast{..} =
+    let quiet = does 500 bob Present (does 500 alice Present (five c))
+        proposed = does 500 alice (Propose (MoveTo elsewhere testKey)) quiet
+        approved = says 500 (opened proposed) [bob] proposed
+    in  (quiet, approved, does 1200 alice Present approved)
+
+-- | Where the server says the group went.
+went :: World -> Maybe Address
+went w = whereItWent (server w) (theGroup w)
 
 -- | What a change of key does to what a server holds.
 rekey :: Text -> World -> IO World
@@ -537,7 +558,127 @@ spec = describe "Leaving a server that does not help" $ do
             void (gives 9 there busy rekeyed)
                 `shouldBe` Left (Diverges bob)
 
+    describe "a server that the group left" $ do
+        it "takes no copy that lacks what it has recorded, and says where it went" $ do
+            c <- cast
+            let (quiet, approved, gone) = voted c
+            movedAway (server gone) (theGroup gone) `shouldBe` Just elsewhere
+            went gone `shouldBe` Just elsewhere
+            forM_ [quiet, approved] $ \old ->
+                void (gives 2000 there old gone) `shouldBe` Left LacksRecorded
+
+        it "takes all it has recorded, waits, and says both until the group is back" $ do
+            c@Cast{..} <- cast
+            let (quiet, _, gone) = voted c
+                back = ok (gives 2000 there gone gone)
+            waits back `shouldBe` Just there
+            went back `shouldBe` Just elsewhere
+            void (gives 2000 there quiet back) `shouldBe` Left LacksRecorded
+            -- this server signs with its first key
+            let comesBack x = does 2000 x (Come there testKey)
+                two' = comesBack franco (comesBack elena back)
+            went two' `shouldBe` Just elsewhere
+            let returned = comesBack gina two'
+            serves returned `shouldBe` True
+            went returned `shouldBe` Nothing
+
+        it "is not stopped by an identity a stranger hosted for the group" $ do
+            c@Cast{..} <- cast
+            stranger <-
+                generate $ startIn (theGroup founded) <$> genKeySet <*> genKeySet
+            let (_, _, gone) = voted c
+                crowded = gone{server = hosting stranger (server gone)}
+            (waits <$> gives 2000 there gone crowded)
+                `shouldBe` Right (Just there)
+
+        it "takes no copy that lacks a change of key it has recorded" $ do
+            c@Cast{..} <- cast
+            let (_, approved, _) = voted c
+            rekeyed <- rekey bob approved
+            let gone = does 1200 alice Present rekeyed
+                without = does 1200 alice Present approved
+            void (gives 2000 there without gone) `shouldBe` Left LacksRecorded
+            (waits <$> gives 2000 there gone gone) `shouldBe` Right (Just there)
+
+        it "says nothing of the kind where it never had the group" $ do
+            c <- cast
+            let (_, _, gone) = voted c
+                new = waitingWith 2000 gone
+            waits new `shouldBe` Just there
+            went new `shouldBe` Nothing
+
+    describe "a copy that parts from the one waiting" $
+        it "is said to part, not to be broken" $ do
+            c@Cast{..} <- cast
+            let w = two c
+                one = does 9 bob (App "x") w
+                other = does 9 alice (App "y") w
+            (void . gives 9 there other =<< gives 9 there one (fresh otherKey w))
+                `shouldBe` Left (Diverges bob)
+
     describe "a stored server" $ do
+        it "knows after a restart that the group had left it" $ do
+            c@Cast{..} <- cast
+            let w = two c
+                held = ok (gives testTime there w (fresh testKey w))
+                come = Come there testKey
+                one = does testTime alice come held
+                served = does testTime bob come one
+                proposed =
+                    does testTime alice (Propose (MoveTo elsewhere testKey)) served
+                gone = does testTime bob (Approve (opened proposed)) proposed
+                start kels of' =
+                    startFrom kels (Just there) Continue (copied of')
+                signedBy who pl = fst . signed testTime who pl
+            went gone `shouldBe` Just elsewhere
+            withDb $ \path -> do
+                withStore path $ \kels -> do
+                    start kels w >>= (`shouldSatisfy` isRight)
+                    forM_
+                        [ signedBy alice come held
+                        , signedBy bob come one
+                        , signedBy alice (Propose (MoveTo elsewhere testKey)) served
+                        , signedBy bob (Approve (opened proposed)) proposed
+                        ]
+                        $ \se -> admitAction kels se >>= (`shouldSatisfy` isRight)
+                withStore path $ \kels -> do
+                    start kels w
+                        `shouldReturn` Left (CopyRefused LacksRecorded)
+                    start kels gone >>= (`shouldSatisfy` isRight)
+                back <- withStore path hostedNow
+                whereItWent back (theGroup w) `shouldBe` Just elsewhere
+                Map.elems (hostedWaits back) `shouldBe` [there]
+                withStore path $ \kels -> do
+                    hostedNow kels `shouldReturn` back
+                    start kels w
+                        `shouldReturn` Left (CopyRefused LacksRecorded)
+
+        it "counts nobody as removed by the clock while it waits" $ do
+            c@Cast{..} <- cast
+            let alone = does 500 alice Present (three c)
+                proposed = does 500 alice (Propose (Remove elena)) alone
+                -- due at 1200, and the server's clock is long past it
+                pending = says 500 (opened proposed) [alice] proposed
+            map (isJust . due) (proposals (group pending)) `shouldBe` [True]
+            chains <- generate ((,,) <$> genKeySet <*> genKeySet <*> genKeySet)
+            let (k1, k2, k3) = chains
+                (first, c1) = rotateChain k1 (people pending Map.! elena)
+                (second, c2) = rotateChain k2 c1
+                (third, _) = rotateChain k3 c2
+            withDb $ \path -> do
+                kels <-
+                    openMemberKelsWith
+                        (pure testSigner)
+                        publicWaiting{waitingAfterRemoval = 1}
+                        noApp
+                        (pure 5000)
+                        path
+                startFrom kels (Just there) Continue (copied pending)
+                    >>= (`shouldSatisfy` isRight)
+                forM_ [first, second, third] $ \se ->
+                    submitMemberEvent kels se >>= (`shouldSatisfy` isRight)
+                closeMemberKels kels
+
         it "keeps what it was told over a restart, and serves after" $ do
             c@Cast{..} <- cast
             let w = two c
@@ -599,6 +740,71 @@ spec = describe "Leaving a server that does not help" $ do
                     hostedWaits <$> hostedNow kels `shouldReturn` Map.empty
 
     describe "over HTTP" $ do
+        it "says diverges for a true copy that parts from the one waiting" $
+            withServer $ \new -> do
+                c@Cast{..} <- castAt testTime
+                let w = two c
+                    one = does testTime bob (App "x") w
+                    other = does testTime alice (App "y") w
+                    post of' =
+                        request new "POST" "/groups" . Just $
+                            encodingToLazyByteString (encodeCopy (copied of'))
+                fst <$> post one `shouldReturn` 202
+                post other `shouldReturn` refusal 409 "diverges" bob
+
+        it "says both that it waits and where the group went" $
+            withServer $ \new -> do
+                c@Cast{..} <- castAt testTime
+                let w = two c
+                    g = theGroup w
+                    path = "/groups/" <> T.unpack g
+                    here = at (hostName new)
+                    held = ok (gives testTime here w (fresh testKey w))
+                    come = Come here testKey
+                    one = does testTime alice come held
+                    served = does testTime bob come one
+                    proposed =
+                        does testTime alice (Propose (MoveTo elsewhere testKey)) served
+                    gone =
+                        does testTime bob (Approve (opened proposed)) proposed
+                    post of' =
+                        request new "POST" "/groups" . Just $
+                            encodingToLazyByteString (encodeCopy (copied of'))
+                    act who pl on =
+                        fmap fst
+                            . request new "POST" "/actions"
+                            . Just
+                            . encodingToLazyByteString
+                            . encodeSignedEvent
+                            . fst
+                            $ signed testTime who pl on
+                    field k = \case
+                        (200, Object o) -> KM.lookup k o
+                        _ -> Nothing
+                    reader on = getSigned new (people on Map.! bob) path
+                    elsewhere' = Just (String "elsewhere.example:8443")
+                fst <$> post w `shouldReturn` 202
+                mapM
+                    (\(who, pl, on) -> act who pl on)
+                    [ (alice, come, held)
+                    , (bob, come, one)
+                    , (alice, Propose (MoveTo elsewhere testKey), served)
+                    , (bob, Approve (opened proposed), proposed)
+                    ]
+                    `shouldReturn` [200, 200, 200, 200]
+                post w
+                    `shouldReturn` refusal
+                        409
+                        "lacksRecorded"
+                        "this copy lacks part of what this server has recorded of the group"
+                post gone
+                    `shouldReturn` ( 202
+                                   , object ["group" .= g, "waits" .= hostName new]
+                                   )
+                told <- reader gone
+                field "waits" told `shouldBe` Just (String (hostName new))
+                field "movedTo" told `shouldBe` elsewhere'
+
         it "waits for the admins, says so, and serves when they have said it" $
             withServer $ \new -> do
                 c@Cast{..} <- castAt testTime

@@ -96,8 +96,8 @@ import KelGroups.Group
     , chainGroup
     , encodePayload
     , groupIndex
-    , movedAway
     , silentMembers
+    , whereItWent
     )
 import KelGroups.History (historyShown)
 import KelGroups.Kel
@@ -727,7 +727,7 @@ handleGetGroup access kels g req respond =
                                             [Map.lookup pfx (hostedKels hosted)]
                                        ]
                                 , "movedTo"
-                                    .= (addressText <$> movedAway hosted g)
+                                    .= (addressText <$> whereItWent hosted g)
                                 , "waits"
                                     .= ( addressText
                                             <$> Map.lookup g (hostedWaits hosted)
@@ -839,6 +839,7 @@ startRefusalStatus :: StartRefusal -> Status
 startRefusalStatus = \case
     StillServed -> status409
     SignedToComeHere -> status409
+    LacksRecorded -> status409
     BadHistory _ -> status422
     NotOfThisGroup _ -> status422
     Diverges _ -> status409
@@ -851,6 +852,7 @@ startRefusalName :: StartRefusal -> Text
 startRefusalName = \case
     StillServed -> "stillServed"
     SignedToComeHere -> "signedToComeHere"
+    LacksRecorded -> "lacksRecorded"
     BadHistory NewerKind -> "newerKind"
     BadHistory _ -> "badHistory"
     NotOfThisGroup _ -> "notOfThisGroup"
@@ -866,6 +868,8 @@ startRefusalDetail :: StartRefusal -> Text
 startRefusalDetail = \case
     StillServed -> "the group is served here"
     SignedToComeHere -> "this group already has signatures to come here"
+    LacksRecorded ->
+        "this copy lacks part of what this server has recorded of the group"
     BadHistory r -> kelRefusalDetail r
     NotOfThisGroup pfx -> pfx
     Diverges pfx -> pfx

@@ -298,12 +298,18 @@ openMemberKelsWith firstKey waiting rules clock path =
             "CREATE TABLE IF NOT EXISTS group_waits \
             \( group_id TEXT PRIMARY KEY \
             \, address TEXT NOT NULL \
+            \, had_left INTEGER NOT NULL \
             \)"
         signer <- keptSigner conn firstKey
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
         expected <-
             query_ conn "SELECT group_id, address FROM group_waits"
+        departed <-
+            Set.fromList . map fromOnly
+                <$> query_
+                    conn
+                    "SELECT group_id FROM group_waits WHERE had_left = 1"
         rows <-
             query_
                 conn
@@ -326,6 +332,7 @@ openMemberKelsWith firstKey waiting rules clock path =
                             , hostedChains = chains
                             , hostedSince = since
                             , hostedWaits = waited
+                            , hostedLeft = departed
                             }
                         , apps
                         )
@@ -451,7 +458,7 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                         Just gives -> plainly kel gives
                         Nothing -> pure (Left TooManyWaiting)
                 Just group
-                    | kelPrefix kel `elem` memberNow now group ->
+                    | kelPrefix kel `elem` membersNow hosted now (kelHome kel) group ->
                         plainly kel []
                     | otherwise -> do
                         kept <-
@@ -472,7 +479,12 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiti
                                     \(prefix, events) VALUES (?, ?)"
                                     (kelPrefix kel, atRemoval)
   where
-    memberNow now = members . groupRoster . fst . advance now
+    -- while a group is waited for its time does not run
+    membersNow hosted now home group =
+        members . groupRoster $
+            if Map.member home (hostedWaits hosted)
+                then group
+                else fst (advance now group)
 
 -- | The group of an identity, if it is or was in it.
 groupOfPerson :: Hosted -> MemberKel -> Maybe Group
@@ -690,9 +702,13 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
                             forM_ (Map.lookup g (hostedWaits startedHosted)) $ \a ->
                                 execute
                                     mksConn
-                                    "INSERT INTO group_waits (group_id, address) \
-                                    \VALUES (?, ?)"
-                                    (g, addressText a)
+                                    "INSERT INTO group_waits \
+                                    \(group_id, address, had_left) \
+                                    \VALUES (?, ?, ?)"
+                                    ( g
+                                    , addressText a
+                                    , Set.member g (hostedLeft startedHosted)
+                                    )
                         atomically $
                             writeTVar mksState (startedHosted, Map.insert g app apps)
                     pure (Right (chainGroup startedChain))

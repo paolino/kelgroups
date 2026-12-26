@@ -22,6 +22,7 @@ import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust, isJust, listToMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures (actWith, testKey)
@@ -112,7 +113,7 @@ cast = do
     c <- member
     let w0 =
             World
-                { server = Hosted Map.empty Map.empty Map.empty Map.empty
+                { server = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
                 , people = Map.empty
                 , seeds = Map.empty
                 , count = 1
@@ -329,7 +330,7 @@ spec = describe "a group that has a key" $ do
             copy =
                 fromJust . copyOf (server two) $
                     Group.chainId (chainOf two)
-            empty = Hosted Map.empty Map.empty Map.empty Map.empty
+            empty = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
             waiting =
                 two
                     { server =

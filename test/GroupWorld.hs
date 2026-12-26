@@ -170,7 +170,7 @@ worldOf hosted unhosted =
         (flip hostIn)
         World
             { wIds = Map.fromList [(chPrefix c, c) | c <- hosted <> unhosted]
-            , wHosted = Hosted Map.empty Map.empty Map.empty Map.empty
+            , wHosted = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
             , wLog = []
             }
         (map chPrefix hosted)

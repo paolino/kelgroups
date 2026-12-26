@@ -36,23 +36,26 @@ module KelGroups.Copy
     , startGroup
     ) where
 
-import Control.Monad (foldM, forM, unless, when)
+import Control.Monad (foldM, forM, forM_, unless, when)
 import Data.Aeson (Encoding, Value, withObject, (.:))
 import Data.Aeson.Encoding (list, pair, pairs, text)
 import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (Address)
 import KelGroups.Group
-    ( Chain
+    ( Action (..)
+    , Chain
     , Coming (..)
     , Group (..)
     , GroupIndex (..)
     , Hosted (..)
+    , actionDigest
+    , chainActions
     , chainGroup
     , chainPeople
     , groupIndex
@@ -135,6 +138,10 @@ data StartRefusal
       is taken
       -}
       SignedToComeHere
+    | {- | The group left this server, and the copy lacks part of what is
+      recorded of it here
+      -}
+      LacksRecorded
     | -- | A history that breaks the KERI rule
       BadHistory KelRefusal
     | {- | A history of an identity made for another group, never in this
@@ -189,7 +196,7 @@ startGroup key now here how hosted copy =
             Just
             (const Nothing)
             (startOn key now Nothing Recover empty copy)
-    empty = Hosted Map.empty Map.empty Map.empty Map.empty
+    empty = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 startOn
     :: ServerKey
@@ -213,7 +220,14 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     {- The copy carries the group itself: what this server holds does not
     complete it, so that who sends less learns nothing of what is here -}
     sent <- first BadLine (rebuildChains copied)
-    unless (Map.member copyGroup sent) $ Left noGroup
+    given <- maybe (Left noGroup) Right $ Map.lookup copyGroup sent
+    -- a copy that parts from what is recorded here says that it does
+    forM_ recorded $ \old ->
+        mapM_ (Left . Diverges) (parted old given)
+    -- a server that the group left takes only all it has of it
+    when (how == Continue && hadLeft) $
+        forM_ recorded $ \old ->
+            unless (all (holds copied) (ofItsPeople old)) $ Left LacksRecorded
     let ofGroup = Map.union (Map.map fst grown) kept
     chains <- first BadLine (rebuildChains ofGroup)
     chain <- maybe (Left noGroup) Right $ Map.lookup copyGroup chains
@@ -243,6 +257,10 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
                         Map.alter (const since) copyGroup (hostedSince hosted)
                     , hostedWaits =
                         Map.alter (const waitsAt) copyGroup (hostedWaits hosted)
+                    , hostedLeft =
+                        (if isJust waitsAt && hadLeft then Set.insert else Set.delete)
+                            copyGroup
+                            (hostedLeft hosted)
                     }
             , startedChain = chain
             , startedDrops = if present then [] else Map.keys mine
@@ -253,6 +271,27 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     present = Map.member copyGroup (hostedChains hosted)
     waited = Map.lookup copyGroup (hostedWaits hosted)
     moved = movedAway hosted copyGroup
+    -- Lean @Server.departed@
+    hadLeft =
+        present
+            && (isJust moved || Set.member copyGroup (hostedLeft hosted))
+    recorded = Map.lookup copyGroup (hostedChains hosted)
+    -- Who is in the history here: anybody can host for a group besides
+    ofItsPeople old =
+        Map.elems $ Map.restrictKeys mine (chainPeople old)
+    -- Lean @Server.covered@, of an identity: that it goes on from the
+    -- recorded one is seen before
+    holds copied old =
+        maybe
+            False
+            (\new -> length (kelEvents new) >= length (kelEvents old))
+            (Map.lookup (kelPrefix old) copied)
+    parted old new =
+        listToMaybe
+            [ signer x
+            | (x, y) <- zip (chainActions old) (chainActions new)
+            , actionDigest x /= actionDigest y
+            ]
     signedFor =
         or
             [ comeTo c == there && comeKey c == key

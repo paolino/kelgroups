@@ -23,6 +23,7 @@ import Data.Either (isLeft)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (execute_, withConnection)
@@ -131,7 +132,7 @@ data Cast = Cast
     }
 
 none :: Hosted
-none = Hosted Map.empty Map.empty Map.empty Map.empty
+none = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 hosting :: Chain -> Hosted -> Hosted
 hosting c h = case chEvents c of
@@ -389,13 +390,9 @@ spec = describe "Moving a group" $ do
                 home' = ok (starting (server gone) elsewhere Continue (copied again))
             recorded again{server = home'} `shouldBe` recorded again
             answer 9000 bob Present again{server = home'} `shouldBe` Right ()
-            -- a copy that is behind takes nothing back: the server waits
-            -- with all it had; one that parted is refused
-            let behind =
-                    ok (starting (server gone) elsewhere Continue (copied world))
-            hostedChains behind `shouldBe` hostedChains (server gone)
-            Map.lookup (theGroup gone) (hostedWaits behind)
-                `shouldBe` Just elsewhere
+            -- a copy that is behind is refused, and so is one that parted
+            void (starting (server gone) elsewhere Continue (copied world))
+                `shouldBe` Left LacksRecorded
             let parted = ok (does 1 bob (App "other") world)
                 parted' = alone 1 alice (MoveTo elsewhere testKey) parted
             void (starting (server gone) elsewhere Continue (copied parted'))

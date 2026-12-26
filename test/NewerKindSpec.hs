@@ -19,6 +19,7 @@ import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
 import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -479,7 +480,7 @@ spec = describe "a kind of key this program does not know" $ do
                         0
                         Nothing
                         Continue
-                        (Hosted Map.empty Map.empty Map.empty Map.empty)
+                        (Hosted Map.empty Map.empty Map.empty Map.empty Set.empty)
                         (Copy gid kels)
             unreadable = [withNewerKey newer]
         map
@@ -516,6 +517,7 @@ spec = describe "a kind of key this program does not know" $ do
                     Map.empty
                     Map.empty
                     Map.empty
+                    Set.empty
             answered se = either Just (const Nothing) (admit noServerKey 0 hosted se)
             sound = interactionWith (snd <$> take 1 (namingServer newerKey)) w
             redigested =
@@ -557,7 +559,7 @@ spec = describe "a kind of key this program does not know" $ do
                         0
                         Nothing
                         Continue
-                        (Hosted Map.empty Map.empty Map.empty Map.empty)
+                        (Hosted Map.empty Map.empty Map.empty Map.empty Set.empty)
                         (Copy gid [ses])
         [(what, started ses) | (what, ses) <- histories w]
             `shouldBe` [ (what, Just (BadHistory NewerKind))
