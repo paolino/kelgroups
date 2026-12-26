@@ -20,6 +20,7 @@ module KelGroups.Client.Rules
   , Roster(..)
   , Proposal
   , State
+  , Coming
   , Move
   , clockSkew
   , emptyState
@@ -107,6 +108,10 @@ data Payload
   | Leave
   | Present
   | App Json
+  -- | The signer's word that the group comes to this address, with a server
+  -- | that signs with this key. No proposal and no vote: the group is there
+  -- | once more than half of all the admins have said it.
+  | Come Address ServerKey
 
 derive instance eqPayload :: Eq Payload
 
@@ -119,6 +124,7 @@ instance showPayload :: Show Payload where
     Leave -> "Leave"
     Present -> "Present"
     App _ -> "App"
+    Come a k -> "Come " <> show a <> " " <> show k
 
 -- | Members and admins.
 newtype Roster = Roster { members :: Array Prefix, admins :: Array Prefix }
@@ -150,7 +156,11 @@ type State =
   , lastTime :: BigInt
   , place :: Maybe Address
   , acceptedKey :: ServerKey
+  , coming :: Array Coming
   }
+
+-- | One admin's word on where the group comes.
+type Coming = { comer :: Prefix, to :: Address, key :: ServerKey }
 
 -- | What an action is to the group.
 type Move = { id :: Digest, signer :: Prefix, time :: BigInt, payload :: Payload }
@@ -171,6 +181,7 @@ emptyState =
   , lastTime: zero
   , place: Nothing
   , acceptedKey: noServerKey
+  , coming: []
   }
 
 -- | A rule asks for between 1 and `n` approvals for every positive `n`.
@@ -437,6 +448,7 @@ direct m s = case m.payload of
     }
   Present -> s
   App _ -> s
+  Come _ _ -> s
 
 mark :: BigInt -> BigInt -> State -> Proposal -> Proposal
 mark skew t s p
@@ -455,13 +467,42 @@ judge skew t s =
 -- | present, apply the action and judge the open proposals. It checks
 -- | nothing; `admit` does.
 step :: BigInt -> State -> Move -> State
-step skew s m =
-  let
-    -- any admin's signature cancels an election, whatever it goes on to do
-    s1 = cleanup (see m.signer m.time (advance m.time s))
-    s2 = direct m s1
-  in
-    (judge skew m.time s2) { lastTime = m.time }
+step skew s m = case m.payload of
+  Come a k -> arrive skew s m.signer m.time a k
+  _ ->
+    let
+      -- any admin's signature cancels an election, whatever it goes on to do
+      s1 = cleanup (see m.signer m.time (advance m.time s))
+      s2 = direct m s1
+    in
+      (judge skew m.time s2) { lastTime = m.time, coming = [] }
+
+-- | Lean `Group.step` of a coming. Until more than half of all the admins,
+-- | silent or not, have said the same address and key, time does not run,
+-- | nothing else happens and nobody is heard. Then the group is there: every
+-- | member counts as heard, the open questions about where it is are gone, no
+-- | wait has started, and the questions still open are judged.
+arrive :: BigInt -> State -> Prefix -> BigInt -> Address -> ServerKey -> State
+arrive skew s who t to k =
+  if 2 * Array.length saying > Array.length (admins s) then
+    (judge skew t landed) { lastTime = t, coming = [] }
+  else s { coming = said, lastTime = t }
+  where
+  said = Array.snoc s.coming { comer: who, to, key: k }
+  saying = Array.filter (\x -> Array.elem { comer: x, to, key: k } said) (admins s)
+  landed = s
+    { seen = foldl (\seen x -> Map.insert x t seen) s.seen (members s)
+    , here = foldl (flip Set.insert) s.here (members s)
+    , proposals = map (_ { due = Nothing })
+        (Array.filter (not <<< ofPlace <<< _.mutation) s.proposals)
+    , place = Just to
+    , acceptedKey = k
+    , coming = []
+    }
+  ofPlace = case _ of
+    MoveTo _ _ -> true
+    Accept _ -> true
+    _ -> false
 
 -- | Lean `membershipOk`, after the signer is known to be a member: the
 -- | rules for a move against the group run forward to its time with the
@@ -501,6 +542,10 @@ membershipOk skew ours s m = case m.payload of
   Leave -> unless (guardOk (direct m s).roster) $ Left "lastAdmin"
   Present -> pure unit
   App _ -> pure unit
+  Come to k -> do
+    byAdmin
+    when (Array.elem { comer: m.signer, to, key: k } s.coming) $ Left "alreadySaid"
+    when (s.place == Just to && s.acceptedKey == k) $ Left "alreadyThere"
   where
   byAdmin = unless (Array.elem m.signer (admins s)) $ Left "notAnAdmin"
 
@@ -521,7 +566,11 @@ admit
 admit skew home group s m = do
   when (genesis && home m.signer /= Just group) $ Left "notAFounder"
   unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
-  let settled = advance m.time s
+  -- a coming leaves time where it was
+  let
+    settled = case m.payload of
+      Come _ _ -> s
+      _ -> advance m.time s
   unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
   membershipOk skew ours (see m.signer m.time settled) m
   pure (step skew s m)

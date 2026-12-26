@@ -62,6 +62,7 @@ import KelGroups.Client.Group
   , Signer
   , Word
   , closedFor
+  , waitedFor
   , decodeAction
   , replayGroup
   , signAction
@@ -123,6 +124,7 @@ type Index =
   { head :: String
   , kels :: Array { prefix :: Prefix, tip :: String }
   , movedTo :: Maybe String
+  , waits :: Maybe String
   , said :: Maybe Said
   }
 
@@ -150,7 +152,13 @@ syncHeard t g previous = do
           Just to -> note
             (Transport { status: 200, detail: "index: moved to " <> to <> ", which its history does not say" })
             (closedFor to view)
-        pure { view: shown, word: wordOf shown index.said }
+        -- that a server waits cannot be seen in the history: it is its word
+        held <- case index.waits of
+          Nothing -> pure shown
+          Just at -> note
+            (Transport { status: 200, detail: "index: waits at " <> at <> ", which is not an address" })
+            (waitedFor at shown)
+        pure { view: held, word: wordOf held index.said }
   where
   known = case previous of
     Just v -> (viewRecord v).kels
@@ -206,7 +214,13 @@ parseIndex body = lmapIndex do
   let prefixes = map _.prefix kels
   unless (Array.length (Array.nub prefixes) == Array.length prefixes)
     $ Left "a prefix listed twice"
-  pure { head, kels, movedTo: Object.lookup "movedTo" o >>= toString, said: saidIn json }
+  pure
+    { head
+    , kels
+    , movedTo: Object.lookup "movedTo" o >>= toString
+    , waits: Object.lookup "waits" o >>= toString
+    , said: saidIn json
+    }
   where
   entry j = do
     e <- note "kels entry" (toObject j)
