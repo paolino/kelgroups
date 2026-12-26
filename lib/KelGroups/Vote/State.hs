@@ -27,6 +27,7 @@ import KelGroups.GroupView
     ( GroupView
     , adminCount
     , admins
+    , hasAdmin
     , isAdmin
     , silentAdmins
     )
@@ -102,18 +103,32 @@ franchiseSize = adminCount
 isResponsabile :: Text -> GroupView -> Bool
 isResponsabile = isAdmin
 
-{- | The only place a verdict is decided. The threshold is consulted
-only for collective questions, at the current franchise size, on both
-sides: recorded assents against it, then recorded dissents against the
-same count, then open. A permission question's verdict never consults
-the threshold or a tally count: the designee's recorded assent makes
-it positive, their recorded dissent negative, absence of both open.
+{- | Who counts in a collective question: the present admins, and the
+admins who went silent after voting on it. The threshold is read at
+how many they are.
+-}
+counted :: GroupView -> Question -> [Text]
+counted view question =
+    admins view <> filter hasVoted (silentAdmins view)
+  where
+    hasVoted key =
+        key `elem` questionAssents question
+            || key `elem` questionDissents question
 
-The ballots of an admin who is currently silent are not read, on
-either side; they count again when that admin returns. Ballots of
-people who left are read as before. While every admin is silent a
-collective question stays open, whatever the threshold gives for
-zero.
+{- | The only place a verdict is decided. The threshold is consulted
+only for collective questions, at the number of those who count in
+this question, on both sides: recorded assents against it, then
+recorded dissents against the same number, then open. Every ballot of
+a collective question is read, so a ballot cast keeps counting when
+whoever cast it goes silent, and silence alone never passes a
+question. An admin who is silent and has not voted is not counted.
+While every admin is silent a question stays open, whatever the
+threshold gives.
+
+A permission question's verdict never consults the threshold or a
+tally: the designee's recorded assent makes it positive, their
+recorded dissent negative, absence of both open. The ballot of a
+silent designee is not read; it is read again when they return.
 -}
 verdictOf :: Threshold -> GroupView -> Question -> Verdict
 verdictOf threshold view question = case questionKind question of
@@ -123,9 +138,9 @@ verdictOf threshold view question = case questionKind question of
         | count (questionDissents question) >= required -> Negative
         | otherwise -> Open
       where
-        required = threshold (franchiseSize view)
+        required = threshold (fromIntegral (length (counted view question)))
         count :: [Text] -> Natural
-        count = fromIntegral . length . heard
+        count = fromIntegral . length
     Permission designee
         | designee `elem` heard (questionAssents question) -> Positive
         | designee `elem` heard (questionDissents question) -> Negative
@@ -141,15 +156,16 @@ lookupQuestion qid = lookup qid . openQuestions
 
 {- | The observable closure cause, decided from the view at closure
 time. A tally is stale exactly when the deciding side records a key
-the current franchise no longer counts: that closure is a franchise
-change, otherwise a plain tally.
+that no longer holds the admin status: that closure is a franchise
+change, otherwise a plain tally. An admin gone silent after voting
+still holds it.
 -}
 closureCauseOf :: GroupView -> Question -> Verdict -> ClosureCause
 closureCauseOf view question = \case
     Positive
-        | all (`isResponsabile` view) (questionAssents question) -> Tally
+        | all (`hasAdmin` view) (questionAssents question) -> Tally
         | otherwise -> FranchiseChange
     Negative
-        | all (`isResponsabile` view) (questionDissents question) -> Tally
+        | all (`hasAdmin` view) (questionDissents question) -> Tally
         | otherwise -> FranchiseChange
     Open -> Tally
