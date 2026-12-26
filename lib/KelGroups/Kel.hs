@@ -269,8 +269,6 @@ host se@SignedEvent{event, signatures} = case event of
         unless (verifySaid event) $ Left SaidMismatch
         unless (prefix == digest) $ Left PrefixNotSaid
         unless (sequenceNumber == 0) $ Left InceptionNotFirst
-        (named, introduction) <-
-            maybe (Left NoGroupNamed) Right $ purpose anchors
         establishment
             keys
             signingThreshold
@@ -285,10 +283,13 @@ host se@SignedEvent{event, signatures} = case event of
                 signatures
             )
             $ Left InvalidSignatures
+        {- the kind comes right after the signatures: what a newer program
+        writes beside a new key it may write in a new way -}
+        knownKinds $ keys <> nextKeys
+        (named, introduction) <-
+            maybe (Left NoGroupNamed) Right $ purpose anchors
         asKeriWrites event
         unless (isJust (quantumIn anchors)) $ Left NoQuantumKey
-        -- only now, when all that can be checked holds
-        knownKinds $ keys <> nextKeys
         pure
             MemberKel
                 { kelPrefix = prefix
@@ -359,9 +360,9 @@ rotate kel se@SignedEvent{event, signatures} = case event of
                 && signaturesHold keys (kelNextThreshold kel) msg signatures
             )
             $ Left InvalidSignatures
+        knownKinds $ keys <> nextKeys
         asKeriWrites event
         unless (writesKeyOnly anchors) $ Left NoQuantumKey
-        knownKinds $ keys <> nextKeys
         pure
             kel
                 { kelLog = kelLog kel |> se
@@ -390,8 +391,8 @@ appendInteraction kel se@SignedEvent{event, signatures} =
                     signatures
                 )
                 $ Left InvalidSignatures
-            asKeriWrites event
             knownKinds $ concatMap serverKeysIn anchors
+            asKeriWrites event
             pure
                 kel
                     { kelLog = kelLog kel |> se

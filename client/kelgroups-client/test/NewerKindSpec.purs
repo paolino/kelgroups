@@ -10,11 +10,14 @@ import Prelude
 
 import Data.Argonaut.Core
   ( Json
+  , caseJsonObject
+  , fromBoolean
   , fromNumber
   , fromObject
   , fromString
   , stringify
   )
+import Data.Argonaut.Parser (jsonParser)
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
@@ -29,6 +32,8 @@ import Foreign.Object as Object
 import KelGroups.Client.Copy (readCopy)
 import KelGroups.Client.Kel
   ( SyncRefusal(..)
+  , anchor
+  , anchorText
   , encodeSignedEvent
   , extendKel
   , newerKindReason
@@ -261,6 +266,46 @@ wrongs w =
         se.signatures
     }
 
+-- | A newer program that brings a new kind of key may write what stands
+-- | beside it in another way too.
+besides :: World -> Array (Tuple String (Array SignedEvent))
+besides w =
+  [ Tuple "no ML-KEM key at the start" [ newerWith (Object.delete "quantum") w ]
+  , Tuple "something more at the start"
+      [ newerWith (Object.insert "more" (fromBoolean true)) w ]
+  , Tuple "something more beside a new promise"
+      [ lastEvent (founded w)
+      , rotationWith
+          case _ of
+            Rotation d -> Rotation d
+              { nextKeys = Array.snoc d.nextKeys newerDigest
+              , anchors = Array.snoc d.anchors (anchor (obj [ Tuple "more" (fromBoolean true) ]))
+              }
+            other -> other
+          w
+      ]
+  , Tuple "an action naming a newer server's key, written in a newer way"
+      [ lastEvent (founded w)
+      , saying (Array.take 1 (map (\(Tuple _ a) -> a) (namingServer newerKey)) <> [ fromNumber 1.5 ]) w
+      ]
+  ]
+
+-- | A newer key at the start, and the anchors beside it changed.
+newerWith :: (Object.Object Json -> Object.Object Json) -> World -> SignedEvent
+newerWith f = inceptionWith
+  case _ of
+    Inception d -> Inception d
+      { keys = Array.snoc d.keys newerKey, anchors = map beside d.anchors }
+    other -> other
+  where
+  beside held = case jsonParser (anchorText held) of
+    Right j -> anchor (caseJsonObject j (fromObject <<< f) j)
+    Left _ -> held
+
+wronglySigned :: World -> SignedEvent
+wronglySigned w = (lastEvent (founded w))
+  { signatures = [ { index: 0, signature: "0B" <> repeated 86 "A" } ] }
+
 -- | Which refusal a history gets, its events dropped.
 judged :: Array SignedEvent -> Either SyncRefusal Unit
 judged = map (const unit) <<< validateKel
@@ -279,12 +324,12 @@ newer ses = case Array.head ses, Array.last ses of
     Left (NewerKind { prefix: eventPrefix first.event, s: snOf last })
   _, _ -> Right unit
 
-copyOf :: String -> Array SignedEvent -> String
-copyOf group ses =
+copyOf :: String -> Array (Array SignedEvent) -> String
+copyOf group histories' =
   "{\"copy\":\"kelgroups 1\",\"group\":" <> stringify (fromString group)
-    <> ",\"kels\":[["
-    <> joinWith "," (map encodeSignedEvent ses)
-    <> "]]}"
+    <> ",\"kels\":["
+    <> joinWith "," (map (\ses -> "[" <> joinWith "," (map encodeSignedEvent ses) <> "]") histories')
+    <> "]}"
 
 -- | Every history of one world, judged and named.
 each
@@ -310,6 +355,16 @@ kelParts =
         got = map (\x -> Tuple x.what (judged x.ses)) (wrongs w)
         expected = map (\x -> Tuple x.what (wrong x.why x.ses)) (wrongs w)
       pure (got === expected)
+  , property "said too when what stands beside the key is new" 1 do
+      w <- genWorld
+      let
+        got = map (\(Tuple what ses) -> Tuple what (judged ses)) (besides w)
+        expected = map (\(Tuple what ses) -> Tuple what (newer ses)) (besides w)
+        unsigned = (newerWith (Object.delete "quantum") w)
+          { signatures = [ { index: 0, signature: "0B" <> repeated 86 "A" } ] }
+      pure
+        if got /= expected then got === expected
+        else judged [ unsigned ] === wrong "invalidSignatures" [ unsigned ]
   , property "said in words that vouch for nothing" 1 do
       pure $ newerKindReason ===
         "holds a kind of key this program does not know, so it cannot say whether it is right; a newer version may"
@@ -353,8 +408,18 @@ copyParts =
       w <- genWorld
       let
         group = eventPrefix (lastEvent (founded w)).event
-        read ses = map (const unit) (readCopy (copyOf group ses))
+        read ses = map (const unit) (readCopy (copyOf group [ ses ]))
       pure (each w read newer)
+  , property "not said of a file that holds a fault in another history" 1 do
+      w <- genWorld
+      other <- genWorld
+      let
+        group = eventPrefix (lastEvent (founded w)).event
+        read histories' = map (const unit) (readCopy (copyOf group histories'))
+        unreadable = [ withNewerKey w ]
+        faulty = [ wronglySigned other ]
+        refusal = wrong "invalidSignatures" faulty
+      pure $ [ read [ unreadable, faulty ], read [ faulty, unreadable ] ] === [ refusal, refusal ]
   ]
 
 syncParts :: Array Part
@@ -383,6 +448,44 @@ syncParts =
             , Tuple "after what was read before" (map (const unit) again === refusal)
             ]
         _, _ -> pure [ Tuple "setup" (Failed "no view") ]
+  , effectful "another history with a fault" do
+      t <- liftEffect (randomSampleOne W.genTeam)
+      let w = t.world
+      f <- liftEffect (newFake w.group w.head (W.kels w))
+      let tr = fakeTransport f
+      before <- sync tr w.group Nothing
+      case before, W.ident t.a w, W.ident t.b w of
+        Right view, Just idA, Just idB -> do
+          -- newer in one history and altered in the other, both ways round,
+          -- so that the newer one is read first in one of them
+          let
+            newerIn id = case interact
+              (Array.take 1 (map (\(Tuple _ a) -> a) (namingServer newerKey)))
+              id of
+              Tuple next _ -> next
+            alteredIn id = case interact [] id of
+              Tuple next _ -> next
+                { signatures = [ { index: 0, signature: "0B" <> repeated 86 "A" } ] }
+            served news bad = map
+              ( \(Tuple p es) -> Tuple p
+                  if p == news.prefix then Array.snoc es (newerIn news)
+                  else if p == bad.prefix then Array.snoc es (alteredIn bad)
+                  else es
+              )
+              (W.kels w)
+            tried news bad = do
+              liftEffect (setState f w.head (served news bad))
+              fresh <- sync tr w.group Nothing
+              again <- sync tr w.group (Just view)
+              let s = snOf (alteredIn bad)
+              pure
+                [ Tuple "for the first time" (map (const unit) fresh === Left (KelInvalid { prefix: bad.prefix, s, reason: "invalidSignatures" }))
+                , Tuple "after what was read before" (map (const unit) again === Left (HistoryRewritten { prefix: bad.prefix, s }))
+                ]
+          one <- tried idA idB
+          two <- tried idB idA
+          pure (one <> two)
+        _, _, _ -> pure [ Tuple "setup" (Failed "no view") ]
   ]
 
 checks :: Array (Aff Boolean)

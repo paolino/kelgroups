@@ -337,6 +337,58 @@ wrongs w@World{..} =
                 [(i, T.cons '1' (T.drop 1 t)) | (i, t) <- signatures se]
             }
 
+{- | A newer program that brings a new kind of key may write what stands
+beside it in another way too.
+-}
+besides :: World -> [(String, [SignedEvent])]
+besides w =
+    [ ("no ML-KEM key at the start", [newerWith (KM.delete "quantum") w])
+    ,
+        ( "something more at the start"
+        , [newerWith (KM.insert "more" (Bool True)) w]
+        )
+    ,
+        ( "something more beside a new promise"
+        ,
+            [ honest w
+            , rotationWith
+                ( \RotationData{..} ->
+                    RotationData
+                        { nextKeys = nextKeys <> [newerDigest]
+                        , anchors = anchors <> [object ["more" .= True]]
+                        , ..
+                        }
+                )
+                w
+            ]
+        )
+    ,
+        ( "an action naming a newer server's key, written in a newer way"
+        ,
+            [ honest w
+            , interactionWith
+                ((snd <$> take 1 (namingServer newerKey)) <> [Number 1.5])
+                w
+            ]
+        )
+    ]
+
+-- | A newer key at the start, and the anchors beside it changed.
+newerWith :: (KM.KeyMap Value -> KM.KeyMap Value) -> World -> SignedEvent
+newerWith f =
+    inceptionWith
+        ( \InceptionData{..} ->
+            InceptionData
+                { keys = keys <> [newerKey]
+                , anchors = map beside anchors
+                , ..
+                }
+        )
+  where
+    beside = \case
+        Object o -> Object (f o)
+        v -> v
+
 -- | The rule of a history, event by event.
 judged :: [SignedEvent] -> Either KelRefusal ()
 judged [] = Left Unhosted
@@ -346,6 +398,38 @@ judged (first : rest) = host first >>= go rest
     go (se : more) kel = case event se of
         Rotation{} -> rotate kel se >>= go more
         _ -> appendInteraction kel se >>= go more
+
+wronglySigned :: World -> SignedEvent
+wronglySigned w =
+    (honest w){signatures = [(0, "0B" <> T.replicate 86 "A")]}
+
+{- | Two founders, the first one's history of a newer kind sorting before the
+second's, so that a store reads it first.
+-}
+newerThenFaulty :: IO (World, World)
+newerThenFaulty = do
+    a <- world
+    b <- world
+    if eventPrefix (event (withNewerKey a)) < eventPrefix (event (honest b))
+        then pure (a, b)
+        else newerThenFaulty
+
+-- | A row written into a store, whatever the rule would say of it.
+stored :: FilePath -> SignedEvent -> IO ()
+stored path SignedEvent{event = e, signatures} =
+    withConnection path $ \conn ->
+        execute
+            conn
+            "INSERT INTO member_kel_events \
+            \(prefix, sn, event_bytes, signatures, digest) \
+            \VALUES (?, ?, ?, ?, ?)"
+            ( eventPrefix e
+            , eventSequenceNumber e
+            , TE.decodeUtf8 (serializeEvent e)
+            , LT.toStrict . LTE.decodeUtf8 . encodingToLazyByteString $
+                encodeSignatures signatures
+            , eventDigest e
+            )
 
 reason :: Text
 reason =
@@ -373,6 +457,47 @@ spec = describe "a kind of key this program does not know" $ do
             `shouldBe` [ (what, Just (KelRefused NewerKind))
                        | (what, _) <- namingServer newerKey
                        ]
+
+    it "is said too when what stands beside the key is new" $ do
+        w <- world
+        [(what, judged ses) | (what, ses) <- besides w]
+            `shouldBe` [(what, Left NewerKind) | (what, _) <- besides w]
+        let unsigned =
+                (newerWith (KM.delete "quantum") w)
+                    { signatures = [(0, "0B" <> T.replicate 86 "A")]
+                    }
+        judged [unsigned] `shouldBe` Left InvalidSignatures
+
+    it "is not said of a copy that holds a fault in another history" $ do
+        (newer, faulty) <- newerThenFaulty
+        let gid = eventPrefix (event (honest newer))
+            started kels =
+                either Just (const Nothing) $
+                    startGroup
+                        noServerKey
+                        0
+                        Nothing
+                        Continue
+                        (Hosted Map.empty Map.empty Map.empty)
+                        (Copy gid kels)
+            unreadable = [withNewerKey newer]
+        map
+            started
+            [[unreadable, [wronglySigned faulty]], [[wronglySigned faulty], unreadable]]
+            `shouldBe` replicate 2 (Just (BadHistory InvalidSignatures))
+
+    it "is not said of a store that holds a fault in another history" $ do
+        (newer, faulty) <- newerThenFaulty
+        withDb $ \path -> do
+            withKels path (const (pure ()))
+            stored path (withNewerKey newer)
+            stored path (wronglySigned faulty)
+            opened <- try (withKels path (const (pure ())))
+            case opened of
+                Left err ->
+                    show (err :: IOException)
+                        `shouldSatisfy` ("InvalidSignatures" `isInfixOf`)
+                Right () -> expectationFailure "the store opened"
 
     it "is not said where something can be seen to be wrong" $ do
         w <- world
@@ -456,20 +581,7 @@ spec = describe "a kind of key this program does not know" $ do
         w <- world
         withDb $ \path -> do
             withKels path (const (pure ()))
-            let SignedEvent{event = e, signatures} = withNewerKey w
-            withConnection path $ \conn ->
-                execute
-                    conn
-                    "INSERT INTO member_kel_events \
-                    \(prefix, sn, event_bytes, signatures, digest) \
-                    \VALUES (?, ?, ?, ?, ?)"
-                    ( eventPrefix e
-                    , eventSequenceNumber e
-                    , TE.decodeUtf8 (serializeEvent e)
-                    , LT.toStrict . LTE.decodeUtf8 . encodingToLazyByteString $
-                        encodeSignatures signatures
-                    , eventDigest e
-                    )
+            stored path (withNewerKey w)
             opened <- try (withKels path (const (pure ())))
             case opened of
                 Left err ->

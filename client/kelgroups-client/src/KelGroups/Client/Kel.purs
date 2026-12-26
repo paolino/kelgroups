@@ -48,6 +48,7 @@ module KelGroups.Client.Kel
   , kelEveryKey
   , kelThreshold
   , validateKel
+  , everyHistory
   , extendKel
   , decodeSignedEvent
   , encodeSignedEvent
@@ -80,7 +81,7 @@ import Data.Int as Int
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.CodeUnits (toCharArray)
-import Data.Traversable (traverse)
+import Data.Traversable (sequence, traverse)
 import Data.Tuple (Tuple(..))
 import FFI.Blake3 as Blake3
 import FFI.TextEncoder (byteLength, encodeUtf8)
@@ -421,17 +422,18 @@ host se = case se.event of
     unless (saidOk se.event) $ refuse "saidMismatch"
     unless (d.prefix == d.digest) $ refuse "prefixNotSaid"
     unless (d.sequenceNumber == 0) $ refuse "inceptionNotFirst"
-    said <- case purposeOf d.anchors of
-      Just x -> Right x
-      Nothing -> invalid d.prefix d.sequenceNumber "noGroupNamed"
     establishment refuse d.keys d.signingThreshold d.nextKeys d.nextThreshold
       (d.witnessThreshold == 0 && Array.null d.witnesses)
     unless (signaturesHold d.keys d.signingThreshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
+    -- the kind comes right after the signatures: what a newer program writes
+    -- beside a new key it may write in a new way
+    knownKinds d.prefix d.sequenceNumber (d.keys <> d.nextKeys)
+    said <- case purposeOf d.anchors of
+      Just x -> Right x
+      Nothing -> invalid d.prefix d.sequenceNumber "noGroupNamed"
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     unless (isJust (quantumIn d.anchors)) $ refuse "noQuantumKey"
-    -- only now, when all that can be checked holds
-    knownKinds d.prefix d.sequenceNumber (d.keys <> d.nextKeys)
     pure $ ValidatedKel
       { prefix: d.prefix
       , events: [ se ]
@@ -470,9 +472,9 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
           && signaturesHold d.keys k.nextThreshold msg se.signatures
       )
       $ refuse "invalidSignatures"
+    knownKinds k.prefix d.sequenceNumber (d.keys <> d.nextKeys)
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     unless (writesKeyOnly d.anchors) $ refuse "noQuantumKey"
-    knownKinds k.prefix d.sequenceNumber (d.keys <> d.nextKeys)
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
       , tip = d.digest
@@ -488,14 +490,27 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
     extendsTip kel refuse d.prefix d.priorDigest d.sequenceNumber
     unless (signaturesMeet k.keys k.threshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
-    unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     knownKinds k.prefix d.sequenceNumber (d.anchors >>= serverKeysIn)
+    unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
       , tip = d.digest
       , sn = d.sequenceNumber
       }
   other -> invalid k.prefix (eventSequenceNumber other) "unexpectedEventKind"
+
+-- | All the histories of a file or a group, or why not. One that is only
+-- | newer does not hide a fault in another: the fault is what is said.
+everyHistory
+  :: forall a. Array (Either SyncRefusal a) -> Either SyncRefusal (Array a)
+everyHistory read = case Array.find faulty read of
+  Just (Left refusal) -> Left refusal
+  _ -> sequence read
+  where
+  faulty = case _ of
+    Left (NewerKind _) -> false
+    Left _ -> true
+    Right _ -> false
 
 invalid :: forall a. Prefix -> Int -> String -> Either SyncRefusal a
 invalid prefix s reason = Left (KelInvalid { prefix, s, reason })
