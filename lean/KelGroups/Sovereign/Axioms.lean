@@ -10,6 +10,7 @@ import KelGroups.Sovereign.Promises
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.Answers
+import KelGroups.Sovereign.Kinds
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Reading
@@ -284,6 +285,33 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.accepted_by_vote' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms accepted_by_vote
+
+/-- info: 'KelGroups.Sovereign.run_reachable' depends on axioms: [propext] -/
+#guard_msgs in #print axioms run_reachable
+
+/-- info: 'KelGroups.Sovereign.everything_stays_valid' depends on axioms: [propext] -/
+#guard_msgs in #print axioms everything_stays_valid
+
+/-- info: 'KelGroups.Sovereign.every_key_was_promised' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms every_key_was_promised
+
+/-- info: 'KelGroups.Sovereign.nothing_is_taken_unsigned' depends on axioms: [propext] -/
+#guard_msgs in #print axioms nothing_is_taken_unsigned
+
+/-- info: 'KelGroups.Sovereign.a_move_changes_no_group' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_move_changes_no_group
+
+/-- info: 'KelGroups.Sovereign.a_member_moves_to_the_promised_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms a_member_moves_to_the_promised_key
+
+/-- info: 'KelGroups.Sovereign.each_acts_with_their_own_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms each_acts_with_their_own_key
+
+/-- info: 'KelGroups.Sovereign.the_group_reads_no_key' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms the_group_reads_no_key
+
+/-- info: 'KelGroups.Sovereign.the_rules_read_no_key' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms the_rules_read_no_key
 
 /-- info: 'KelGroups.Sovereign.nodup_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms nodup_length_le

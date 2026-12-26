@@ -26,3 +26,5 @@ import KelGroups.Sovereign.Fly
 import KelGroups.Sovereign.FlyExample
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Axioms
+import KelGroups.Sovereign.Kinds
+import KelGroups.Sovereign.KindsExample

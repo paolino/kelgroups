@@ -48,6 +48,7 @@ module KelGroups.Client.Kel
   , kelEveryKey
   , kelThreshold
   , validateKel
+  , everyHistory
   , extendKel
   , decodeSignedEvent
   , encodeSignedEvent
@@ -58,6 +59,7 @@ module KelGroups.Client.Kel
   , interaction
   , canonical
   , signaturesMeet
+  , newerKindReason
   ) where
 
 import Prelude
@@ -74,13 +76,14 @@ import Data.Argonaut.Core
   )
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
-import Data.Either (Either(..), hush, note)
+import Data.Either (Either(..), hush, isLeft, note)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.CodeUnits (toCharArray)
-import Data.Traversable (traverse)
+import Data.Traversable (sequence, traverse)
 import Data.Tuple (Tuple(..))
+import FFI.Blake3 as Blake3
 import FFI.TextEncoder (byteLength, encodeUtf8)
 import FFI.TweetNaCl as NaCl
 import Foreign.Object (Object)
@@ -97,7 +100,7 @@ import KelGroups.Client.Exact
   )
 import KelGroups.Client.Locked (isQuantumKey)
 import Keri.Cesr.Decode as CesrDecode
-import Keri.Cesr.DerivationCode (DerivationCode(..), totalLength)
+import Keri.Cesr.DerivationCode (DerivationCode(..), identifyCode, totalLength)
 import Keri.Cesr.Encode as CesrEncode
 import Keri.Crypto.Digest (computeSaid, saidPlaceholder)
 import Keri.Event (Event(..), eventDigest, eventPrefix, eventSequenceNumber)
@@ -121,6 +124,9 @@ data SyncRefusal
   | HistoryRewritten { prefix :: Prefix, s :: Int }
   | NotSigner { prefix :: Prefix }
   | Transport { status :: Int, detail :: String }
+  -- | The event holds a key or a signature of a kind this program does not
+  -- | know: a newer program made it.
+  | NewerKind { prefix :: Prefix, s :: Int }
 
 derive instance eqSyncRefusal :: Eq SyncRefusal
 
@@ -133,6 +139,7 @@ instance showSyncRefusal :: Show SyncRefusal where
     HistoryRewritten r -> "HistoryRewritten " <> show r
     NotSigner r -> "NotSigner " <> show r
     Transport r -> "Transport " <> show r
+    NewerKind r -> "NewerKind " <> show r
 
 -- | A member KEL accepted by the KERI rule, oldest event first.
 newtype ValidatedKel = ValidatedKel
@@ -337,6 +344,40 @@ inception c =
     { version = mkVersion (byteLength (eventText (Inception blank))) }
   said = computeSaid (eventText (Inception versioned))
 
+-- | What is said of a history that holds something of a newer kind.
+newerKindReason :: String
+newerKindReason =
+  "holds a kind of key this program does not know, so it cannot say whether it is right; a newer version may"
+
+-- | Whether the text is written as CESR writes a key, a digest or a
+-- | signature, with a code this program does not know: a newer program
+-- | made it. What is written otherwise, or with a known code and badly, is
+-- | not of a newer kind but wrong.
+ofNewerKind :: String -> Boolean
+ofNewerKind t =
+  t /= ""
+    && String.length t `mod` 4 == 0
+    && Array.all base64url (toCharArray t)
+    && isLeft (identifyCode t)
+
+-- | The keys of a server that a group anchor names: of the founding, of a
+-- | proposed move and of a proposed new key.
+serverKeysIn :: Json -> Array String
+serverKeysIn a = Array.fromFoldable (hush (Exact.parseExact (anchorText a))) >>= \read ->
+  do
+    payload <- under "payload" read
+    at <- [ payload ] <> under "mutation" payload
+    name <- [ "server", "key" ]
+    Array.mapMaybe exactString (under name at)
+  where
+  under name v =
+    Array.fromFoldable (exactObject v >>= Object.lookup name)
+
+-- | Every key and signature of the event is of a kind this program knows.
+knownKinds :: Prefix -> Int -> Array String -> Either SyncRefusal Unit
+knownKinds prefix s texts =
+  when (Array.any ofNewerKind texts) $ Left (NewerKind { prefix, s })
+
 -- | Validate a whole KEL, inception first.
 validateKel :: Array SignedEvent -> Either SyncRefusal ValidatedKel
 validateKel events = case Array.uncons events of
@@ -353,13 +394,15 @@ validateKel events = case Array.uncons events of
 
 -- | Extend a validated KEL with the events after its tip. Any event
 -- | that does not extend it or breaks the rule refuses the whole
--- | suffix as `HistoryRewritten`; the validated KEL is unchanged.
+-- | suffix as `HistoryRewritten`, except one of a newer kind, which is
+-- | said to be that; the validated KEL is unchanged.
 extendKel :: ValidatedKel -> Array SignedEvent -> Either SyncRefusal ValidatedKel
 extendKel kel suffix = tailRec go { k: kel, i: 0 }
   where
   go { k, i } = case Array.index suffix i of
     Nothing -> Done (Right k)
     Just se -> case appendEvent k se of
+      Left newer@(NewerKind _) -> Done (Left newer)
       Left _ ->
         Done $ Left $ HistoryRewritten
           { prefix: kelPrefix kel, s: eventSequenceNumber se.event }
@@ -379,13 +422,16 @@ host se = case se.event of
     unless (saidOk se.event) $ refuse "saidMismatch"
     unless (d.prefix == d.digest) $ refuse "prefixNotSaid"
     unless (d.sequenceNumber == 0) $ refuse "inceptionNotFirst"
+    establishment refuse d.keys d.signingThreshold d.nextKeys d.nextThreshold
+      (d.witnessThreshold == 0 && Array.null d.witnesses)
+    unless (signaturesHold d.keys d.signingThreshold (eventText se.event) se.signatures)
+      $ refuse "invalidSignatures"
+    -- the kind comes right after the signatures: what a newer program writes
+    -- beside a new key it may write in a new way
+    knownKinds d.prefix d.sequenceNumber (d.keys <> d.nextKeys)
     said <- case purposeOf d.anchors of
       Just x -> Right x
       Nothing -> invalid d.prefix d.sequenceNumber "noGroupNamed"
-    establishment refuse d.keys d.signingThreshold d.nextKeys d.nextThreshold
-      (d.witnessThreshold == 0 && Array.null d.witnesses)
-    unless (signaturesMeet d.keys d.signingThreshold (eventText se.event) se.signatures)
-      $ refuse "invalidSignatures"
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     unless (isJust (quantumIn d.anchors)) $ refuse "noQuantumKey"
     pure $ ValidatedKel
@@ -422,10 +468,11 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
     unless (reveals k.nextKeys d.keys) $ refuse "commitmentNotRevealed"
     let msg = eventText se.event
     unless
-      ( signaturesMeet d.keys d.signingThreshold msg se.signatures
-          && signaturesMeet d.keys k.nextThreshold msg se.signatures
+      ( signaturesHold d.keys d.signingThreshold msg se.signatures
+          && signaturesHold d.keys k.nextThreshold msg se.signatures
       )
       $ refuse "invalidSignatures"
+    knownKinds k.prefix d.sequenceNumber (d.keys <> d.nextKeys)
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     unless (writesKeyOnly d.anchors) $ refuse "noQuantumKey"
     pure $ ValidatedKel k
@@ -443,6 +490,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
     extendsTip kel refuse d.prefix d.priorDigest d.sequenceNumber
     unless (signaturesMeet k.keys k.threshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
+    knownKinds k.prefix d.sequenceNumber (d.anchors >>= serverKeysIn)
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
@@ -450,6 +498,19 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
       , sn = d.sequenceNumber
       }
   other -> invalid k.prefix (eventSequenceNumber other) "unexpectedEventKind"
+
+-- | All the histories of a file or a group, or why not. One that is only
+-- | newer does not hide a fault in another: the fault is what is said.
+everyHistory
+  :: forall a. Array (Either SyncRefusal a) -> Either SyncRefusal (Array a)
+everyHistory read = case Array.find faulty read of
+  Just (Left refusal) -> Left refusal
+  _ -> sequence read
+  where
+  faulty = case _ of
+    Left (NewerKind _) -> false
+    Left _ -> true
+    Right _ -> false
 
 invalid :: forall a. Prefix -> Int -> String -> Either SyncRefusal a
 invalid prefix s reason = Left (KelInvalid { prefix, s, reason })
@@ -503,7 +564,14 @@ reveals commitments revealed =
   Array.length commitments == Array.length revealed
     && Array.all identity (Array.zipWith committed revealed commitments)
   where
-  committed key c = isJust (canonical Ed25519PubKey key) && verifyCommitment key c
+  -- The promise is the digest of the key's text, so it can be checked for
+  -- a key of a newer kind too
+  committed key c
+    | ofNewerKind key = promise key == c
+    | otherwise = isJust (canonical Ed25519PubKey key) && verifyCommitment key c
+  promise key =
+    CesrEncode.encode
+      { code: Blake2bDigest, raw: Blake3.hash (encodeUtf8 key) }
 
 -- | `d` is the SAID of the event: recomputed with `d` (and an
 -- | inception's `i`) set to the placeholder.
@@ -532,6 +600,23 @@ signaturesMeet keys threshold msg sigs =
     Just key -> case canonical Ed25519PubKey key, canonical Ed25519Sig signature of
       Just k, Just s -> NaCl.verify bytes s k
       _, _ -> false
+
+-- | `signaturesMeet` for an event that brings its keys: a signature at the
+-- | place of a key of a newer kind cannot be checked, and counts. With a key
+-- | this program knows, any signature that does not verify is a wrong one.
+-- | Never enough to accept an event: a key of a newer kind refuses it after.
+signaturesHold
+  :: Array String -> Int -> String -> Array { index :: Int, signature :: String } -> Boolean
+signaturesHold keys threshold msg sigs =
+  Array.length sigs >= threshold
+    && Array.length (Array.nub (map _.index sigs)) == Array.length sigs
+    && Array.all holds sigs
+  where
+  holds { index, signature } = case Array.index keys index of
+    Nothing -> false
+    Just key ->
+      ofNewerKind key
+        || signaturesMeet [ key ] 1 msg [ { index: 0, signature } ]
 
 -- | The raw bytes of a primitive of this code in canonical CESR.
 canonical :: DerivationCode -> String -> Maybe Uint8Array

@@ -81,7 +81,8 @@ import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Function (on)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (groupBy)
+import Data.Either (partitionEithers)
+import Data.List (groupBy, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe, mapMaybe)
@@ -140,6 +141,7 @@ import KelGroups.Kel
     , kelEvents
     , kelHome
     , kelPrefix
+    , newerKindReason
     , replayKel
     , rotate
     )
@@ -843,24 +845,32 @@ toRow SignedEvent{event, signatures} =
     , eventDigest event
     )
 
--- | Rebuild every stored KEL through the rule.
+{- | Rebuild every stored KEL through the rule. A history that is only newer
+does not hide a fault in another one: the fault is what is said.
+-}
 loadKels :: [Row] -> Either String (Map Text MemberKel)
 loadKels rows =
-    Map.fromList
-        <$> traverse loadKel (groupBy ((==) `on` rowPrefix) rows)
+    case partitionEithers (map loadKel (groupBy ((==) `on` rowPrefix) rows)) of
+        (unread, kels) -> case sortOn fst unread of
+            (_, why) : _ -> Left why
+            [] -> Right (Map.fromList kels)
   where
     rowPrefix (p, _, _, _, _) = p
 
-loadKel :: [Row] -> Either String (Text, MemberKel)
+-- | A history, or whether it is only newer and why it was not read.
+loadKel :: [Row] -> Either (Bool, String) (Text, MemberKel)
 loadKel rows = do
-    ses <- traverse fromRow rows
+    ses <- traverse (first (False,) . fromRow) rows
     case ses of
-        [] -> Left "empty KEL"
+        [] -> Left (False, "empty KEL")
         e : es -> do
             kel <- either (Left . refused) Right (replayKel e es)
             pure (kelPrefix kel, kel)
   where
-    refused r = "KEL " <> T.unpack pfx <> ": " <> show r
+    refused r = (r == NewerKind, "KEL " <> T.unpack pfx <> ": " <> why r)
+    why = \case
+        NewerKind -> T.unpack newerKindReason
+        r -> show r
     pfx = case rows of
         (p, _, _, _, _) : _ -> p
         [] -> T.empty
