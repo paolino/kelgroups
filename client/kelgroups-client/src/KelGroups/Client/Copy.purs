@@ -36,6 +36,7 @@ import KelGroups.Client.Kel
   , decodeSignedEvent
   , kelPrefix
   , validateKel
+  , everyHistory
   )
 import KelGroups.Client.Reader (Reader, readerGet, readerPost)
 import Keri.Kel (SignedEvent)
@@ -51,7 +52,7 @@ downloadCopy r g = attempt (readerGet r ("/groups/" <> g <> "/copy")) <#> case _
 readCopy :: String -> Either SyncRefusal GroupView
 readCopy text = do
   { group, histories } <- lmap (notACopy <<< ("not a copy of a group: " <> _)) (decodeCopy text)
-  kels <- traverse validateKel histories
+  kels <- everyHistory (map validateKel histories)
   let byPrefix = Map.fromFoldable (map (\k -> Tuple (kelPrefix k) k) kels)
   unless (Map.size byPrefix == Array.length kels)
     $ Left (notACopy "a history given twice")

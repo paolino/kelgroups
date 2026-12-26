@@ -60,7 +60,7 @@ import KelGroups.Group
     , rebuildChains
     )
 import KelGroups.Kel
-    ( KelRefusal
+    ( KelRefusal (NewerKind)
     , MemberKel
     , kelEvents
     , kelHome
@@ -204,14 +204,16 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
         Left StillServed
     -- once an admin has said it, the group waits for this copy
     when (how == Continue && signedFor) $ Left SignedToComeHere
-    copied <- foldM one Map.empty copyKels
+    (newer, copied) <- foldM one (Nothing, Map.empty) copyKels
+    grown <- forM copied $ \kel -> case Map.lookup (kelPrefix kel) kept of
+        Nothing -> pure (kel, kelEvents kel)
+        Just old -> continued old kel
+    -- a history that is only newer is said once no other has a fault
+    mapM_ Left newer
     {- The copy carries the group itself: what this server holds does not
     complete it, so that who sends less learns nothing of what is here -}
     sent <- first BadLine (rebuildChains copied)
     unless (Map.member copyGroup sent) $ Left noGroup
-    grown <- forM copied $ \kel -> case Map.lookup (kelPrefix kel) kept of
-        Nothing -> pure (kel, kelEvents kel)
-        Just old -> continued old kel
     let ofGroup = Map.union (Map.map fst grown) kept
     chains <- first BadLine (rebuildChains ofGroup)
     chain <- maybe (Left noGroup) Right $ Map.lookup copyGroup chains
@@ -261,14 +263,18 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     (mine, others) =
         Map.partition ((== copyGroup) . kelHome) (hostedKels hosted)
     kept = if present then mine else Map.empty
-    one seen events = do
-        kel <- case events of
+    one (newer, seen) events = do
+        replayed <- case events of
             [] -> Left (NotOfThisGroup T.empty)
-            e : es -> first BadHistory (replayKel e es)
-        let pfx = kelPrefix kel
-        when (kelHome kel /= copyGroup || Map.member pfx seen) $
-            Left (NotOfThisGroup pfx)
-        pure (Map.insert pfx kel seen)
+            e : es -> Right (replayKel e es)
+        case replayed of
+            Left NewerKind -> pure (Just (BadHistory NewerKind), seen)
+            Left refusal -> Left (BadHistory refusal)
+            Right kel -> do
+                let pfx = kelPrefix kel
+                when (kelHome kel /= copyGroup || Map.member pfx seen) $
+                    Left (NotOfThisGroup pfx)
+                pure (newer, Map.insert pfx kel seen)
 
 {- | The longer of two histories of one identity, and what it adds to the
 first, or a refusal when neither continues the other.

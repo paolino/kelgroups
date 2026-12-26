@@ -81,6 +81,7 @@ import KelGroups.Client.Kel
   , kelSn
   , kelTip
   , validateKel
+  , everyHistory
   )
 import KelGroups.Client.Said (Said, saidIn)
 import Keri.Event (eventDigest, eventPrefix, eventSequenceNumber)
@@ -145,7 +146,7 @@ syncHeard t g previous = do
     Right index -> do
       fetched <- traverse kelOf index.kels
       pure do
-        kels <- Array.catMaybes <$> sequenceEither fetched
+        kels <- Array.catMaybes <$> everyHistory fetched
         view <- replayGroup g index.head (Map.union (Map.fromFoldable kels) known)
         shown <- case index.movedTo of
           Nothing -> pure view
@@ -192,8 +193,6 @@ either' f = case _ of
   Left e -> f e
   Right a -> Right a
 
-sequenceEither :: forall e a. Array (Either e a) -> Either e (Array a)
-sequenceEither = traverse identity
 
 -- | A 200 body, or the refusal for a failed or refused request.
 fetch :: Aff Response -> Aff (Either SyncRefusal String)
