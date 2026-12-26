@@ -274,26 +274,43 @@ theorem direct_due {id : Digest} {g : Group} {a : Action} {q : Proposal}
     split <;> exact ⟨rfl, rfl, rfl⟩
   all_goals exact old h
 
+/-- After an action is judged, a proposal has a deadline exactly when a
+    majority of those present approve it. -/
+theorem judge_judged (skew : Nat) (g : Group) (t : Nat) :
+    ∀ p ∈ (judge skew g t).1.proposals,
+      p.due.isSome = passesPresent (judge skew g t).1 p := by
+  intro p hp
+  obtain ⟨q, _, rfl⟩ := List.mem_map.mp hp
+  show (if _ then some _ else Option.none).isSome = passesPresent _ q
+  split
+  · rename_i h; exact h.symm
+  · rename_i h; exact (Bool.not_eq_true _ ▸ h).symm
+
 /-- In a recorded group, a proposal has a deadline exactly when a majority of
     those present approve it. -/
 theorem judged (skew : Nat) (chain : List Action) :
     ∀ p ∈ (group C skew chain).proposals,
       p.due.isSome = passesPresent (group C skew chain) p := by
-  have of : ∀ (g : Group) (a : Action),
-      ∀ p ∈ (g.step (idOf C) skew a).group.proposals,
-        p.due.isSome = passesPresent (g.step (idOf C) skew a).group p := by
-    intro g a p hp
-    rw [step_group] at hp ⊢
-    obtain ⟨q, _, rfl⟩ := List.mem_map.mp hp
-    show (if _ then some _ else Option.none).isSome = passesPresent _ q
-    split
-    · rename_i h; exact h.symm
-    · rename_i h; exact (Bool.not_eq_true _ ▸ h).symm
-  intro p hp
-  rcases List.eq_nil_or_concat chain with rfl | ⟨c, a, rfl⟩
-  · cases hp
-  · rw [List.concat_eq_append, group_append] at hp ⊢
-    exact of _ a p hp
+  suffices ∀ rev : List Action, ∀ p ∈ (group C skew rev.reverse).proposals,
+      p.due.isSome = passesPresent (group C skew rev.reverse) p by
+    simpa using this chain.reverse
+  intro rev
+  induction rev with
+  | nil => intro p hp; cases hp
+  | cons a rev ih =>
+    rw [List.reverse_cons]
+    generalize rev.reverse = c at ih ⊢
+    intro p hp
+    rw [group_append] at hp ⊢
+    by_cases come : a.payload.isCome = true
+    · obtain ⟨to, key, ha⟩ := is_come come
+      rw [step_come _ _ _ _ ha] at hp ⊢
+      rcases arrive_cases skew (group C skew c) a.time a.signer ⟨some to, key⟩
+        with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at hp ⊢
+      · exact ih p hp
+      · exact judge_judged skew _ _ p hp
+    · rw [step_group _ _ _ _ (by simpa using come)] at hp ⊢
+      exact judge_judged skew _ _ p hp
 
 /-- A deadline was set by a recorded action `b`, `wait` and `skew` after it,
     and every recorded action since left it standing. -/
@@ -320,7 +337,42 @@ theorem waited (skew : Nat) (chain : List Action) :
     generalize rev.reverse = c at ih ⊢
     intro p hp d hd
     have here : p ∈ (group C skew (c ++ [a])).proposals := hp
-    rw [group_append, step_group] at hp
+    by_cases come : a.payload.isCome = true
+    · obtain ⟨to, key, ha⟩ := is_come come
+      rw [group_append, step_come _ _ _ _ ha] at hp
+      rcases arrive_cases skew (group C skew c) a.time a.signer ⟨some to, key⟩
+        with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at hp
+      · obtain ⟨pre, b, post, hc, hdl, since⟩ := ih p hp d hd
+        refine ⟨pre, b, post ++ [a], by rw [hc]; simp, hdl, fun l r hlr => ?_⟩
+        rcases List.eq_nil_or_concat r with rfl | ⟨r', x, rfl⟩
+        · have hl : pre ++ b :: l = c ++ [a] := by
+            rw [List.append_nil] at hlr; rw [← hlr, hc]; simp
+          rw [hl]
+          exact ⟨p, here, rfl, rfl, hd⟩
+        · have : post = l ++ r' := by
+            rw [List.concat_eq_append, ← List.append_assoc] at hlr
+            exact (List.append_inj' hlr rfl).1
+          exact since l r' this
+      -- the arrival: every wait starts here
+      refine ⟨c, a, [], rfl, ?_, fun l r hlr => ?_⟩
+      · obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
+        have later := judge_later
+          ((group C skew c).landed a.time ⟨some to, key⟩) a.time
+        obtain ⟨p'', hp'', kept⟩ := later.proposals p' hp'
+        have fresh : p'.due = Option.none := by
+          obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp''
+          exact kept.due
+        change (if _ then some (p'.due.getD _) else Option.none) = some d at hd
+        rw [fresh] at hd
+        rw [group_append, step_come _ _ _ _ ha, e]
+        split at hd
+        · exact (by simpa using hd : _ = d).symm
+        · cases hd
+      · have hl : l = [] := (List.append_eq_nil_iff.mp hlr.symm).1
+        subst hl
+        exact ⟨p, here, rfl, rfl, hd⟩
+    have other : a.payload.isCome = false := by simpa using come
+    rw [group_append, step_group _ _ _ _ other] at hp
     obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
     have later := judge_later
       (direct (idOf C a) ((group C skew c).ready a) a) a.time
@@ -357,7 +409,7 @@ theorem waited (skew : Nat) (chain : List Action) :
       | none =>
         rw [hdue] at hd
         refine ⟨c, a, [], rfl, ?_, fun l r hlr => ?_⟩
-        · rw [group_append, step_group]
+        · rw [group_append, step_group _ _ _ _ other]
           simpa using hd.symm
         · have hl : l = [] := (List.append_eq_nil_iff.mp hlr.symm).1
           subst hl
@@ -418,10 +470,12 @@ theorem eq_of_id {l : List Proposal} (nd : (l.map Proposal.id).Nodup)
 
 /-- A proposal still open and still approved by a majority of those present
     keeps the deadline it had before the action, whatever the action changed,
-    the settings included. -/
+    the settings included. The one exception is the coming that brings the
+    group to another server: there every wait starts again. -/
 theorem deadline_kept {skew : Nat} {judge : Judge} {now : Nat} {s s' : State}
     {a : Action} (reach : Reachable C skew judge s)
     (h : admit C skew judge now s a = some s')
+    (stays : (group C skew (s.chain a.gid)).arrivesWith a = false)
     {p q : Proposal} (hp : p ∈ (group C skew (s.chain a.gid)).proposals)
     (hq : q ∈ (group C skew (s'.chain a.gid)).proposals) (same : q.id = p.id)
     {d : Nat} (had : p.due = some d) (still : q.due.isSome) : q.due = some d := by
@@ -434,7 +488,7 @@ theorem deadline_kept {skew : Nat} {judge : Judge} {now : Nat} {s s' : State}
   have nd' := hi'.ids_nodup a.gid
   rw [chain] at hq nd'
   rw [group_append] at hq
-  generalize hg : group C skew (s.chain a.gid) = g at hp hq
+  generalize hg : group C skew (s.chain a.gid) = g at hp hq stays
   have nd : (g.proposals.map Proposal.id).Nodup := hg ▸ hi.ids_nodup a.gid
   have fresh : p.id ≠ idOf C a := by
     intro e
@@ -444,7 +498,19 @@ theorem deadline_kept {skew : Nat} {judge : Judge} {now : Nat} {s s' : State}
     rw [chain] at twice
     have := (Line.props (chain_digest_inj C) twice).1
     exact (List.nodup_append.mp this).2.2 b hb a (by simp) ab.symm
-  rw [step_group] at hq
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, ha⟩ := is_come come
+    rw [step_come _ _ _ _ ha] at hq
+    have short : g.brings a.signer ⟨some to, key⟩ = false := by
+      simpa [Group.arrivesWith, ha] using stays
+    rcases arrive_cases skew g a.time a.signer ⟨some to, key⟩
+      with ⟨_, e⟩ | ⟨brought, _⟩
+    · rw [e] at hq
+      have : q = p := eq_of_id nd hq hp same
+      rw [this, had]
+    · rw [short] at brought; cases brought
+  have other : a.payload.isCome = false := by simpa using come
+  rw [step_group _ _ _ _ other] at hq
   obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hq
   have due : q'.due = some d := by
     have later := judge_later

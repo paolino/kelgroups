@@ -101,19 +101,6 @@ theorem mark_idle {m : Ident} {skew : Nat} {g : Group} {t : Nat} {p : Proposal}
   subst this
   rfl
 
-theorem enactFull_none {t n : Nat} {acc : Group × List Happening}
-    (h : ∀ p ∈ acc.1.proposals, passesFull acc.1 p = false) : enactFull t n acc = acc := by
-  cases n with
-  | zero => rfl
-  | succ n =>
-    unfold enactFull
-    split
-    · rfl
-    · rename_i p hp
-      have := List.find?_some hp
-      rw [h p (List.mem_of_find?_eq_some hp)] at this
-      cases this
-
 theorem filter_only {l : List Ident} {f : Ident → Bool} {m : Ident} (nd : l.Nodup)
     (hm : m ∈ l) (hf : f m = true) (ho : ∀ x ∈ l, f x = true → x = m) :
     l.filter f = [m] := by
@@ -707,7 +694,8 @@ variable (C : Assumptions)
     admitted and the group takes exactly one step. -/
 theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     {m : Ident} (hk : KeyWorks C m) (gid : GroupId) (t : Nat) (payload : Payload)
-    (hng : payload.isGenesis = false) (happ : ∀ d, payload ≠ .app d)
+    (hng : payload.isGenesis = false) (hnc : payload.isCome = false)
+    (happ : ∀ d, payload ≠ .app d)
     (ht : (group C skew (s.chain gid)).last ≤ t)
     (hm : m ∈ (advance (group C skew (s.chain gid)) t).1.members)
     (hr : ∀ a : Action, a.signer = m → a.payload = payload →
@@ -737,8 +725,9 @@ theorem own_action {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         split
         · rename_i d hd; exact absurd hd (happ d)
         · rfl
-      simp only [groupOk, fresh, a, hng, hc, Bool.false_or, Bool.and_true,
-        hr a rfl rfl, decide_eq_true ht, Nat.le_refl, decide_true,
+      simp only [groupOk, Group.judgedOn, fresh, a, hng, hnc, hc, Bool.false_eq_true, if_false,
+        Bool.false_or, Bool.and_true, hr a rfl rfl, decide_eq_true ht,
+        Nat.le_refl, decide_true,
         decide_eq_true (Nat.le_add_right t skew), Bool.true_and]
       exact happok
   have self : (s.append a).chain gid = s.chain gid ++ [a] := by
@@ -763,7 +752,7 @@ theorem wake_up {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         (advance (group C skew (s.chain gid)) t).1.config := by
   obtain ⟨snd, hm, silent, props⟩ := wake w hfar
   obtain ⟨a, s', hs, hg, htime, hpay, hadm, hi', hgroup, _⟩ :=
-    own_action C hi hk gid t .present rfl (fun _ h => by cases h) w.now_le hm
+    own_action C hi hk gid t .present rfl rfl (fun _ h => by cases h) w.now_le hm
       (judge := judge) fun a _ hp => by simp [membershipOk, hp]
   refine ⟨s', .step t a hs hg hadm (.refl _), hi', ?_⟩
   generalize hg₀ : group C skew (s.chain gid) = g at *
@@ -790,8 +779,8 @@ theorem wake_up {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     fun p hp => passesFull_none (noApprovals p hp).1
   have j := judge_quiet (skew := skew) (t := t) full
   have result : group C skew (s'.chain gid) =
-      { (Sovereign.judge skew (cleanup (g'.see m t)) t).1 with last := t } := by
-    rw [hgroup, step_group, direct', htime]
+      { (Sovereign.judge skew (cleanup (g'.see m t)) t).1 with last := t, coming := [] } := by
+    rw [hgroup, step_group _ _ _ a (by rw [hpay]; rfl), direct', htime]
   have sound' := hi'.sound gid
   rw [result, j] at sound' ⊢
   refine ⟨⟨sound', hm, fun x hx h => ?_, ?_, ?_, rfl, fun q hq => ?_⟩, rfl⟩
@@ -859,7 +848,7 @@ theorem keep_waiting {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s
     · simp at hq; subst hq
       rw [w.due] at he; cases he; exact hud
   obtain ⟨a, s', hs, hg, htime, hpay, hadm, hi', hgroup, _⟩ :=
-    own_action C hi hk gid u .present rfl (fun _ h => by cases h)
+    own_action C hi hk gid u .present rfl rfl (fun _ h => by cases h)
       (by rw [w.last]; exact htu) (by rw [calm]; exact w.member)
       (judge := judge) fun a _ hp => by simp [membershipOk, hp]
   refine ⟨s', .step u a hs hg hadm (.refl _), hi', ?_⟩
@@ -905,8 +894,8 @@ theorem keep_waiting {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s
     rfl
   have result : group C skew (s'.chain gid) =
       { cleanup (cleanup { g with seen := upd g.seen m u }) with
-        proposals := A₂ ++ [p], last := u } := by
-    rw [hgroup, step_group, direct', htime, j, hA₂, List.map_append,
+        proposals := A₂ ++ [p], last := u, coming := [] } := by
+    rw [hgroup, step_group _ _ _ a (by rw [hpay]; rfl), direct', htime, j, hA₂, List.map_append,
       map_idle fun q hq => (idle₂ q hq).1, List.map_cons, List.map_nil, marked]
   rw [result] at sound' ⊢
   exact ⟨⟨sound', w.member, w.alone, w.here, upd_same _ _ _, rfl, hud,
@@ -999,7 +988,7 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     rw [hn]
     simp only [advanceFrom, first, tickd, advanceFrom_none quiet]
   obtain ⟨a, s', hs, hg, htime, hpay, hadm, hi', hgroup, _⟩ :=
-    own_action C hi hk gid d .present rfl (fun _ h => by cases h)
+    own_action C hi hk gid d .present rfl rfl (fun _ h => by cases h)
       (by rw [hg₀, w.last]; exact htd) (by rw [hg₀, advanced]; exact rmember)
       (judge := judge) fun a _ hp => by simp [membershipOk, hp]
   refine ⟨s', .step d a hs hg hadm (.refl _), hi', ?_⟩
@@ -1018,8 +1007,8 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
   have j := judge_quiet (skew := skew) (t := d) (g := cleanup (r.see m d))
     fun q hq => passesFull_none (idle q hq).approvals
   have result : group C skew (s'.chain gid) =
-      { cleanup (cleanup (r.see m d)) with last := d } := by
-    rw [hgroup, step_group, direct', htime, j, map_idle idle]
+      { cleanup (cleanup (r.see m d)) with last := d, coming := [] } := by
+    rw [hgroup, step_group _ _ _ a (by rw [hpay]; rfl), direct', htime, j, map_idle idle]
   rw [result] at sound' ⊢
   have eff : Effect r p.mutation := hr ▸ effect_enact w.valid
   refine ⟨effect_congr rfl rfl rfl rfl eff, rmember, rfl, fun nogrant => ?_⟩
@@ -1110,7 +1099,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     · rw [he] at hstand; simpa [he] using hstand
     · rfl
   obtain ⟨a, s₁, hs₁, hg₁, htime₁, hpay₁, hadm₁, hi₁, hgroup₁, fresh₁⟩ :=
-    own_action C hi hk gid t (.propose mu) rfl (fun _ h => by cases h)
+    own_action C hi hk gid t (.propose mu) rfl rfl (fun _ h => by cases h)
       (by rw [c.last]; exact Nat.le_refl _) (by rw [calm₀]; exact c.member)
       (judge := judge) hr₁
   generalize hg₀ : group C skew (s.chain gid) = g at *
@@ -1173,8 +1162,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
     rw [passesPresent_none (p := p₀) rfl]
     rfl
   have result₁ : group C skew (s₁.chain gid) =
-      { cleanup e₁ with proposals := A ++ [p₀], last := t } := by
-    rw [hgroup₁, step_group, hd₁, htime₁, judge_quiet full₁, hA, List.map_append,
+      { cleanup e₁ with proposals := A ++ [p₀], last := t, coming := [] } := by
+    rw [hgroup₁, step_group _ _ _ a (by rw [hpay₁]; rfl), hd₁, htime₁, judge_quiet full₁, hA, List.map_append,
       map_idle fun q hq => (idleA q hq).1, List.map_cons, List.map_nil, mark₁]
   have sound₁ := hi₁.sound gid
   generalize hg₂ : group C skew (s₁.chain gid) = h at *
@@ -1223,7 +1212,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         hh', none, onlyM]
       simp
   obtain ⟨b, s₂, hs₂, hg₂', htime₂, hpay₂, hadm₂, hi₂, hgroup₂, _⟩ :=
-    own_action C hi₁ hk gid t (.approve p₀.id) rfl (fun _ h => by cases h)
+    own_action C hi₁ hk gid t (.approve p₀.id) rfl rfl (fun _ h => by cases h)
       (by rw [hg₂, hl']; exact Nat.le_refl _)
       (by rw [hg₂, calm₁]; show m ∈ h.members; rw [hm']; exact c.member)
       (judge := judge) (by rw [hg₂]; exact hr₂)
@@ -1278,8 +1267,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
           Group.see, hm, ha, hh, hp, hc]
     rw [same (cleanup e₂) g e₂m.1 e₂m.2.1 e₂m.2.2.1 e₂p e₂m.2.2.2.1]; exact hvalid
   have result₂ : group C skew (s₂.chain gid) =
-      { (Sovereign.judge skew e₂ t).1 with last := t } := by
-    rw [hgroup₂, step_group, hd₂, htime₂]
+      { (Sovereign.judge skew e₂ t).1 with last := t, coming := [] } := by
+    rw [hgroup₂, step_group _ _ _ b (by rw [hpay₂]; rfl), hd₂, htime₂]
   by_cases hfull : passesFull (cleanup e₂) p₁ = true
   · -- `m` is the only admin: enacted at once
     have found : (cleanup e₂).proposals.find? (passesFull (cleanup e₂)) = some p₁ := by
@@ -1316,7 +1305,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
         exact hr
       unfold Sovereign.judge
       simp only [step]
-    have result : group C skew (s₂.chain gid) = { r with last := t } := by
+    have result : group C skew (s₂.chain gid) = { r with last := t, coming := [] } := by
       rw [result₂, enacted, map_idle rprops]
     have sound₂ := hi₂.sound gid
     rw [result] at sound₂
@@ -1428,7 +1417,7 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       show { p₁ with due := some (t + skew + e₂.config.wait) } = p₂
       rw [e₂m.2.2.2.1]
     have result : group C skew (s₂.chain gid) =
-        { cleanup e₂ with proposals := D ++ [p₂], last := t } := by
+        { cleanup e₂ with proposals := D ++ [p₂], last := t, coming := [] } := by
       rw [result₂, judge_quiet full₂, hD, List.map_append,
         map_idle fun q hq => (idleD q hq).1, List.map_cons, List.map_nil, mark₂]
     have sound₂ := hi₂.sound gid
@@ -1447,7 +1436,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       · refine c.alone x (e₂m.1 ▸ hx) ?_
         have : e₂.here x = true := hxh
         rw [e₂m.2.2.1] at this; exact this
-      · show mu.validAt { cleanup e₂ with proposals := D ++ [p₂], last := t } = true
+      · show mu.validAt
+          { cleanup e₂ with proposals := D ++ [p₂], last := t, coming := [] } = true
         rw [← valid₂]; cases mu <;> rfl
     obtain ⟨s₃, run', hi₃, done⟩ :=
       carry C (judge := judge) hk gid (d - t) s₂ t (Nat.le_refl _) hi₂ pend

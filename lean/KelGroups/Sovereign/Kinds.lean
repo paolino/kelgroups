@@ -310,9 +310,9 @@ theorem each_acts_with_their_own_key {C : Assumptions} {skew : Nat} {judge : Jud
     (hng : payload.isGenesis = false) (happ : ∀ d, payload ≠ .app d)
     (ht : (group (S.over C) skew (s.chain gid)).last ≤ t)
     (hm : m ∈ (advance (group (S.over C) skew (s.chain gid)) t).1.members)
-    (allowed : ∀ a : Action, a.signer = m → a.payload = payload →
+    (allowed : ∀ a : Action, a.signer = m → a.payload = payload → a.time = t →
       membershipOk skew (madeFor s gid)
-        ((advance (group (S.over C) skew (s.chain gid)) t).1.see m t) a = true) :
+        (((group (S.over C) skew (s.chain gid)).judgedOn a).see m t) a = true) :
     ∃ (a : Action) (s' : State), a.signer = m ∧ a.gid = gid ∧ a.time = t ∧
       a.payload = payload ∧ admit (S.at C s) skew judge t s a = some s' := by
   have recorded := inv_reachable _ (run_reachable S h)
@@ -326,9 +326,71 @@ theorem each_acts_with_their_own_key {C : Assumptions} {skew : Nat} {judge : Jud
     refine ⟨sig, ?_⟩
     show S.eventOk (s.kel m) (.ixn ⟨m, g, p, pl, prev, time, sig⟩) = true
     simp [Scheme.eventOk, held, ok]
-  obtain ⟨a, s', hs, hg, htime, hp, taken, _⟩ :=
-    own_action (S.at C s) same works gid t payload hng happ ht hm allowed
-  exact ⟨a, s', hs, hg, htime, hp, taken⟩
+  by_cases come : payload.isCome = true
+  · -- a coming is judged where the last action left the group: time does not run
+    have member : m ∈ (group (S.over C) skew (s.chain gid)).members :=
+      (later_advance _ t).members m hm
+    have hosted := same.hosted (S.at C s) member
+    obtain ⟨e, last⟩ : ∃ e, (s.kel m).getLast? = some e :=
+      ⟨_, List.getLast?_eq_some_getLast hosted⟩
+    obtain ⟨sig, signed⟩ :=
+      works gid (C.digest e) payload (head (S.at C s) (s.chain gid)) t
+    let a : Action := ⟨m, gid, C.digest e, payload, head (S.at C s) (s.chain gid), t, sig⟩
+    have taken : Admissible (S.at C s) skew judge t s a := by
+      refine ⟨signed, ?_, rfl, fun h => ?_, ?_⟩
+      · show tip (S.at C s) (s.kel m) = some (C.digest e)
+        simp [tip, last]
+        rfl
+      · rw [show a.payload = payload from rfl, hng] at h; cases h
+      · have judged : (group (S.at C s) skew (s.chain gid)).judgedOn a =
+            group (S.over C) skew (s.chain gid) := by
+          simp [Group.judgedOn, a, come]
+          rfl
+        have ok := allowed a rfl rfl rfl
+        have app : appOk judge (s.chain gid) a = true := by
+          unfold appOk
+          split
+          · rename_i d hd; exact absurd hd (happ d)
+          · rfl
+        have inside : (group (S.over C) skew (s.chain gid)).members.contains m = true :=
+          List.contains_iff_mem.mpr member
+        have free : fresh skew t (group (S.over C) skew (s.chain gid)).last t = true := by
+          simp [fresh, ht]
+        have judged' : (group (S.over C) skew (s.chain gid)).judgedOn a =
+            group (S.over C) skew (s.chain gid) := by
+          simp [Group.judgedOn, a, come]
+        rw [judged'] at ok
+        unfold groupOk
+        rw [show (group (S.at C s) skew (s.chain a.gid)).judgedOn a =
+          group (S.over C) skew (s.chain gid) from judged]
+        show (fresh skew t (group (S.over C) skew (s.chain gid)).last t &&
+          (payload.isGenesis ||
+            (group (S.over C) skew (s.chain gid)).members.contains m) &&
+          membershipOk skew (madeFor s gid)
+            ((group (S.over C) skew (s.chain gid)).see m t) a &&
+          appOk judge (s.chain gid) a) = true
+        rw [free, inside, ok, app, hng]
+        rfl
+    exact ⟨a, s.append a, rfl, rfl, rfl, rfl, if_pos taken⟩
+  · have other : payload.isCome = false := by simpa using come
+    obtain ⟨a, s', hs, hg, htime, hp, taken, _⟩ :=
+      own_action (S.at C s) same works gid t payload hng other happ ht hm (fun a hs hp => by
+        -- as judged at this time
+        have ok := allowed { a with time := t } hs hp rfl
+        have here : (group (S.over C) skew (s.chain gid)).judgedOn { a with time := t } =
+            (advance (group (S.over C) skew (s.chain gid)) t).1 := by
+          simp [Group.judgedOn, hp, other]
+        rw [here] at ok
+        -- the rules read who signs and what, not when
+        have timeless : ∀ g : Group,
+            membershipOk skew (madeFor s gid) g { a with time := t } =
+              membershipOk skew (madeFor s gid) g a := by
+          intro g
+          unfold membershipOk direct
+          cases a.payload <;> rfl
+        rw [timeless] at ok
+        exact ok)
+    exact ⟨a, s', hs, hg, htime, hp, taken⟩
 
 /-! ## The group reads no key -/
 
@@ -344,8 +406,13 @@ theorem the_group_reads_no_key (idOf idOf' : Action → Digest) (skew : Nat)
       a.payload = a'.payload → idOf a = idOf' a' →
       (g.step idOf skew a).group = (g.step idOf' skew a').group := by
     intro g a a' signer time payload name
-    unfold Group.step direct
-    simp only [signer, time, payload, name]
+    by_cases come : a.payload.isCome = true
+    · obtain ⟨to, key, coming⟩ := is_come come
+      have coming' : a'.payload = .come to key := payload ▸ coming
+      simp only [Group.step, coming, coming', signer, time]
+    · have other : a.payload.isCome = false := by simpa using come
+      rw [step_group _ _ _ _ other, step_group _ _ _ _ (payload ▸ other)]
+      simp only [Group.ready, direct, signer, time, payload, name]
   have fold : ∀ (l l' : List Action) (g : Group),
       l.map (fun a => (a.signer, a.time, a.payload, idOf a)) =
         l'.map (fun a => (a.signer, a.time, a.payload, idOf' a)) →
@@ -375,8 +442,8 @@ theorem the_rules_read_no_key (skew : Nat) (ours : Ident → Bool) (judge : Judg
     (sig : Signature) (blind : judge chain a = judge chain { a with p := p, sig := sig }) :
     groupOk skew ours judge now chain g a =
       groupOk skew ours judge now chain g { a with p := p, sig := sig } := by
-  unfold groupOk membershipOk appOk
-  cases e : a.payload <;> simp_all [direct]
+  unfold groupOk membershipOk appOk Group.judgedOn
+  cases e : a.payload <;> simp_all [direct, Payload.isCome]
 
 end
 

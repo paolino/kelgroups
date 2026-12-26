@@ -527,10 +527,126 @@ theorem later_ready (g : Group) (a : Action) : Later g (g.ready a) :=
 theorem ready_here (g : Group) (a : Action) : (g.ready a).here a.signer = true :=
   (see_here (advance g a.time).1 a.signer a.signer a.time).mpr (.inl rfl)
 
-theorem step_group (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
+theorem step_on (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action)
+    (other : a.payload.isCome = false) : g.step idOf skew a = g.stepOn idOf skew a := by
+  unfold Group.step
+  cases hp : a.payload <;> simp_all [Payload.isCome]
+
+theorem step_group (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action)
+    (other : a.payload.isCome = false) :
     (g.step idOf skew a).group =
-      { (judge skew (direct (idOf a) (g.ready a) a) a.time).1 with last := a.time } :=
-  rfl
+      { (judge skew (direct (idOf a) (g.ready a) a) a.time).1 with
+        last := a.time, coming := [] } := by
+  rw [step_on idOf skew g a other]; rfl
+
+theorem step_come (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action)
+    {to : Address} {key : ServerKey} (coming : a.payload = .come to key) :
+    (g.step idOf skew a).group =
+      g.arrive skew a.time a.signer ⟨some to, key⟩ := by
+  unfold Group.step
+  simp only [coming]
+
+theorem is_come {p : Payload} (h : p.isCome = true) : ∃ to key, p = .come to key := by
+  cases p <;> simp_all [Payload.isCome]
+
+theorem judgedOn_members (g : Group) (a : Action) :
+    ∀ x ∈ (g.judgedOn a).members, x ∈ g.members := by
+  unfold Group.judgedOn
+  split
+  · exact fun _ h => h
+  · exact (later_advance g a.time).members
+
+theorem arrive_cases (skew : Nat) (g : Group) (t : Nat) (x : Ident) (site : Site) :
+    (g.brings x site = false ∧ g.arrive skew t x site =
+        { g with coming := g.coming ++ [(x, site)], last := t }) ∨
+    (g.brings x site = true ∧ g.arrive skew t x site =
+        { (judge skew (g.landed t site) t).1 with last := t, coming := [] }) := by
+  unfold Group.arrive
+  cases h : g.brings x site <;> simp
+
+theorem arrive_last (skew : Nat) (g : Group) (t : Nat) (x : Ident) (site : Site) :
+    (g.arrive skew t x site).last = t := by
+  rcases arrive_cases skew g t x site with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [h]
+
+theorem step_last (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
+    (g.step idOf skew a).group.last = a.time := by
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, hp⟩ := is_come come
+    rw [step_come idOf skew g a hp]
+    exact arrive_last _ _ _ _ _
+  have other : a.payload.isCome = false := by simpa using come
+  rw [step_group idOf skew g a other]
+
+/-! ## Nothing stays approved by all -/
+
+theorem enactFull_none {t n : Nat} {acc : Group × List Happening}
+    (h : ∀ p ∈ acc.1.proposals, passesFull acc.1 p = false) : enactFull t n acc = acc := by
+  cases n with
+  | zero => rfl
+  | succ n =>
+    unfold enactFull
+    split
+    · rfl
+    · rename_i p hp
+      have := List.find?_some hp
+      rw [h p (List.mem_of_find?_eq_some hp)] at this
+      cases this
+
+theorem hush_count (g : Group) (t : Nat) (who : List Ident) :
+    (hush g t who).1.proposals.length = g.proposals.length := by
+  unfold hush; split <;> simp
+
+/-- Enacting a proposal closes it. -/
+theorem enact_fewer {g : Group} {t : Nat} {p : Proposal} (hp : p ∈ g.proposals) :
+    (enact g t p).1.proposals.length < g.proposals.length := by
+  have less : (g.proposals.filter (·.id != p.id)).length < g.proposals.length :=
+    List.length_filter_lt_length_iff_exists.mpr ⟨p, hp, by simp⟩
+  refine Nat.lt_of_le_of_lt ?_ less
+  unfold enact
+  dsimp only
+  split
+  · show (lapse _ t).1.proposals.length ≤ _
+    unfold lapse
+    rw [hush_count]
+    have dropped : ∀ h : Group, (cleanup h).proposals.length ≤ h.proposals.length := by
+      intro h
+      simp only [cleanup, List.length_map]
+      exact List.length_filter_le _ _
+    refine Nat.le_trans (dropped _) ?_
+    rw [apply_proposals]
+    exact Nat.le_refl _
+  · exact Nat.le_refl _
+
+theorem enactFull_settles (t : Nat) :
+    ∀ (n : Nat) (acc : Group × List Happening), acc.1.proposals.length ≤ n →
+      ∀ p ∈ (enactFull t n acc).1.proposals,
+        passesFull (enactFull t n acc).1 p = false := by
+  intro n
+  induction n with
+  | zero =>
+    intro acc h p hp
+    have empty := List.length_eq_zero_iff.mp (Nat.le_zero.mp h)
+    change p ∈ acc.1.proposals at hp
+    rw [empty] at hp
+    cases hp
+  | succ n ih =>
+    intro acc h
+    unfold enactFull
+    split
+    · rename_i none
+      exact fun p hp => by simpa using List.find?_eq_none.mp none p hp
+    · rename_i q hq
+      have := enact_fewer (t := t) (List.mem_of_find?_eq_some hq)
+      exact ih _ (by show (enact acc.1 t q).1.proposals.length ≤ n; omega)
+
+/-- After an action is judged, no open proposal is approved by a majority of
+    all the admins. -/
+theorem judge_settles (skew : Nat) (g : Group) (t : Nat) :
+    ∀ p ∈ (judge skew g t).1.proposals, passesFull (judge skew g t).1 p = false := by
+  intro p hp
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+  exact enactFull_settles t g.proposals.length (cleanup g, [])
+    (by simp only [cleanup, List.length_map]; exact List.length_filter_le _ _) q hq
 
 /-- What judging keeps of a proposal: everything but its deadline. -/
 theorem judge_proposals (skew : Nat) (g : Group) (t : Nat) :
@@ -575,6 +691,81 @@ theorem judge_sound (skew : Nat) (g : Group) (t : Nat) (s : Sound g) :
       configs := fun q hq c hc => by
         obtain ⟨p, hp, hm, _⟩ := keep q hq
         exact s'.configs p hp c (hm ▸ hc) }
+
+/-! ## Arriving -/
+
+theorem landed_sound {g : Group} (s : Sound g) (t : Nat) (site : Site) :
+    Sound (g.landed t site) := by
+  have from_ : ∀ q ∈ (g.landed t site).proposals,
+      ∃ p ∈ g.proposals, q = { p with due := Option.none } := by
+    intro q hq
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+    exact ⟨p, (List.mem_filter.mp hp).1, rfl⟩
+  exact
+    { admins_members := s.admins_members
+      guard := s.guard
+      members_nodup := s.members_nodup
+      admins_nodup := s.admins_nodup
+      approvals_here := fun q hq x hx => by
+        obtain ⟨p, hp, rfl⟩ := from_ q hq
+        show (g.here x || g.members.contains x) = true
+        rw [s.approvals_here p hp x hx]; rfl
+      timed := s.timed
+      configs := fun q hq c hc => by
+        obtain ⟨p, hp, rfl⟩ := from_ q hq
+        exact s.configs p hp c hc }
+
+theorem arrive_sound {g : Group} (s : Sound g) (skew t : Nat) (x : Ident)
+    (site : Site) : Sound (g.arrive skew t x site) := by
+  rcases arrive_cases skew g t x site with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [h]
+  · exact
+      { admins_members := s.admins_members
+        guard := s.guard
+        members_nodup := s.members_nodup
+        admins_nodup := s.admins_nodup
+        approvals_here := s.approvals_here
+        timed := s.timed
+        configs := s.configs }
+  · have sj := judge_sound skew _ t (landed_sound s t site)
+    exact
+      { admins_members := sj.admins_members
+        guard := sj.guard
+        members_nodup := sj.members_nodup
+        admins_nodup := sj.admins_nodup
+        approvals_here := sj.approvals_here
+        timed := sj.timed
+        configs := sj.configs }
+
+theorem arrive_members {g : Group} {skew t : Nat} {x y : Ident} {site : Site}
+    (h : y ∈ (g.arrive skew t x site).members) : y ∈ g.members := by
+  rcases arrive_cases skew g t x site with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h
+  · exact h
+  · exact judge_members skew (g.landed t site) t y h
+
+theorem arrive_ids (g : Group) (skew t : Nat) (x : Ident) (site : Site) :
+    ((g.arrive skew t x site).proposals.map Proposal.id).Sublist
+      (g.proposals.map Proposal.id) := by
+  rcases arrive_cases skew g t x site with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e]
+  · exact .refl _
+  have landed : ((g.landed t site).proposals.map Proposal.id).Sublist
+      (g.proposals.map Proposal.id) := by
+    show (((g.proposals.filter _).map _).map Proposal.id).Sublist _
+    rw [List.map_map]
+    exact List.filter_sublist.map _
+  refine List.Sublist.trans ?_ landed
+  show ((List.map _ _).map Proposal.id).Sublist _
+  rw [List.map_map]
+  exact (judge_later _ t).ids
+
+theorem arrive_proposals {g : Group} {skew t : Nat} {x : Ident} {site : Site}
+    {q : Proposal} (h : q ∈ (g.arrive skew t x site).proposals) :
+    ∃ p ∈ g.proposals, q.id = p.id ∧ q.mutation = p.mutation ∧
+      ∀ y ∈ q.approvals, y ∈ p.approvals := by
+  rcases arrive_cases skew g t x site with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h
+  · exact ⟨q, h, rfl, rfl, fun _ hy => hy⟩
+  obtain ⟨d, hd, hid, _, hmut, happ⟩ := judge_proposals skew (g.landed t site) t q h
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd
+  exact ⟨p, (List.mem_filter.mp hp).1, hid, hmut, happ⟩
 
 theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Action}
     (id : Digest) (s : Sound (cleanup g)) (hm : membershipOk skew ours g a = true)
@@ -676,17 +867,24 @@ theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Actio
           exact s.configs p hpm c (he ▸ hc) }
   | present => exact s
   | app d => exact s
+  | come to key => exact s
 
 /-- A step whose action meets the group rules keeps the group sound. -/
 theorem step_sound {idOf : Action → Digest} {skew : Nat} {ours : Ident → Bool}
     {g : Group} {a : Action} (s : Sound g)
-    (hm : membershipOk skew ours ((advance g a.time).1.see a.signer a.time) a = true) :
+    (hm : membershipOk skew ours ((g.judgedOn a).see a.signer a.time) a = true) :
     Sound (g.step idOf skew a).group := by
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, hp⟩ := is_come come
+    rw [step_come idOf skew g a hp]
+    exact arrive_sound s _ _ _ _
+  have other : a.payload.isCome = false := by simpa using come
+  simp only [Group.judgedOn, other, Bool.false_eq_true, if_false] at hm
   have sr : Sound (g.ready a) := (later_ready g a).sound s
   have sd : Sound (direct (idOf a) (g.ready a) a) :=
     direct_sound _ sr hm (ready_here g a)
   have sj := judge_sound skew _ a.time sd
-  rw [step_group]
+  rw [step_group idOf skew g a other]
   exact
     { admins_members := sj.admins_members
       guard := sj.guard
@@ -702,7 +900,12 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
     {x : Ident} (h : x ∈ (g.step idOf skew a).group.members) :
     x ∈ g.members ∨ a.payload = .add x ∨
       ((∃ c k, a.payload = .genesis c k) ∧ a.signer = x) := by
-  rw [step_group] at h
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, hp⟩ := is_come come
+    rw [step_come idOf skew g a hp] at h
+    exact .inl (arrive_members h)
+  have other : a.payload.isCome = false := by simpa using come
+  rw [step_group idOf skew g a other] at h
   have hd := judge_members skew _ a.time x h
   have old : x ∈ (g.ready a).members → x ∈ g.members := (later_ready g a).members x
   unfold direct at hd
@@ -721,12 +924,18 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
   | approve i => simp only [hp] at hd; exact .inl (old hd)
   | present => simp only [hp] at hd; exact .inl (old hd)
   | app d => simp only [hp] at hd; exact .inl (old hd)
+  | come to key => simp only [hp] at hd; exact .inl (old hd)
 
 /-- An action closes proposals or keeps them; only its own may be new, and is
     the last. -/
 theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action) :
     ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
       (g.proposals.map Proposal.id ++ [idOf a]) := by
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, hp⟩ := is_come come
+    rw [step_come idOf skew g a hp]
+    exact (arrive_ids g _ _ _ _).trans (List.sublist_append_left _ _)
+  have other : a.payload.isCome = false := by simpa using come
   have own : ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id).Sublist
       ((g.ready a).proposals.map Proposal.id ++ [idOf a]) := by
     unfold direct
@@ -741,7 +950,7 @@ theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action
     all_goals exact List.sublist_append_left _ _
   have judged : ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
       ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id) := by
-    rw [step_group]
+    rw [step_group idOf skew g a other]
     show ((List.map _ _).map Proposal.id).Sublist _
     rw [List.map_map]
     exact (judge_later _ a.time).ids
@@ -755,7 +964,13 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
         ∀ x ∈ q.approvals,
           x ∈ p.approvals ∨ (x = a.signer ∧ a.payload = .approve q.id)) ∨
     (q.id = idOf a ∧ q.approvals = []) := by
-  rw [step_group] at h
+  by_cases come : a.payload.isCome = true
+  · obtain ⟨to, key, hp⟩ := is_come come
+    rw [step_come idOf skew g a hp] at h
+    obtain ⟨p, hp, hid, hmut, happ⟩ := arrive_proposals h
+    exact .inl ⟨p, hp, hid, hmut, fun x hx => .inl (happ x hx)⟩
+  have other : a.payload.isCome = false := by simpa using come
+  rw [step_group idOf skew g a other] at h
   obtain ⟨d, hd, hid, _, hmut, happ⟩ := judge_proposals skew _ a.time q h
   have old : ∀ r ∈ (g.ready a).proposals, ∃ p ∈ g.proposals, Kept p r :=
     (later_ready g a).proposals
@@ -774,6 +989,7 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
   | leave => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | present => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | app n => simp only [hp] at hd; exact .inl (hp ▸ same hd)
+  | come to key => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | propose m =>
     simp only [hp] at hd
     rcases List.mem_append.mp hd with hd | hd
