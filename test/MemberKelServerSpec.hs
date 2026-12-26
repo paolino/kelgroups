@@ -54,6 +54,7 @@ import MemberKelFixtures
     , genKeyPair
     , genKeySet
     , genRotChain
+    , inceptionAs
     , inceptionFor
     , inceptionOf
     , interactChain
@@ -169,6 +170,20 @@ spec = describe "member KEL endpoints (POST /kel, GET /kel/<prefix>)" $ do
             $ \(cur, next) -> ioProperty $ withServer $ \srv ->
                 refused 422 "noGroupNamed"
                     <$> postKel srv (signAll (ksPairs cur) (inceptionFor [] cur next))
+
+        prop
+            "an inception without an ML-KEM key, or with one that is none, is refused with 422 noQuantumKey"
+            $ forAll ((,) <$> genKeySet <*> genKeySet)
+            $ \(cur, next) -> ioProperty $ withServer $ \srv -> do
+                let posted anchor =
+                        refused 422 "noQuantumKey"
+                            <$> postKel srv (signAll (ksPairs cur) (inceptionAs [anchor] cur next))
+                    found = "t" .= ("found" :: Text)
+                    ones = T.replicate 1578 "_" <> "8"
+                conjoin
+                    <$> mapM
+                        posted
+                        [object [found], object [found, "quantum" .= ones]]
 
         prop
             "INV-38-ICP-NEXT/http: an inception without a next-key \

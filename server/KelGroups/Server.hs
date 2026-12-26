@@ -395,6 +395,7 @@ groupRefusalStatus = \case
     InClear -> status422
     KeyNeeded -> status409
     KeyNotForThem -> status409
+    UnknownRecipe -> status422
     MovedAway _ -> status410
     ApplicationRefused _ -> status422
 
@@ -435,6 +436,7 @@ groupRefusalName = \case
     InClear -> "inClear"
     KeyNeeded -> "keyNeeded"
     KeyNotForThem -> "keyNotForThem"
+    UnknownRecipe -> "unknownRecipe"
     MovedAway _ -> "movedAway"
     ApplicationRefused r -> refusalClass r
 
@@ -461,6 +463,7 @@ refusalStatus = \case
     PrefixNotSaid -> status422
     InceptionNotFirst -> status422
     NoGroupNamed -> status422
+    NoQuantumKey -> status422
     MissingNextCommitment -> status422
     ThresholdOutOfRange -> status422
     WitnessesPresent -> status422
@@ -476,6 +479,7 @@ refusalName = \case
     PrefixNotSaid -> "prefixNotSaid"
     InceptionNotFirst -> "inceptionNotFirst"
     NoGroupNamed -> "noGroupNamed"
+    NoQuantumKey -> "noQuantumKey"
     MissingNextCommitment -> "missingNextCommitment"
     ThresholdOutOfRange -> "thresholdOutOfRange"
     WitnessesPresent -> "witnessesPresent"

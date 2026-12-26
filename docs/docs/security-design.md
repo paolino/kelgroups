@@ -216,6 +216,9 @@ flowchart TD
   member's tip: it is refused, and the member signs it again.
 - **Pre-rotation is mandatory.** Every inception and rotation commits to the
   digest of the next key.
+- **The ML-KEM key goes with the signing key.** Both are made from one secret, and
+  every inception and rotation writes the public one: the member keeps one secret
+  as before.
 - **Split custody.** The current key lives on the device; the next key is backed
   up separately.
 - **Stolen current key.** The member rotates with the next key. Actions admitted
@@ -243,8 +246,10 @@ says what it is for, in one anchor and nothing else:
 | `{"t": "found"}` | founds a group, whose identifier is its own |
 | `{"t": "join", "group": <id>}` | takes part in the group named |
 
-Either may also hold `"introduction": <digest>`. The server, whoever replays a
-history and the browser refuse any other inception (`noGroupNamed`).
+Either may also hold `"introduction": <digest>`, and both hold the member's ML-KEM public key,
+behind which a [locked group](locked-groups.md#two-locks) puts their copy of its key. The server,
+whoever replays a history and the browser refuse any other inception (`noGroupNamed`, or
+`noQuantumKey` for the key).
 
 An identity made for one group is refused in every other (`madeForAnotherGroup`):
 the add is judged on the inception alone, so it fails before the identity has
@@ -361,7 +366,9 @@ replacements among them.
 
 In a group without a key the server reads everything its members do. In a group that has one it reads who
 is a member, who signed and when, and nothing of what the application is given:
-[Groups only their members can read](locked-groups.md).
+[Groups only their members can read](locked-groups.md). Breaking one of X25519 and
+ML-KEM-768 alone does not change that. Signatures are not covered: a large quantum
+computer would forge them.
 
 ## Signing in to read
 
