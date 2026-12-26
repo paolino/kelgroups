@@ -13,7 +13,6 @@ words, and refuses the word @no@.
 module LockedGroupSpec (spec) where
 
 import Data.Aeson (Value (..), object, (.=))
-import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (second)
 import Data.ByteArray (convert)
 import Data.ByteString qualified as B
@@ -37,7 +36,7 @@ import KelGroups.Replay (lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
 import Keri.Event
     ( Event (Inception)
-    , InceptionData (anchors, keys)
+    , InceptionData (keys)
     , eventPrefix
     )
 import MemberKelFixtures
@@ -282,19 +281,6 @@ with other who pl w = ok (signs who pl locked w)
 changes :: World -> [Bool]
 changes = map (isJust . keyChange . locking) . chainActions . chainOf
 
-{- | The same anchor with 1184 bytes, all ones, where the ML-KEM key is: of
-the right length, and no key.
--}
-junkQuantum :: Value -> Value
-junkQuantum = \case
-    Object o ->
-        Object $
-            KeyMap.insert
-                "quantum"
-                (String (T.replicate 1578 "_" <> "8"))
-                o
-    other -> other
-
 -- | A copy of zeros.
 nothing :: Text
 nothing = T.replicate 1558 "A"
@@ -440,63 +426,53 @@ spec = describe "a group that has a key" $ do
             says anna "three" . says carla "two" $
                 with (drop 1) bruno Present only
 
-    for_
-        [
-            ( "signing"
-            , \d -> d{keys = "nokey" : keys d}
-            , const "nokey"
-            )
-        ,
-            ( "ML-KEM"
-            , \d -> d{anchors = map junkQuantum (anchors d)}
-            , id
-            )
-        ]
-        $ \(which, spoil, with') ->
-            it ("goes on with a member whose " <> which <> " key is no key") $ do
-                Cast{..} <- generate cast
-                signing <- generate (genKeySetSized 1)
-                next <- generate (genKeySetSized 1)
-                let founder = object ["t" .= ("join" :: Text), "group" .= anna]
-                    event =
-                        resaid . mapInception spoil $
-                            inceptionFor [founder] signing next
-                    who = eventPrefix event
-                    -- After what was put before the real key
-                    at = case event of
-                        Inception d -> length (keys d) - 1
-                        _ -> 0
-                    kel =
-                        ok
-                            (replayKel (signIdx (map (at,) (take 1 (ksPairs signing))) event) [])
-                    two = does anna (Add bruno) world
-                    here =
-                        two
-                            { server =
-                                (server two)
-                                    { hostedKels = Map.insert who kel (hostedKels (server two))
-                                    }
+    -- An ML-KEM key that is none is refused when written ("MemberKelSpec")
+    it "goes on with a member whose signing key is no key" $ do
+        Cast{..} <- generate cast
+        signing <- generate (genKeySetSized 1)
+        next <- generate (genKeySetSized 1)
+        let spoil d = d{keys = "nokey" : keys d}
+            with' = const "nokey"
+            founder = object ["t" .= ("join" :: Text), "group" .= anna]
+            event =
+                resaid . mapInception spoil $
+                    inceptionFor [founder] signing next
+            who = eventPrefix event
+            -- After what was put before the real key
+            at = case event of
+                Inception d -> length (keys d) - 1
+                _ -> 0
+            kel =
+                ok
+                    (replayKel (signIdx (map (at,) (take 1 (ksPairs signing))) event) [])
+            two = does anna (Add bruno) world
+            here =
+                two
+                    { server =
+                        (server two)
+                            { hostedKels = Map.insert who kel (hostedKels (server two))
                             }
-                    honest = fromJust (keyChange (ok (writes anna (Add carla) Nothing here)))
-                    forged =
-                        honest
-                            { keyCopies =
-                                [ KeyCopy
-                                    x
-                                    (if x == who then with' (keyOfKel here x) else keyOfKel here x)
-                                    nothing
-                                | x <- sort [anna, bruno, who]
-                                ]
-                            }
-                    inside =
-                        ok (signs anna (Add who) noLocking{keyChange = Just forged} here)
-                    -- an honest program does not let them in
-                    refused = either Just (const Nothing) (writes anna (Add who) Nothing here)
-                refused `shouldBe` Just (NoCopyFor [who])
-                for_ [anna, bruno] $ \x ->
-                    hears x (says bruno "one" inside) `shouldBe` Right ["one"]
-                sort (groupMembers' (removes anna who inside))
-                    `shouldBe` sort [anna, bruno]
+                    }
+            honest = fromJust (keyChange (ok (writes anna (Add carla) Nothing here)))
+            forged =
+                honest
+                    { keyCopies =
+                        [ KeyCopy
+                            x
+                            (if x == who then with' (keyOfKel here x) else keyOfKel here x)
+                            nothing
+                        | x <- sort [anna, bruno, who]
+                        ]
+                    }
+            inside =
+                ok (signs anna (Add who) noLocking{keyChange = Just forged} here)
+            -- an honest program does not let them in
+            refused = either Just (const Nothing) (writes anna (Add who) Nothing here)
+        refused `shouldBe` Just (NoCopyFor [who])
+        for_ [anna, bruno] $ \x ->
+            hears x (says bruno "one" inside) `shouldBe` Right ["one"]
+        sort (groupMembers' (removes anna who inside))
+            `shouldBe` sort [anna, bruno]
 
     it "takes a change of key of the recipe it knows, and of its size" $ do
         Cast{..} <- generate cast

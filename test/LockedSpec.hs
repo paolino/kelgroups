@@ -70,7 +70,11 @@ copyFor p k = fold . copiesFor p k . pure
 
 -- | The two public keys of who signs with the key of this seed.
 keysOf :: ByteString -> Keys
-keysOf seed = Keys (signs seed) (quantumOf seed)
+keysOf seed = Keys "EAnna" (signs seed) (quantumOf seed)
+
+-- | Opening a copy made in 'place' for 'keysOf' a member.
+open :: ByteString -> ByteString -> Maybe GroupKey
+open = openCopy place "EAnna"
 
 -- | Nothing locked.
 empty :: ByteString
@@ -91,7 +95,7 @@ written o =
         <$> (Place <$> o .: "group" <*> o .: "head")
         <*> at "key"
         <*> at "seed"
-        <*> (Keys <$> at "signing" <*> at "quantum")
+        <*> (Keys <$> o .: "member" <*> at "signing" <*> at "quantum")
         <*> at "copy"
   where
     at name = do
@@ -139,11 +143,18 @@ spec = describe "the key of a group" $ do
                 Right cases -> do
                     length cases `shouldBe` 3
                     forM_ cases $ \Written{..} -> do
-                        keysOf writtenSeed `shouldBe` writtenKeys
+                        (keysOf writtenSeed){memberId = memberId writtenKeys}
+                            `shouldBe` writtenKeys
                         let k = fromJust (groupKey writtenKey)
                         copyFor writtenPlace k writtenKeys
                             `shouldBe` writtenCopy
-                        (groupKeyBytes <$> openCopy writtenSeed writtenCopy)
+                        ( groupKeyBytes
+                                <$> openCopy
+                                    writtenPlace
+                                    (memberId writtenKeys)
+                                    writtenSeed
+                                    writtenCopy
+                            )
                             `shouldBe` Just writtenKey
 
     it "is found in one's own copy, and in no other or altered one" $
@@ -152,9 +163,9 @@ spec = describe "the key of a group" $ do
                 let group = fromJust (groupKey k)
                     copy = copyFor place group (keysOf mine)
                 in  forAll (altered copy) $ \wrong ->
-                        (groupKeyBytes <$> openCopy mine copy) === Just k
-                            .&&. (groupKeyBytes <$> openCopy other copy) === Nothing
-                            .&&. (groupKeyBytes <$> openCopy mine wrong) === Nothing
+                        (groupKeyBytes <$> open mine copy) === Just k
+                            .&&. (groupKeyBytes <$> open other copy) === Nothing
+                            .&&. (groupKeyBytes <$> open mine wrong) === Nothing
                             .&&. B.length copy === 1168
 
     it "opens for who has both secrets, and not for who has one" $
@@ -162,8 +173,8 @@ spec = describe "the key of a group" $ do
             \(k, mine, other) ->
                 let group = fromJust (groupKey k)
                     half a b =
-                        copyFor place group (Keys (signs a) (quantumOf b))
-                    opens seed = fmap groupKeyBytes . openCopy seed
+                        copyFor place group (Keys "EAnna" (signs a) (quantumOf b))
+                    opens seed = fmap groupKeyBytes . open seed
                 in  opens mine (half mine other) === Nothing
                         .&&. opens other (half mine other) === Nothing
                         .&&. opens mine (half other mine) === Nothing
@@ -179,6 +190,18 @@ spec = describe "the key of a group" $ do
                         .&&. copy =/= copyFor (Place "EOther" "EHead") group them
                         .&&. copy =/= copyFor place group (keysOf other)
                         .&&. copy =/= copyFor place key them
+
+    it "opens only where and for whom it was made" $
+        forAll ((,) <$> bytes 32 <*> bytes 32) $
+            \(k, mine) ->
+                let group = fromJust (groupKey k)
+                    copy = copyFor place group (keysOf mine)
+                    at p who = groupKeyBytes <$> openCopy p who mine copy
+                in  at place "EAnna" === Just k
+                        .&&. at (Place "EGroup" "ELater") "EAnna" === Nothing
+                        .&&. at (Place "EOther" "EHead") "EAnna" === Nothing
+                        .&&. at place "EBruno" === Nothing
+                        .&&. copy =/= copyFor place group (keysOf mine){memberId = "EBruno"}
 
     it "is the same for a member alone and among others"
         $ forAll
@@ -216,7 +239,7 @@ spec = describe "the key of a group" $ do
             `shouldBe` [copyFor place key anna]
                 <> map (const empty) weak
                 <> [copyFor place key anna]
-        fmap groupKeyBytes (openCopy annas empty) `shouldBe` Nothing
+        fmap groupKeyBytes (open annas empty) `shouldBe` Nothing
 
     it "is agreed on as crypton does" $
         forAll ((,) <$> bytes 32 <*> bytes 32) $ \(mine, theirs) -> do

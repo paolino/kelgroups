@@ -7,11 +7,14 @@
   history is made of named values, and `Knows` is all that can be worked out
   from some of them.
 
-  The assumptions are the rules of `Knows`, and there are no others: a hash
-  is not run backwards, a box opens with its key only, two public keys alone
-  do not give what they agree on, what is sealed for a key is recovered with
-  its secret only. A lock that is broken gives the secret behind any of its
-  public keys, and nothing else.
+  What is assumed of the cryptography is the rules of `Knows`: a hash is not
+  run backwards, a box opens with its key only, two public keys alone do not
+  give what they agree on, what is sealed for a key is recovered with its
+  secret only. A lock that is broken gives the secret behind any of its public
+  keys, and nothing else. What is assumed of a history is what `Gone` asks of
+  it, which `gone` gets from the changes of key of `Locked`: who is gone is left
+  out of every later one, each of those is made by the recipe, no two members
+  have one secret, and what must stay secret was written under new keys only.
 -/
 import KelGroups.Sovereign.Locked
 
@@ -101,28 +104,38 @@ def once (p k : Nat) : Term := .hash .once (.pair (.gkey k) (.name p))
     key it is sealed for. -/
 def coins (p k : Nat) (to : Term) : Term := .hash .coins (.pair (.gkey k) (.pair (.name p) to))
 
-/-- The copy of key `k` for the member whose own secret is `n`, in place `p`.
-    The key of its box is made from both shared secrets and from everything
-    that is public in it. -/
-def copy (p k n : Nat) : Term :=
+/-- The key of a copy's box: from what both locks give, from everything that
+    is public in the copy, and from where (`p`: the group and the head) and for
+    whom (`who`: the member's identifier) it is made. -/
+def boxKey (p who : Nat) (byCurve byLattice once sent curve lattice : Term) : Term :=
+  .hash .box (.pair byCurve (.pair byLattice (.pair once (.pair sent
+    (.pair curve (.pair lattice (.pair (.name p) (.name who))))))))
+
+/-- A copy's box has another key for any other place or member. -/
+theorem boxKey_bound {p p' who who' : Nat} {a b c d e f a' b' c' d' e' f' : Term}
+    (h : boxKey p who a b c d e f = boxKey p' who' a' b' c' d' e' f') : p = p' ∧ who = who' := by
+  simp only [boxKey, Term.hash.injEq, Term.pair.injEq, Term.name.injEq, true_and] at h
+  exact h.2.2.2.2.2.2
+
+/-- The copy of key `k` in place `p` for the member `who`, whose own secret is
+    `n`. -/
+def copy (p who k n : Nat) : Term :=
   let o := once p k
   let c := coins p k (publicOf .lattice n)
   let t := Term.wrapped (publicOf .lattice n) c
-  let key := Term.hash .box
-    (.pair (.agreed o (secretOf .curve n))
-      (.pair (.shared (publicOf .lattice n) c)
-        (.pair (.pub .curve o) (.pair t (.pair (publicOf .curve n) (publicOf .lattice n))))))
+  let key := boxKey p who (.agreed o (secretOf .curve n)) (.shared (publicOf .lattice n) c)
+    (.pub .curve o) t (publicOf .curve n) (publicOf .lattice n)
   .pair (.pub .curve o) (.pair t (.box key (.gkey k)))
 
 /-- The copy made for a member: for who has a public key nothing can be locked
     with, the empty one. Never one lock alone. -/
-def copyFor (usable : Nat → Bool) (p k n : Nat) : Term :=
-  if usable n then copy p k n else .blank
+def copyFor (usable : Nat → Bool) (p who k n : Nat) : Term :=
+  if usable n then copy p who k n else .blank
 
 /-- What a history shows to whoever has it: the server, a backup that got out. -/
 inductive Written where
   | member (n : Nat)
-  | copy (p k n : Nat)
+  | copy (p who k n : Nat)
   | blank
   /-- The key before, locked with the new one. -/
   | before (p new old : Nat)
@@ -132,7 +145,7 @@ inductive Written where
 
 def Written.term : Written → Term
   | .member n => .pair (publicOf .curve n) (publicOf .lattice n)
-  | .copy p k n => TwoLocks.copy p k n
+  | .copy p who k n => TwoLocks.copy p who k n
   | .blank => .blank
   | .before p new old => .box (.hash .before (.pair (.gkey new) (.name p))) (.gkey old)
   | .content p k w => .box (.hash .content (.pair (.gkey k) (.name p))) (.words w)
@@ -150,7 +163,7 @@ structure Gone where
   new : Nat → Prop
   /-- What was written under those, and under no older key. -/
   secret : Nat → Prop
-  no_copy : ∀ p k n, Written.copy p k n ∈ history → new k → ¬ own n
+  no_copy : ∀ p who k n, Written.copy p who k n ∈ history → new k → ¬ own n
   no_way_back : ∀ p j k, Written.before p j k ∈ history → new k → new j
   only_new : ∀ p k w, Written.content p k w ∈ history → secret w → new k
 
@@ -213,9 +226,9 @@ theorem published_harmless (one : ¬ (broken .curve ∧ broken .lattice))
   | content p k w =>
     simp only [Written.term, Harmless]
     exact fun h hw' => h.1 (g.only_new p k w hw hw')
-  | copy p k n =>
-    have hc := g.no_copy p k n hw
-    simp only [Written.term, TwoLocks.copy, publicOf, secretOf, once, coins, Harmless]
+  | copy p who k n =>
+    have hc := g.no_copy p who k n hw
+    simp only [Written.term, TwoLocks.copy, boxKey, publicOf, secretOf, once, coins, Harmless]
     refine ⟨fun h => .inr h, ?_, ?_⟩
     · rintro (h | h)
       · exact .inl ⟨fun hk => hc hk h, trivial, fun _ => .inl h⟩
@@ -287,7 +300,7 @@ open Locked
 /-- Every copy and every locked earlier key in `written` comes from a change of
     key of this history, a holder's `own` being the secret they sign with. -/
 structure Shows (L : Locks) (hist : List Entry) (written : List Written) : Prop where
-  copy : ∀ p k n, Written.copy p k n ∈ written →
+  copy : ∀ p who k n, Written.copy p who k n ∈ written →
     ∃ e ∈ hist, ∃ c, e.change = some c ∧ ∃ h : Holder, h.own = n ∧ (h, L.copy k h) ∈ c.copies
   before : ∀ p j k, Written.before p j k ∈ written →
     ∃ e ∈ hist, ∃ c, e.change = some c ∧ ∃ i, c.back = some (i, L.link j k)
@@ -307,9 +320,9 @@ def gone (L : Locks) (tight : Tight L) {these : Holder → Prop} {new : Key → 
   own n := ∃ h, these h ∧ h.own = n
   new := new
   secret := secret
-  no_copy p k n hw hk := by
+  no_copy p who k n hw hk := by
     rintro ⟨g, hg, hgn⟩
-    obtain ⟨e, he, c, hc, h, hn, hcopy⟩ := shows.copy p k n hw
+    obtain ⟨e, he, c, hc, h, hn, hcopy⟩ := shows.copy p who k n hw
     rcases List.mem_append.mp he with he | he
     · obtain ⟨absent, made⟩ := ha e he
       obtain ⟨_, k', _, rfl⟩ := made c hc
@@ -337,11 +350,11 @@ end
 /-! ## What every holder and reader does -/
 
 section
-variable {broken : Lock → Prop} {given : Term → Prop} {p k n : Nat}
+variable {broken : Lock → Prop} {given : Term → Prop} {p who k n : Nat}
 
 /-- The member opens their copy with the secret they sign with, and nothing
     more. -/
-theorem holder_opens (hc : given (copy p k n)) (ho : given (.own n)) :
+theorem holder_opens (hc : given (copy p who k n)) (ho : given (.own n)) :
     Knows broken given (.gkey k) := by
   have own := Knows.given (broken := broken) ho
   have x : Knows broken given (secretOf .curve n) := own.hash _
@@ -352,14 +365,15 @@ theorem holder_opens (hc : given (copy p k n)) (ho : given (.own n)) :
   have b := c.snd.snd
   have pm : Knows broken given (publicOf .lattice n) := m.pub _
   have px : Knows broken given (publicOf .curve n) := x.pub _
-  have key := Knows.hash .box ((x.agreeOwn o).pair ((m.unwrap t).pair (o.pair (t.pair (px.pair pm)))))
+  have key := Knows.hash .box ((x.agreeOwn o).pair ((m.unwrap t).pair
+    (o.pair (t.pair (px.pair (pm.pair ((Knows.name p).pair (Knows.name who))))))))
   exact b.unbox key
 
 /-- Whoever has the group's key and the members' public keys makes every copy
     again, and so sees whether each is right. -/
 theorem reader_makes_it_again (usable : Nat → Bool) (hk : Knows broken given (.gkey k))
     (hm : Knows broken given (Written.member n).term) :
-    Knows broken given (copyFor usable p k n) := by
+    Knows broken given (copyFor usable p who k n) := by
   unfold copyFor
   split
   · have px := hm.fst
@@ -369,15 +383,15 @@ theorem reader_makes_it_again (usable : Nat → Bool) (hk : Knows broken given (
       (hk.pair ((Knows.name p).pair pm)).hash _
     have po : Knows broken given (.pub .curve (once p k)) := o.pub _
     have t := pm.wrap c
-    have key := Knows.hash .box
-      ((o.agreeOnce px).pair ((pm.share c).pair (po.pair (t.pair (px.pair pm)))))
+    have key := Knows.hash .box ((o.agreeOnce px).pair ((pm.share c).pair
+      (po.pair (t.pair (px.pair (pm.pair ((Knows.name p).pair (Knows.name who))))))))
     exact po.pair (t.pair (key.box hk))
   · exact .blank
 
 /-- With both locks broken, the history alone gives the key: that is all that
     breaking one of them has to be joined by. -/
 theorem both_broken_opens (both : broken .curve ∧ broken .lattice)
-    (hc : given (copy p k n)) (hm : given (Written.member n).term) :
+    (hc : given (copy p who k n)) (hm : given (Written.member n).term) :
     Knows broken given (.gkey k) := by
   have c := Knows.given (broken := broken) hc
   have mem := Knows.given (broken := broken) hm
@@ -388,8 +402,8 @@ theorem both_broken_opens (both : broken .curve ∧ broken .lattice)
   have b := c.snd.snd
   have once' := Knows.broken both.1 o
   have m := Knows.broken both.2 pm
-  have key := Knows.hash .box
-    ((once'.agreeOnce px).pair ((m.unwrap t).pair (o.pair (t.pair (px.pair pm)))))
+  have key := Knows.hash .box ((once'.agreeOnce px).pair ((m.unwrap t).pair
+    (o.pair (t.pair (px.pair (pm.pair ((Knows.name p).pair (Knows.name who))))))))
   exact b.unbox key
 
 end
@@ -471,12 +485,12 @@ theorem oneSecret_falls {given : Term → Prop} {p k n : Nat}
     key, 11, for Anna alone, and something written under it. -/
 def left : Gone where
   history :=
-    [.member 1, .member 2, .print 0 10, .copy 0 10 1, .copy 0 10 2,
-     .before 1 11 10, .copy 1 11 1, .content 1 11 7]
+    [.member 1, .member 2, .print 0 10, .copy 0 1 10 1, .copy 0 2 10 2,
+     .before 1 11 10, .copy 1 1 11 1, .content 1 11 7]
   own n := n = 2
   new k := k = 11
   secret w := w = 7
-  no_copy p k n h hk := by
+  no_copy p who k n h hk := by
     simp only [List.mem_cons, Written.copy.injEq, List.not_mem_nil, or_false,
       reduceCtorEq, false_or] at h
     omega
@@ -505,12 +519,72 @@ example :
 
 /-- With both locks broken he has them. -/
 example : Knows (fun _ => True) left.has (.gkey 11) :=
-  both_broken_opens (p := 1) (n := 1) ⟨trivial, trivial⟩
-    (left_shows (.copy 1 11 1) (by simp [left])) (left_shows (.member 1) (by simp [left]))
+  both_broken_opens (p := 1) (who := 1) (n := 1) ⟨trivial, trivial⟩
+    (left_shows (.copy 1 1 11 1) (by simp [left])) (left_shows (.member 1) (by simp [left]))
 
 /-- And Anna, with her own secret and nothing else kept, has both keys. -/
 example (broken : Lock → Prop) :
     Knows broken (fun t => left.has t ∨ t = .own 1) (.gkey 11) :=
-  holder_opens (p := 1) (n := 1) (.inl (left_shows (.copy 1 11 1) (by simp [left]))) (.inr rfl)
+  holder_opens (p := 1) (who := 1) (n := 1)
+    (.inl (left_shows (.copy 1 1 11 1) (by simp [left]))) (.inr rfl)
+
+/-! ## A witness from the changes of key -/
+
+def annaHolds : Locked.Holder := ⟨1, 1⟩
+def brunoHolds : Locked.Holder := ⟨2, 2⟩
+
+/-- Anna and Bruno with a key, 1. -/
+def together : List Locked.Entry :=
+  [⟨[annaHolds, brunoHolds], some (.make Locked.toy none [annaHolds, brunoHolds] 1)⟩]
+
+/-- Bruno leaves: a new key, 2, for Anna alone. -/
+def without : List Locked.Entry :=
+  [⟨[annaHolds], some (.make Locked.toy (some (0, 1)) [annaHolds] 2)⟩]
+
+/-- `gone` applies to what this history shows. -/
+def brunoLeft : Gone := by
+  refine gone Locked.toy Locked.toy_tight (these := fun h => h.own = 2) (new := (· = 2))
+    (after := without) (before := together) ?_ ?_ (fun _ _ h e => e.trans h)
+    [.copy 0 1 1 1, .copy 0 2 1 2, .copy 1 1 2 1, .before 1 2 1, .content 1 2 7] ?_ (· = 7) ?_
+  · intro e he
+    obtain rfl := List.mem_singleton.mp he
+    refine ⟨fun h hm => ?_, fun c hc => ⟨some (0, 1), 2, rfl, (Option.some.inj hc).symm⟩⟩
+    obtain rfl := List.mem_singleton.mp hm
+    decide
+  · intro e he c hc
+    obtain rfl := List.mem_singleton.mp he
+    obtain rfl := Option.some.inj hc
+    refine ⟨fun h b k hm ho hk => ?_, fun _ _ _ _ hb => nomatch hb⟩
+    obtain ⟨x, _, heq⟩ := List.mem_map.mp hm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+    rw [Locked.toy.open_copy] at ho
+    obtain rfl := Option.some.inj ho
+    exact absurd (show (1 : Nat) = 2 from hk) (by decide)
+  · constructor
+    · intro p who k n h
+      simp only [List.mem_cons, Written.copy.injEq, List.not_mem_nil, or_false,
+        reduceCtorEq] at h
+      rcases h with ⟨_, _, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩
+      · exact ⟨_, List.mem_append_right _ (List.mem_singleton_self _), _, rfl, annaHolds, rfl,
+          List.mem_cons_self ..⟩
+      · exact ⟨_, List.mem_append_right _ (List.mem_singleton_self _), _, rfl, brunoHolds, rfl,
+          List.mem_cons_of_mem _ (List.mem_cons_self ..)⟩
+      · exact ⟨_, List.mem_append_left _ (List.mem_singleton_self _), _, rfl, annaHolds, rfl,
+          List.mem_cons_self ..⟩
+    · intro p j k h
+      simp only [List.mem_cons, Written.before.injEq, List.not_mem_nil, or_false,
+        reduceCtorEq, false_or] at h
+      obtain ⟨_, rfl, rfl⟩ := h
+      exact ⟨_, List.mem_append_left _ (List.mem_singleton_self _), _, rfl, 0, rfl⟩
+  · intro p k w h _
+    simp only [List.mem_cons, Written.content.injEq, List.not_mem_nil, or_false,
+      reduceCtorEq, false_or] at h
+    exact h.2.1
+
+/-- With X25519 broken Bruno has the key he had, and not the new one. -/
+example : Knows curveBroken brunoLeft.has (.gkey 1) ∧ ¬ Knows curveBroken brunoLeft.has (.gkey 2) := by
+  have one : ¬ (curveBroken .curve ∧ curveBroken .lattice) := fun h => nomatch h.2
+  exact ⟨.given (.inr (.inr ⟨1, by show ¬ (1 = 2); decide, rfl⟩)),
+    (one_lock_is_enough brunoLeft one).1 2 rfl⟩
 
 end KelGroups.Sovereign.TwoLocks

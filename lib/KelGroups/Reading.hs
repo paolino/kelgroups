@@ -191,6 +191,7 @@ their KEL beside it, and nothing if it is not there.
 keysFor :: Map Text MemberKel -> Holder -> Keys
 keysFor kels (who, key) =
     Keys
+        who
         (fromMaybe mempty (rawKey key))
         ( fromMaybe mempty $
             Map.lookup who kels >>= (`quantumFor` key) >>= bytes64
@@ -239,12 +240,13 @@ unopened c = [copyMember x | x <- keyCopies c, copyLocked x == nothing]
     nothing = text64 (B.replicate copySize 0)
 
 -- | The key in the reader's copy, whatever the rest of the change is.
-mine :: Reader -> KeyChange -> Maybe GroupKey
-mine Reader{readerId, readerSeeds} KeyChange{keyCopies} = do
+mine :: Reader -> Action -> Maybe GroupKey
+mine Reader{readerId, readerSeeds} a = do
+    KeyChange{keyCopies} <- keyChange (locking a)
     KeyCopy{copyWith, copyLocked} <-
         find ((== readerId) . copyMember) keyCopies
     seed <- Map.lookup copyWith readerSeeds
-    bytes64 copyLocked >>= openCopy seed
+    bytes64 copyLocked >>= openCopy (placeOf a) readerId seed
 
 -- | Lean @brings@: the change is what the recipe makes of this key.
 brings
@@ -267,7 +269,7 @@ gathered :: Reader -> [Action] -> Map Text GroupKey
 gathered me actions = List.foldl' own Map.empty actions
   where
     byDigest = Map.fromList [(actionDigest a, a) | a <- actions]
-    own known a = maybe known (from known a) (keyChange (locking a) >>= mine me)
+    own known a = maybe known (from known a) (mine me a)
     from known a k = case keyChange (locking a) of
         Just c
             | keyPrint c == printOf (placeOf a) k

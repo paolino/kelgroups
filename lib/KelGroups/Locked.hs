@@ -15,7 +15,8 @@ with both secrets, so whoever breaks one of the two alone reads nothing (Lean
 they sign with, and the ML-KEM one is made from the same seed. What a copy
 holds is the X25519 key made for all, 32 bytes, what ML-KEM seals for the
 member, 1088, and the group's key in a box, 48, whose key is made of what
-both locks give and of everything public in the copy.
+both locks give, of everything public in the copy, and of the group, the head
+and the member it is for.
 
 Every copy is made from the group's key by a fixed recipe, with nothing
 random, so whoever opens theirs makes the others again and sees whether
@@ -37,6 +38,7 @@ module KelGroups.Locked
     , recipe
     , Keys (..)
     , quantumOf
+    , isQuantumKey
     , copySize
     , copiesFor
     , openCopy
@@ -65,7 +67,7 @@ import Data.Bits (clearBit, shiftL, shiftR, (.&.))
 import Data.ByteArray (constEq, convert)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
@@ -101,7 +103,9 @@ recipe = Recipe "x25519-ml-kem-768" 1
 
 -- | The two public keys of a member.
 data Keys = Keys
-    { signingKey :: ByteString
+    { memberId :: Text
+    -- ^ Who the copy is for
+    , signingKey :: ByteString
     -- ^ Ed25519, 32 bytes
     , quantumKey :: ByteString
     -- ^ ML-KEM-768, 1184 bytes
@@ -111,7 +115,13 @@ data Keys = Keys
 kem :: Proxy ML_KEM_768
 kem = Proxy
 
--- | The ML-KEM key of who signs with the key of this seed.
+{- | The ML-KEM key of who signs with the key of this seed.
+| Whether these bytes are an ML-KEM public key, by the check of FIPS 203.
+-}
+isQuantumKey :: ByteString -> Bool
+isQuantumKey bytes =
+    isJust (decode kem bytes :: Maybe (EncapsulationKey ML_KEM_768))
+
 quantumPair
     :: ByteString
     -> Maybe (EncapsulationKey ML_KEM_768, DecapsulationKey ML_KEM_768)
@@ -140,26 +150,31 @@ copies of every key the group ever had.
 copiesFor :: Place -> GroupKey -> [Keys] -> [ByteString]
 copiesFor p (GroupKey k) members =
     zipWith
-        (\Keys{quantumKey} m -> fromMaybe none (m >>= copy quantumKey))
+        ( \Keys{memberId, quantumKey} m ->
+            fromMaybe none (m >>= copy memberId quantumKey)
+        )
         members
         (montgomery (map signingKey members))
   where
     none = B.replicate copySize 0
     once = derive "kelgroups key copy 2" [k, placed p]
     public = publicOf once
-    copy quantum curve = do
+    copy who quantum curve = do
         once' <- public
         byCurve <- agreed once curve
         key <- decode kem quantum :: Maybe (EncapsulationKey ML_KEM_768)
         let coins = derive "kelgroups ml-kem coins 1" [k, placed p, quantum]
         (byKem, sealed) <- encapsulateWith key coins
         let sent = convert sealed
-            boxed = copyKey byCurve (convert byKem) once' sent curve quantum
+            boxed = copyKey p who byCurve (convert byKem) once' sent curve quantum
         pure (once' <> sent <> box boxed noNonce k)
 
--- | With the seed of the key the member signs with.
-openCopy :: ByteString -> ByteString -> Maybe GroupKey
-openCopy seed copy = do
+{- | The copy made in this place for this member, with the seed of the key
+they sign with.
+-}
+openCopy
+    :: Place -> Text -> ByteString -> ByteString -> Maybe GroupKey
+openCopy p who seed copy = do
     guard (B.length seed == 32 && B.length copy == copySize)
     let (once, rest) = B.splitAt 32 copy
         (sent, locked) = B.splitAt 1088 rest
@@ -170,22 +185,35 @@ openCopy seed copy = do
     (public, secret) <- quantumPair seed
     sealed <- decode kem sent :: Maybe (Ciphertext ML_KEM_768)
     let byKem = convert (decapsulate secret sealed)
-        boxed = copyKey byCurve byKem once sent mine (encode public)
+        boxed = copyKey p who byCurve byKem once sent mine (encode public)
     unbox boxed noNonce locked >>= groupKey
 
--- | The key of a copy's box: what both locks give, and all that is public.
+{- | The key of a copy's box: what both locks give, all that is public in the
+copy, and where and for whom it was made.
+-}
 copyKey
-    :: ByteString
+    :: Place
+    -> Text
     -> ByteString
     -> ByteString
     -> ByteString
     -> ByteString
     -> ByteString
     -> ByteString
-copyKey byCurve byKem once sent curve quantum =
+    -> ByteString
+copyKey (Place g h) who byCurve byKem once sent curve quantum =
     derive
         "kelgroups copy box 2"
-        [byCurve, byKem, once, sent, curve, quantum]
+        [ byCurve
+        , byKem
+        , once
+        , sent
+        , curve
+        , quantum
+        , TE.encodeUtf8 g
+        , TE.encodeUtf8 h
+        , TE.encodeUtf8 who
+        ]
 
 -- | The key before, locked with the new one: 48 bytes.
 lockBefore :: Place -> GroupKey -> GroupKey -> ByteString

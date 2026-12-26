@@ -23,6 +23,7 @@ import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String.CodeUnits (drop)
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
+import Effect.Class (liftEffect)
 import Foreign.Object as Object
 import KelGroups.Client.Kel
   ( Purpose(..)
@@ -35,11 +36,12 @@ import KelGroups.Client.Kel
   , validateKel
   )
 import Keri.Crypto.Digest (computeSaid)
-import Test.Check (check, property)
+import Test.Check (check, effectful, property)
 import Test.Fixtures
   ( commit
   , foundPurpose
   , genKeys
+  , genKeysN
   , inceptAs
   , inceptWith
   , joinPurpose
@@ -48,6 +50,8 @@ import Test.Fixtures
   , rotateAs
   )
 import Test.QuickCheck (Result(..), (===))
+import Test.QuickCheck.Gen (randomSampleOne)
+import Test.Vectors (base64Url, keyChecks)
 
 -- | What an accepted inception says.
 type Says = { purpose :: Purpose, introduction :: Maybe String }
@@ -186,6 +190,36 @@ checks =
               kelQuantumFor kel (fromMaybe "" (pubKey <$> Array.head keys.pairs))
           pure $ [ found cur, found nxt, found later ] ===
             [ Right (written' cur), Right (written' nxt), Right Nothing ]
+      , property "of the first signing key, not of another listed before" 2 do
+          both <- genKeysN 2 1
+          later <- genKeys
+          let
+            second = both { pairs = Array.drop 1 both.pairs, threshold = 1 }
+            id = inceptAs [ foundPurpose ] both second
+            Tuple _ id' = rotateAs
+              (map (\kp -> obj [ text "quantum" (quantumText kp) ]) second.pairs)
+              later
+              id
+          pure $
+            ( validateKel id'.events <#> \kel ->
+                map (kelQuantumFor kel <<< pubKey) both.pairs
+            ) === Right (map (Just <<< quantumText) both.pairs)
+      , effectful "a published key only when it is one" do
+          cases <- liftEffect keyChecks
+          cur <- liftEffect (randomSampleOne genKeys)
+          nxt <- liftEffect (randomSampleOne genKeys)
+          let
+            judged c =
+              let
+                key = text "quantum" (base64Url c.ek)
+                made = validateKel
+                  (inceptWith [ obj [ text "t" "found", key ] ] identity cur nxt).events
+                Tuple _ id' = rotateAs [ obj [ key ] ] cur (inceptAs [ foundPurpose ] cur nxt)
+                expected = if c.valid then Nothing else Just "noQuantumKey"
+              in
+                [ why made, why (validateKel id'.events) ] === [ expected, expected ]
+          pure $ [ Tuple "count" (Array.length cases === 10) ]
+            <> Array.mapWithIndex (\i c -> Tuple ("key " <> show i) (judged c)) cases
       ]
   ]
   where

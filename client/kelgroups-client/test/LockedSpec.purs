@@ -48,7 +48,11 @@ signs = _.publicKey <<< fromSeed
 
 -- | The two public keys of who signs with the key of this seed.
 keysOf :: Uint8Array -> Keys
-keysOf seed = { signing: signs seed, quantum: quantumOf seed }
+keysOf seed = { member: "EAnna", signing: signs seed, quantum: quantumOf seed }
+
+-- | Opening a copy made in `place` for `keysOf` a member.
+open :: Uint8Array -> Uint8Array -> Maybe GroupKey
+open = openCopy place "EAnna"
 
 none :: String
 none = joinWith "" (Array.replicate copySize "00")
@@ -75,8 +79,9 @@ checks =
                 [ Tuple "count" (Array.length cases === 3)
                 , Tuple "public key" $ hex (quantumOf c.seed) === hex c.quantum
                 , Tuple "made" $ withKey c.key \k ->
-                    hex (copyFor c.place k { signing: c.signing, quantum: c.quantum }) === hex c.copy
-                , Tuple "opened" $ opened (openCopy c.seed c.copy) === Just (hex c.key)
+                    hex (copyFor c.place k { member: c.member, signing: c.signing, quantum: c.quantum })
+                      === hex c.copy
+                , Tuple "opened" $ opened (openCopy c.place c.member c.seed c.copy) === Just (hex c.key)
                 ]
             )
             cases
@@ -94,8 +99,8 @@ checks =
           other <- bytes 32
           pure $ withKey k \g -> do
             let
-              half a b = copyFor place g { signing: signs a, quantum: quantumOf b }
-              shut seed copy = opened (openCopy seed copy) === Nothing
+              half a b = copyFor place g { member: "EAnna", signing: signs a, quantum: quantumOf b }
+              shut seed copy = opened (open seed copy) === Nothing
             both (shut mine (half mine other))
               ( both (shut other (half mine other))
                   (both (shut mine (half other mine)) (shut other (half other mine)))
@@ -118,6 +123,21 @@ checks =
             )
             weak
       ]
+  , check "locked/where" "a copy opens only where and for whom it was made"
+      [ property "moved" 10 do
+          k <- bytes 32
+          mine <- bytes 32
+          pure $ withKey k \g -> do
+            let
+              copy = copyFor place g (keysOf mine)
+              at p who = opened (openCopy p who mine copy)
+            both (at place "EAnna" === Just (hex k))
+              ( both (at place { head = "ELater" } "EAnna" === Nothing)
+                  ( both (at place { group = "EOther" } "EAnna" === Nothing)
+                      (at place "EBruno" === Nothing)
+                  )
+              )
+      ]
   , check "locked/open" "each opens their own, and nobody another's"
       [ property "copies" 20 do
           k <- bytes 32
@@ -125,8 +145,8 @@ checks =
           other <- bytes 32
           pure $ withKey k \g -> do
             let copy = copyFor place g (keysOf mine)
-            both (opened (openCopy mine copy) === Just (hex k))
-              ( both (opened (openCopy other copy) === Nothing)
+            both (opened (open mine copy) === Just (hex k))
+              ( both (opened (open other copy) === Nothing)
                   (Array.length (toArray copy) === 1168)
               )
       , property "the key before" 20 do

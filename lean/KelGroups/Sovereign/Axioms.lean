@@ -233,6 +233,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.TwoLocks.one_lock_is_enough' does not depend on any axioms -/
 #guard_msgs in #print axioms TwoLocks.one_lock_is_enough
 
+/-- info: 'KelGroups.Sovereign.TwoLocks.boxKey_bound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms TwoLocks.boxKey_bound
+
 /-- info: 'KelGroups.Sovereign.TwoLocks.holder_opens' does not depend on any axioms -/
 #guard_msgs in #print axioms TwoLocks.holder_opens
 

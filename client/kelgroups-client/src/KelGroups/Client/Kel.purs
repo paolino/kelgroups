@@ -95,6 +95,7 @@ import KelGroups.Client.Exact
   , exactRaw
   , exactString
   )
+import KelGroups.Client.Locked (isQuantumKey)
 import Keri.Cesr.Decode as CesrDecode
 import Keri.Cesr.DerivationCode (DerivationCode(..), totalLength)
 import Keri.Cesr.Encode as CesrEncode
@@ -205,19 +206,20 @@ kelHome (ValidatedKel k) = k.home
 kelIntroduction :: ValidatedKel -> Maybe Digest
 kelIntroduction (ValidatedKel k) = k.introduction
 
--- | The ML-KEM public key that was written with this signing key: in the
--- | inception or the rotation that brought it.
+-- | The ML-KEM public key that was written with this signing key: by the
+-- | first inception or rotation that has it as its first key. What is written
+-- | goes with the first key of its event alone.
 kelQuantumFor :: ValidatedKel -> String -> Maybe String
 kelQuantumFor (ValidatedKel k) signing = Array.findMap (written <<< _.event) k.events
   where
   written = case _ of
-    Inception d | Array.elem signing d.keys -> quantumIn d.anchors
-    Rotation d | Array.elem signing d.keys -> quantumIn d.anchors
+    Inception d | Array.head d.keys == Just signing -> quantumIn d.anchors
+    Rotation d | Array.head d.keys == Just signing -> quantumIn d.anchors
     _ -> Nothing
 
 -- | The ML-KEM public key in the one anchor of an inception or a rotation:
--- | 1184 bytes in base64url, in the one way there is to write them. Whether
--- | they are a key at all is not asked here.
+-- | 1184 bytes in base64url, in the one way there is to write them, that are
+-- | a key by the check of FIPS 203.
 quantumIn :: Array Json -> Maybe String
 quantumIn = case _ of
   [ held ] -> do
@@ -226,7 +228,8 @@ quantumIn = case _ of
     -- 394 groups of four characters and two bytes more
     if
       String.length t == 1579 && Array.all base64url (toCharArray t)
-        && Array.elem (String.drop 1578 t) canonicalEnds then Just t
+        && Array.elem (String.drop 1578 t) canonicalEnds
+        && isQuantumKey t then Just t
     else Nothing
   _ -> Nothing
   where

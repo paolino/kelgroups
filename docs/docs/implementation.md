@@ -177,8 +177,9 @@ Wire form of a signed event, the POST body and each element of the GET array:
 ```
 
 A rotation holds one anchor too, `{"quantum": "<key>"}` for the new signing key, and nothing else.
-The server asks that the key is there and of its length, not that it is a key: nothing is locked for
-who has one that is not.
+In both, the server asks that the key is there, of its length, and a key by the check of FIPS 203:
+every one of its coefficients below 3329. What is written goes with the first signing key of the
+event alone.
 
 The event carries exactly the labels keri-hs serializes for its kind, `s` and the
 thresholds in hexadecimal; a history returns each event in that canonical byte form.
@@ -189,7 +190,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | interaction or receipt at `POST /kel` | 422 | `unexpectedEventKind` |
 | SAID mismatch, `i` != `d`, inception `s` not 0 | 422 | `saidMismatch`, `prefixNotSaid`, `inceptionNotFirst` |
 | an inception that does not say, and only say, what its identity is for | 422 | `noGroupNamed` |
-| an inception without the ML-KEM key, a rotation whose anchors are not that key alone | 422 | `noQuantumKey` |
+| an inception without an ML-KEM key, a rotation whose anchors are not one alone | 422 | `noQuantumKey` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
 | a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
@@ -485,7 +486,7 @@ extendKel :: ValidatedKel -> Array SignedEvent -> Either SyncRefusal ValidatedKe
 kelHome :: ValidatedKel -> Prefix
 kelIntroduction :: ValidatedKel -> Maybe Digest
 kelQuantumFor :: ValidatedKel -> String -> Maybe String
-inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int } -> Event
+inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int, quantum :: String } -> Event
 replayGroup :: GroupId -> Digest -> Map Prefix ValidatedKel -> Either SyncRefusal GroupView
 signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)

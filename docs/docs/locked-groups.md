@@ -52,7 +52,8 @@ there is one copy for each member, for the key they sign with now.
 Each copy is locked with X25519, which a large quantum computer would break, and with ML-KEM-768, the
 [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) standard made to withstand one. It opens only with
 both secrets. Breaking either one alone gives no key: not to the server, not to whoever got a backup, and
-not to somebody gone who kept everything.
+not to somebody gone who kept everything. A copy opens only where and for whom it was made: the group,
+the point of its history and the member's identifier enter the key that locks it.
 
 | What | Where it is | Size |
 |---|---|---|
@@ -86,9 +87,11 @@ last ones. So a member's program gathers every key it can find, from each copy m
 judges the whole history again with them. The next right change of key, by anybody, brings a newcomer who
 was told wrong to the same accounts as the others.
 
-**A member whose public key is not a key**, of either kind, gets a copy that opens nothing: never one behind
-a single lock. An honest program does not let such a one in, and if a dishonest one does, the others go on
-and can remove them.
+**A member whose public key is not one** can hold nothing. An ML-KEM public key that is not a key by the
+check of the standard is refused when it is written, in the event that makes the identity and in one that
+replaces its key. A signing key that cannot be agreed with by X25519 gets a copy that opens nothing: never
+one behind a single lock. An honest program does not let such a member in, and if a dishonest one does, the
+others go on and can remove them.
 
 **A wrong action stops nobody.** The server cannot judge what it cannot read. An action that does not
 open, that breaks the application's rules, or whose signer saw other accounts, stays in the
@@ -185,9 +188,16 @@ Of the recipe of a copy, for what can be worked out from what a history shows:
 | What a member can count on | Theorems |
 |---|---|
 | **One lock is enough.** With either of the two broken, whoever has the history and all that those gone ever had learns no later key, nor anything written under one | `one_lock_is_enough`, `gone` |
+| **A copy opens only where and for whom it was made**: its box has another key for any other group, point of the history or member | `boxKey_bound` |
 | **A member needs nothing but their own secret**, and whoever has the group's key can make every copy again | `holder_opens`, `reader_makes_it_again` |
 | **What would not do.** A single lock as a fallback, one secret made from the other, randomness that is public or shared with the other lock: each falls when one lock is broken | `curveAlone_falls`, `chained_falls`, `openCoins_falls`, `oneSecret_falls` |
 
 They hold of the model, given locks that open only with their key, and hashes that are not run backwards.
+What one lock being enough, and who left finding nothing new, say of a history asks three things of it:
+
+- who is gone is left out of every later change of key, and those changes are made by the recipe;
+- no two members have one secret;
+- what must stay secret was written under new keys only.
+
 That what is used here is such is an assumption about X25519, ML-KEM-768, XSalsa20-Poly1305 and SHA-512,
 and about the way they are put together.

@@ -3,6 +3,8 @@
 module Test.Vectors
   ( MlKemCase
   , CopyCase
+  , KeyCheck
+  , keyChecks
   , mlKem
   , copies
   , base64Url
@@ -18,6 +20,7 @@ type MlKemCase = { label :: String, got :: Boolean, want :: Boolean }
 -- | A copy as the server's side makes it.
 type CopyCase =
   { place :: Place
+  , member :: String
   , key :: Uint8Array
   , seed :: Uint8Array
   , signing :: Uint8Array
@@ -25,9 +28,16 @@ type CopyCase =
   , copy :: Uint8Array
   }
 
+-- | A published key that is one or is not.
+type KeyCheck = { ek :: Uint8Array, valid :: Boolean }
+
+foreign import keyChecksImpl :: Effect (Array KeyCheck)
 foreign import mlKemImpl :: Effect (Array MlKemCase)
 foreign import copiesImpl :: Effect (Array CopyCase)
 foreign import base64Url :: Uint8Array -> String
+
+keyChecks :: Effect (Array KeyCheck)
+keyChecks = keyChecksImpl
 
 mlKem :: Effect (Array MlKemCase)
 mlKem = mlKemImpl

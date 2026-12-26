@@ -66,11 +66,15 @@ module KelGroups.Kel
     , canonical
     ) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, guard, unless, when)
 import Data.Aeson (Value (..), encode, withObject, (.:), (.:?))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseMaybe)
+import Data.ByteArray.Encoding
+    ( Base (Base64URLUnpadded)
+    , convertFromBase
+    )
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as LC
@@ -82,8 +86,10 @@ import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import KelGroups.Address (Address)
 import KelGroups.Kel.Codec (base64Of)
+import KelGroups.Locked (isQuantumKey)
 import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
@@ -184,8 +190,9 @@ kelEvents = toList . kelLog
 tip :: MemberKel -> Text
 tip = kelTip
 
-{- | The ML-KEM public key that was written with this signing key: in the
-inception or the rotation that brought it.
+{- | The ML-KEM public key that was written with this signing key: by the
+first inception or rotation that has it as its first key. What is written
+goes with the first key of its event alone.
 -}
 quantumFor :: MemberKel -> Text -> Maybe Text
 quantumFor kel key =
@@ -193,7 +200,7 @@ quantumFor kel key =
         [ q
         | SignedEvent{event} <- kelEvents kel
         , Just (keys, anchors) <- [establishing event]
-        , key `elem` keys
+        , take 1 keys == [key]
         , Just q <- [quantumIn anchors]
         ]
   where
@@ -203,14 +210,19 @@ quantumFor kel key =
         _ -> Nothing
 
 {- | The ML-KEM public key in the one anchor of an inception or a rotation:
-1184 bytes. That they are a key at all is not asked here: with what is none
-nothing is locked (see "KelGroups.Locked").
+1184 bytes that are one, by the check of FIPS 203.
 -}
 quantumIn :: [Value] -> Maybe Text
 quantumIn = \case
-    [Object o] ->
-        KeyMap.lookup "quantum" o
-            >>= parseMaybe (base64Of (== 1184))
+    [Object o] -> do
+        written <-
+            KeyMap.lookup "quantum" o
+                >>= parseMaybe (base64Of (== 1184))
+        bytes <-
+            either (const Nothing) Just $
+                convertFromBase Base64URLUnpadded (TE.encodeUtf8 written)
+        guard (isQuantumKey bytes)
+        pure written
     _ -> Nothing
 
 -- | The controlling keys and signing threshold.

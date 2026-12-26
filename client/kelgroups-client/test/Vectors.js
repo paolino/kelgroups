@@ -38,9 +38,16 @@ export const mlKemImpl = () => {
   ];
 };
 
+export const keyChecksImpl = () =>
+  read("ml-kem-768.json").encapsulationKeyCheck.map((c) => ({
+    ek: bytes(c.ek),
+    valid: c.valid,
+  }));
+
 export const copiesImpl = () =>
   read("copies.json").copies.map((c) => ({
     place: { group: c.group, head: c.head },
+    member: c.member,
     key: bytes(c.key),
     seed: bytes(c.seed),
     signing: bytes(c.signing),

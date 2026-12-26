@@ -13,6 +13,7 @@ module KelGroups.Client.Locked
   , recipe
   , Keys
   , quantumOf
+  , isQuantumKey
   , copySize
   , copyFor
   , openCopy
@@ -47,8 +48,12 @@ foreign import fingerprintImpl :: Fn2 Place Uint8Array Uint8Array
 foreign import quantumOfImpl :: Uint8Array -> Uint8Array
 -- | How many bytes a copy has.
 foreign import copySize :: Int
-foreign import copyForImpl :: Fn4 Place Uint8Array Uint8Array Uint8Array Uint8Array
-foreign import openCopyImpl :: Fn2 Uint8Array Uint8Array (Nullable Uint8Array)
+foreign import copyForImpl :: Fn5 Place Uint8Array String Uint8Array Uint8Array Uint8Array
+foreign import openCopyImpl :: Fn4 Place String Uint8Array Uint8Array (Nullable Uint8Array)
+
+-- | Whether this base64url text of 1184 bytes is an ML-KEM public key, by the
+-- | check of FIPS 203.
+foreign import isQuantumKey :: String -> Boolean
 foreign import lockBeforeImpl :: Fn3 Place Uint8Array Uint8Array Uint8Array
 foreign import openBeforeImpl :: Fn3 Place Uint8Array Uint8Array (Nullable Uint8Array)
 foreign import lockContentImpl :: Fn5 Place Uint8Array String Uint8Array String Uint8Array
@@ -77,7 +82,7 @@ recipe = { name: "x25519-ml-kem-768", number: 1 }
 
 -- | The two public keys of a member: Ed25519, 32 bytes, and ML-KEM-768,
 -- | 1184 bytes.
-type Keys = { signing :: Uint8Array, quantum :: Uint8Array }
+type Keys = { member :: String, signing :: Uint8Array, quantum :: Uint8Array }
 
 -- | The ML-KEM public key made from the seed of a signing key, to be
 -- | written with it.
@@ -86,11 +91,12 @@ quantumOf = quantumOfImpl
 
 -- | For a member with these keys. With what is no key the copy is zeros.
 copyFor :: Place -> GroupKey -> Keys -> Uint8Array
-copyFor p (GroupKey k) m = runFn4 copyForImpl p k m.signing m.quantum
+copyFor p (GroupKey k) m = runFn5 copyForImpl p k m.member m.signing m.quantum
 
--- | With the seed of the key the member signs with.
-openCopy :: Uint8Array -> Uint8Array -> Maybe GroupKey
-openCopy seed copy = GroupKey <$> toMaybe (runFn2 openCopyImpl seed copy)
+-- | The copy made in this place for this member, with the seed of the key
+-- | they sign with.
+openCopy :: Place -> String -> Uint8Array -> Uint8Array -> Maybe GroupKey
+openCopy p who seed copy = GroupKey <$> toMaybe (runFn4 openCopyImpl p who seed copy)
 
 lockBefore :: Place -> GroupKey -> GroupKey -> Uint8Array
 lockBefore p (GroupKey k) (GroupKey before) = runFn3 lockBeforeImpl p k before

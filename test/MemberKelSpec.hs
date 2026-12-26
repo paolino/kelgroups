@@ -13,15 +13,32 @@ every refused variant breaks exactly one rule.
 -}
 module MemberKelSpec (spec) where
 
-import Control.Monad (foldM)
-import Data.Aeson (Value (..), decodeStrict, object, toJSON, (.=))
+import Control.Monad (foldM, forM_)
+import Data.Aeson
+    ( Value (..)
+    , decodeStrict
+    , eitherDecodeFileStrict
+    , object
+    , toJSON
+    , withObject
+    , (.:)
+    , (.=)
+    )
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
+import Data.Aeson.Types (parseEither)
+import Data.ByteArray.Encoding
+    ( Base (Base16, Base64URLUnpadded)
+    , convertFromBase
+    , convertToBase
+    )
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
@@ -76,7 +93,7 @@ import MemberKelFixtures
     , sizedAs
     , startChain
     )
-import Test.Hspec (Spec, describe)
+import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck
     ( Gen
@@ -85,6 +102,7 @@ import Test.QuickCheck
     , conjoin
     , counterexample
     , forAll
+    , generate
     , property
     , (.&&.)
     , (===)
@@ -124,6 +142,20 @@ genRotationInputs = (,,) <$> genChain <*> genKeySet <*> genKeySet
 
 otherSaid :: Text
 otherSaid = computeSaid "not the event"
+
+-- | The published cases of a key that is one or is not.
+publishedKeys :: IO [(Bool, ByteString)]
+publishedKeys =
+    eitherDecodeFileStrict "test/vectors/ml-kem-768.json"
+        >>= either fail pure . (>>= parseEither listed)
+  where
+    listed = withObject "vectors" $ \o ->
+        o .: "encapsulationKeyCheck" >>= traverse one
+    one = withObject "case" $ \o -> do
+        ek <-
+            o .: "ek"
+                >>= either fail pure . convertFromBase Base16 . TE.encodeUtf8
+        (,ek) <$> o .: "valid"
 
 spec :: Spec
 spec = describe "KelGroups.Kel (KERI rule on append)" $ do
@@ -292,6 +324,47 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                                     )
                                 ]
                           ]
+
+    it "takes a published ML-KEM key only when it is one" $ do
+        cases <- publishedKeys
+        length cases `shouldBe` 10
+        cur <- generate (genKeySetSized 1)
+        next <- generate (genKeySetSized 1)
+        forM_ cases $ \(valid, ek) -> do
+            let q = TE.decodeUtf8 (convertToBase Base64URLUnpadded ek)
+                key = "quantum" .= q
+                made =
+                    host . signAll (ksPairs cur) $
+                        inceptionAs [object ["t" .= ("found" :: Text), key]] cur next
+                first =
+                    host . signAll (ksPairs cur) $
+                        inceptionFor [object ["t" .= ("found" :: Text)]] cur next
+                replaced = do
+                    kel <- first
+                    rotate kel . signAll (ksPairs next) $
+                        rotationAs [object [key]] (kelPrefix kel) 1 (tip kel) next cur
+                judged = either Just (const Nothing)
+                expected = if valid then Nothing else Just NoQuantumKey
+            (judged made, judged replaced) `shouldBe` (expected, expected)
+
+    prop
+        "the ML-KEM key written is that of the first signing key, not of \
+        \another that was listed before"
+        $ forAll ((,,) <$> genKeyPair <*> genKeyPair <*> genKeySetSized 1)
+        $ \(one, two, later) ->
+            let both = KeySet{ksPairs = [one, two], ksThreshold = 1}
+                second = KeySet{ksPairs = [two], ksThreshold = 1}
+                after = do
+                    kel <-
+                        host . signAll (ksPairs both) $
+                            inceptionFor [object ["t" .= ("found" :: Text)]] both second
+                    rotate kel . signAll [two] $
+                        rotationOf (kelPrefix kel) 1 (tip kel) second later
+            in  case after of
+                    Left e -> counterexample (show e) False
+                    Right kel ->
+                        map (quantumFor kel . pubKey) [one, two]
+                            === map (Just . quantumText) [one, two]
 
     prop "a signing key has the ML-KEM key written with it" $
         forAll genRotationInputs $ \(ch, n1, other) ->

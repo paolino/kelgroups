@@ -57,9 +57,36 @@ const agreed = (own, theirs) => {
   const shared = nacl.scalarMult(own, theirs);
   return shared.some((b) => b !== 0) ? shared : null;
 };
-// The key of a copy's box: what both locks give, and all that is public
-const copyKey = (byCurve, byKem, once, sent, curve, quantum) =>
-  derive("kelgroups copy box 2", [byCurve, byKem, once, sent, curve, quantum]);
+// The key of a copy's box: what both locks give, all that is public in the
+// copy, and where and for whom it was made
+const copyKey = (p, who, byCurve, byKem, once, sent, curve, quantum) =>
+  derive("kelgroups copy box 2", [
+    byCurve,
+    byKem,
+    once,
+    sent,
+    curve,
+    quantum,
+    text.encode(p.group),
+    text.encode(p.head),
+    text.encode(who),
+  ]);
+
+// Whether this base64url text of 1184 bytes is an ML-KEM public key, by the
+// check of FIPS 203: each of its 768 coefficients, of 12 bits, is below 3329
+export const isQuantumKey = (written) => {
+  const b = Uint8Array.from(
+    atob(written.replaceAll("-", "+").replaceAll("_", "/")),
+    (c) => c.charCodeAt(0),
+  );
+  if (b.length !== 1184) return false;
+  for (let i = 0; i < 1152; i += 3) {
+    const one = b[i] | ((b[i + 1] & 15) << 8);
+    const two = (b[i + 1] >> 4) | (b[i + 2] << 4);
+    if (one >= 3329 || two >= 3329) return false;
+  }
+  return true;
+};
 
 export const randomImpl = (n) => () => nacl.randomBytes(n);
 
@@ -71,7 +98,7 @@ export const quantumOfImpl = (seed) => quantumPair(seed).publicKey;
 // The X25519 key made for all, what ML-KEM seals, and the box
 export const copySize = 32 + 1088 + 48;
 
-export const copyForImpl = (p, k, signing, quantum) => {
+export const copyForImpl = (p, k, who, signing, quantum) => {
   const none = new Uint8Array(copySize);
   const curve = montgomery(signing);
   if (!curve || quantum.length !== 1184) return none;
@@ -89,11 +116,11 @@ export const copyForImpl = (p, k, signing, quantum) => {
     // What is no ML-KEM key: nothing is locked with it, by either lock
     return none;
   }
-  const boxKey = copyKey(byCurve, kem.sharedSecret, once, kem.cipherText, curve, quantum);
+  const boxKey = copyKey(p, who, byCurve, kem.sharedSecret, once, kem.cipherText, curve, quantum);
   return plus(plus(once, kem.cipherText), nacl.secretbox(k, noNonce, boxKey));
 };
 
-export const openCopyImpl = (seed, copy) => {
+export const openCopyImpl = (p, who, seed, copy) => {
   if (seed.length !== 32 || copy.length !== copySize) return null;
   const once = copy.slice(0, 32);
   const sent = copy.slice(32, 32 + 1088);
@@ -103,7 +130,7 @@ export const openCopyImpl = (seed, copy) => {
   const pair = quantumPair(seed);
   const byKem = ml_kem768.decapsulate(sent, pair.secretKey);
   const mine = nacl.scalarMult.base(own);
-  const boxKey = copyKey(byCurve, byKem, once, sent, mine, pair.publicKey);
+  const boxKey = copyKey(p, who, byCurve, byKem, once, sent, mine, pair.publicKey);
   return nacl.secretbox.open(copy.slice(32 + 1088), noNonce, boxKey);
 };
 
