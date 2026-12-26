@@ -117,8 +117,8 @@ and nothing changes.
 
 So give the longest copy the admins have before anybody signs. What was done on
 the old server after that copy is done again on the new one. If the copy was the
-wrong one, the group is started from the right one at another address, and the
-signatures given for this one do not count there.
+wrong one, the right one goes to another server, one that does not hold the
+group: the signatures given to the first server do not count there.
 
 Anna, Bruno and Elena are admins. A member gives a new server a copy taken
 before Anna removed Bruno and Elena, and finds the newer one afterwards:
@@ -126,7 +126,7 @@ before Anna removed Bruno and Elena, and finds the newer one afterwards:
 - if nobody has signed yet, they give the newer copy. Anna is its only admin, so
   Anna's signature alone brings the group, and Bruno and Elena are not asked;
 - if Bruno has signed, the newer copy is refused. The member takes it to another
-  server or address, where Bruno's signature does not count.
+  server, where Bruno's signature does not count.
 
 A change of key made at the waiting server stays when a longer copy is given.
 One case does not work: when that member also signed something on the old
