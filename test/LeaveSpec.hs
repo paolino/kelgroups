@@ -559,7 +559,8 @@ spec = describe "Leaving a server that does not help" $ do
                 `shouldBe` Left (Diverges bob)
 
     describe "a server that the group left" $ do
-        it "takes no copy that lacks what it has recorded, and says where it went" $ do
+        it
+            "takes no copy that lacks what it has recorded, and says where it went" $ do
             c <- cast
             let (quiet, approved, gone) = voted c
             movedAway (server gone) (theGroup gone) `shouldBe` Just elsewhere
@@ -567,7 +568,8 @@ spec = describe "Leaving a server that does not help" $ do
             forM_ [quiet, approved] $ \old ->
                 void (gives 2000 there old gone) `shouldBe` Left LacksRecorded
 
-        it "takes all it has recorded, waits, and says both until the group is back" $ do
+        it
+            "takes all it has recorded, waits, and says both until the group is back" $ do
             c@Cast{..} <- cast
             let (quiet, _, gone) = voted c
                 back = ok (gives 2000 there gone gone)

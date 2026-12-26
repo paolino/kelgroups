@@ -42,7 +42,13 @@ import Data.Aeson.Encoding (list, pair, pairs, text)
 import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe
+    ( fromMaybe
+    , isJust
+    , isNothing
+    , listToMaybe
+    , mapMaybe
+    )
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
