@@ -526,8 +526,9 @@ theorem landed_approves_nothing {g : Group} (s : Sound g) (t : Nat) (site : Site
 
 /-- The arrival. Right after it the group is where the admins said; members,
     admins and rules are what they were; every member counts as heard at that
-    time, so nobody is silent; and no wait ends before the arrival plus the
-    wait. -/
+    time, so nobody is silent; no wait ends before the arrival plus the wait,
+    indeed no open question has a deadline; and none of them is about the
+    place. -/
 theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Action}
     (reach : Reachable C skew judge s) (ok : Admissible C skew judge now s a)
     (arrives : (group C skew (s.chain a.gid)).arrivesWith a = true) :
