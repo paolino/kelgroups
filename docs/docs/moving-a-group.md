@@ -11,8 +11,10 @@ server it leaves or the one it goes to.
 | A member | keep a copy | the whole history of the group in one file, to be checked by anybody | nothing: every member may, also after the group has moved |
 | An admin | move the group | propose the new address; when enough admins approve, the group closes here and goes on there | the address is not written as a server's name, or it is the one the admins last moved the group to |
 | A member of a moved group | go on | this server names the new address; there, the same identity, group and history | the group was not started at the new address yet |
-| A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, was altered, or does not end up at that address |
-| Someone running a server | bring back a group whose server is gone | start it from the last copy somebody has, as a recovery | the group is already being served here |
+| A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, or was altered |
+| A member | take the group away from a server that does not help | hand a copy to another server, which waits for the admins | the server serves the group already, or an admin has signed for another copy |
+| An admin | bring the group to that server | sign that it comes there; it is there once more than half of all the admins have | you have signed it already |
+| Someone running a server | bring back a group whose admins cannot | start it from the last copy somebody has, as a recovery | the group is already being served here |
 
 ## How it goes
 
@@ -51,24 +53,26 @@ server count.
 A closed group stays readable where it was, for its members, for as long as that
 server runs.
 
-## Going on, or starting again
+## Going on, waiting, or starting again
 
 A copy proves that everything in it is true. It cannot prove that nothing came
-after it. So a server tells two requests apart:
+after it. So a server tells three things apart:
 
 - **Going on.** The history in the copy reaches a vote that moves the group to
   this server's own address. The admins wanted the group here, and the server
   they left has stopped. Any member can ask for it.
-- **Recovery.** Any other copy: the old server is gone, or it does not let the
-  group go. The other server may still be recording, and the two would then be two
-  groups with the same beginning. Whoever runs the new server has to ask for it,
-  and the members should agree between them first which copy is the latest.
+- **Waiting.** Any other copy a member hands in: the server keeps it and waits
+  for the admins to [say that the group comes](#leaving-a-server-that-does-not-help).
+- **Recovery.** Whoever runs the new server starts it from a copy without the
+  admins. The other server may still be recording, and the two would then be two
+  groups with the same beginning, so the members should agree between them first
+  which copy is the latest.
 
-| The copy | Its server | What it can be |
+| The copy | Its server | What handing it in leads to |
 |---|---|---|
-| reaches a vote for this address, with this server's key | closed the group | going on |
-| reaches a vote for another address | closed the group | a recovery |
-| reaches no vote | may still be recording | a recovery |
+| reaches a vote for this address, with this server's key | closed the group | the group is served |
+| reaches a vote for another address | closed the group | the server waits |
+| reaches no vote | may still be recording | the server waits |
 
 ## What a server checks
 
@@ -85,10 +89,13 @@ those of the copy, does not stand in the way: the copy decides.
 
 ## Limits
 
-- Somebody with an old copy who runs, or persuades whoever runs, the server at
-  the new address can recover the group there first. The start of the real one is
-  then refused until that is dropped. Agree with whoever runs the server before
-  the vote.
+- Somebody with an old copy can hand it to a server first. A longer copy takes
+  its place only while no admin has signed there. Whoever runs a server can also
+  recover the group there from an old copy, and the start of the real one is then
+  refused until that is dropped. Agree with whoever runs the server before the
+  vote.
+- A server the group has left takes a copy of it, like any other server: it then
+  waits, and no longer says where the group went.
 - A server that refuses to let the group go cannot be made to close it. The group
   can leave as a recovery, and its members have to know which of the two they use.
 - The address is a host name, with a port when it is not the usual one, in lower
@@ -99,11 +106,6 @@ those of the copy, does not stand in the way: the copy decides.
   for any other address, and any member starts it again there from the copy.
 
 ## Leaving a server that does not help
-
-**The rules for this are settled, and the program does not have them yet.**
-Until it does, the way out is the recovery described above, and
-`kelgroups-server` has no command to ask for one: whoever runs the new server
-needs a program built on the library.
 
 An admin whose server is gone, does not answer, or does not take the vote to
 move, gets the group to another server by what the admins themselves sign. No
@@ -224,3 +226,7 @@ actions in the same place of it.
 
 In both cases, what a member has is their own copy. Agree between you which
 server you use.
+
+Where the admins cannot sign, because too few of them are left, the way out is
+the recovery described above. `kelgroups-server` has no command to ask for one:
+whoever runs the new server needs a program built on the library.

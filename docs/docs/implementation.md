@@ -315,15 +315,19 @@ back.
 [[event, ..], ..]}`, and `startGroup` what a server makes of one: the histories are checked and
 the chain rebuilt as on opening a database. `startFrom` stores the result, in one SQLite
 transaction, with the address the admins had last moved the group to. The group is served as long
-as that is still so (`movedAway`). Why, and what a copy cannot prove, is in
-[Moving a group](moving-a-group.md).
+as that is still so (`movedAway`). A copy whose history does not reach this address with this
+server's key is stored too, and the group is not served: the server waits for the admins to
+[say that it comes](moving-a-group.md#leaving-a-server-that-does-not-help) (table `group_waits`).
+While it waits it takes of the group only those signatures and longer copies, and the members'
+changes of their own keys; its members can read what it holds. Why, and what a copy cannot prove,
+is in [Moving a group](moving-a-group.md).
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/groups` | POST | Start a group from its copy, sent by anybody, when its history ends with the move to the name the request was sent to; 200 `{"group"}` |
+| `/groups` | POST | Take a group from its copy, sent by anybody: 200 `{"group"}` when its history ends with the move to the name the request was sent to, and it is served; 202 `{"group", "waits"}` when it does not, and the server waits at that address |
 
-Any other copy is a recovery and is for whoever runs the server: `startFrom` with `Recover`. A
-server that wants a say in which groups come to it puts it before this endpoint, as before the
+Starting a copy without the admins is a recovery and is for whoever runs the server: `startFrom`
+with `Recover`. A server that wants a say in which groups come to it puts it before this endpoint, as before the
 action that creates a group: the group's id is its founder's identifier.
 
 | Refusal | Status | `error` |
@@ -335,12 +339,12 @@ action that creates a group: the group's id is its founder's identifier.
 | actions that are not one line that meets the rules, with the reason | 422 | `badLine` |
 | the last action ahead of the server's clock | 422 | `copyAhead` |
 | the application refuses an action | 422 | the application's own name |
-| the history moves the group elsewhere, or nowhere; the detail is that address or empty | 403 | `notMovedHere` |
-| the admins moved the group to this address and to another key; the detail is that key | 403 | `movedToAnotherKey` |
+| the name the request was sent to is not written as a server's address; the detail is where the history moves the group, or empty | 403 | `notMovedHere` |
 | the group is served here | 409 | `stillServed` |
+| an admin has said here that the group comes: no other copy is taken | 409 | `signedToComeHere` |
 | a history other than the one recorded here, with the identifier | 409 | `diverges` |
 
-The last three are answered only for a copy that some server would take, so that nobody learns
+`stillServed` and `diverges` are answered only for a copy that some server would take, so that nobody learns
 from them which groups are here.
 
 | Endpoint | Method | Description |
@@ -372,7 +376,10 @@ A refusal stores nothing. `said` is [what the server signs](#what-the-server-sig
 | the signer approved it already | 409 | `alreadyApproved` |
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
-| a move to where the admins last moved the group | 409 | `alreadyThere` |
+| a move to where the admins last moved the group, or a "come" to where it is already | 409 | `alreadyThere` |
+| anything but the word that it comes here, for a group the server waits for; the detail is the address it waits at | 409 | `waitingForAdmins` |
+| a "come" to a server that serves the group | 409 | `groupIsHere` |
+| a "come" the admin has given already | 409 | `alreadySaid` |
 | a genesis naming another server's key; the detail is this one's | 409 | `keyOfAnotherServer` |
 | accepting the key the group accepts already | 409 | `alreadyAccepted` |
 | a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address | 410 | `movedAway` |
@@ -447,10 +454,19 @@ and re-checks everything.
  "settings": <config>, "time": 1800000000,
  "proposals": [{"id": "<digest>", "proposer": "<prefix>", "mutation": <mutation>,
                 "approvals": ["<prefix>"], "due": null}],
- "movedTo": null, "server": "<server key>", "said": {"key": "…", "text": "…", "signature": "…"}}
+ "coming": [{"admin": "<prefix>", "to": "<address>", "key": "<server key>"}],
+ "movedTo": null, "waits": null, "server": "<server key>",
+ "said": {"key": "…", "text": "…", "signature": "…"}}
 ```
 
 `movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
+`waits` is the address this server waits for the group at, null when it serves it; `coming` is
+what admins have said so far about where the group comes.
+
+An admin says it with the payload `{"t": "come", "to": "<address>", "key": "<server key>"}`. Its
+anchor carries nothing beside it, also in a [group that has a key](locked-groups.md). It opens no
+proposal: the group is there once more than half of all the admins, silent or not, have said the
+same address and key with no other action between.
 
 `kels` lists, sorted by prefix, every identity that signed an action of the group or was added to
 it, former members included, with the tip of its history. It answers current members only
