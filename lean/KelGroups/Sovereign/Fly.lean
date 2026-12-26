@@ -174,6 +174,13 @@ theorem takes_only_its_own {skew : Nat} {w : Server} {a : Action}
     (yes : w.takes C skew a = true) : a.payload = .come here w.key := by
   simpa [Server.takes, waits] using yes
 
+/-- A server that is not waiting for a group takes no coming of it: where the
+    group is served, the admins move it by their vote. -/
+theorem a_served_group_takes_no_coming {skew : Nat} {w : Server} {a : Action}
+    (served : w.waits a.gid = none) (coming : a.payload.isCome = true) :
+    w.takes C skew a = false := by
+  simp [Server.takes, served, coming]
+
 /-- A server that waits for a group records nothing of it but that it comes to
     this address, with this server's key. -/
 theorem waiting_records_only_comings {skew : Nat} {judge : Judge} {w : Server}
@@ -530,7 +537,8 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
     g'.members = g.members ∧ g'.admins = g.admins ∧ g'.config = g.config ∧
     (∀ x ∈ g'.members, g'.here x = true ∧ g'.seen x = a.time) ∧
     (∀ p ∈ g'.proposals, ∀ d, p.due = some d → a.time + g'.config.wait ≤ d) ∧
-    (∀ p ∈ g'.proposals, p.mutation.isPlace = false) := by
+    (∀ p ∈ g'.proposals, p.mutation.isPlace = false) ∧
+    (∀ p ∈ g'.proposals, p.due = none) := by
   intro g g'
   have sound : Sound g := (inv_reachable C reach).sound a.gid
   unfold Group.arrivesWith at arrives
@@ -555,9 +563,48 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
     rw [enactFull_none
       (acc := (cleanup (g.landed a.time ⟨some to, key⟩), [])) full]
   rw [judged] at after
+  -- with everybody heard, those present are all the admins
+  have all : (cleanup (g.landed a.time ⟨some to, key⟩)).presentAdmins =
+      (cleanup (g.landed a.time ⟨some to, key⟩)).admins := by
+    refine List.filter_eq_self.mpr fun x hx => ?_
+    have member : g.members.contains x = true :=
+      List.contains_iff_mem.mpr (sound.admins_members x hx)
+    show (g.here x || g.members.contains x) = true
+    rw [member, Bool.or_true]
+  have somebody : g.admins.isEmpty = false := by
+    have enough : g.admins.length < 2 * (g.saidBy
+        (g.coming ++ [(a.signer, ⟨some to, key⟩)]) ⟨some to, key⟩).length :=
+      of_decide_eq_true arrives
+    cases e : g.admins with
+    | nil =>
+      rw [Group.saidBy, e] at enough
+      simp at enough
+    | cons _ _ => rfl
+  have nodue : ∀ p ∈ g'.proposals, p.due = Option.none := by
+    intro p hp
+    rw [after] at hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    have nobody : passesPresent (cleanup (g.landed a.time ⟨some to, key⟩)) q =
+        false := by
+      unfold passesPresent
+      rw [all]
+      split
+      · have : (cleanup (g.landed a.time ⟨some to, key⟩)).admins.isEmpty =
+            false := somebody
+        rw [this, Bool.false_and]
+      · rename_i elect
+        have no := full q hq
+        unfold passesFull at no
+        rw [all] at no
+        simp only [Bool.not_eq_true] at elect
+        simp only [elect, Bool.not_false, Bool.true_and] at no
+        exact no
+    show (if _ then _ else _) = _
+    rw [nobody]
+    rfl
   refine ⟨⟨to, key, come, by rw [after]; rfl⟩, by rw [after]; rfl,
-    by rw [after]; rfl, by rw [after]; rfl, fun x hx => ?_, fun p hp d hd => ?_,
-    fun p hp => ?_⟩
+    by rw [after]; rfl, by rw [after]; rfl, fun x hx => ?_,
+    fun p hp d hd => ?_, fun p hp => ?_, nodue⟩
   · have member : g.members.contains x = true := by
       rw [after] at hx
       exact List.contains_iff_mem.mpr hx
@@ -567,19 +614,8 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
       rw [member, Bool.or_true]
     · show (if g.members.contains x then a.time else g.seen x) = a.time
       rw [if_pos member]
-  · rw [after] at hp ⊢
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    have fresh : q.due = Option.none := by
-      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq
-      obtain ⟨_, _, rfl⟩ := List.mem_map.mp (List.mem_filter.mp hr).1
-      rfl
-    simp only [mark] at hd
-    split at hd
-    · rw [fresh] at hd
-      have : d = a.time + skew + g.config.wait := (by simpa using hd.symm)
-      show a.time + g.config.wait ≤ d
-      omega
-    · cases hd
+  · rw [nodue p hp] at hd
+    cases hd
   · rw [after] at hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq

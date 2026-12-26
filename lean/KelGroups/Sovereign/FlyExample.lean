@@ -115,4 +115,48 @@ def takenBack : Server :=
 #guard (takenBack.state.chain alice).take 7 == (removed.state.chain alice).take 7
 #guard (takenBack.state.chain alice).take 8 != (removed.state.chain alice).take 8
 
+/-! ### What arriving does, and what it does not
+
+Three admins, two silent. Alice alone proposes to end Bob's role and says yes:
+it takes effect after the wait. A copy is taken before that, and given to
+another server long after. -/
+
+def pending : Server :=
+  let w := does alone 5 alice (.propose (.revoke bob))
+  does w 5 alice (.approve (opened w))
+
+def groupOf (w : Server) := group C 1 (w.state.chain alice)
+def late : Server := gives (.empty 200) 12 (copy pending)
+def landedThere : Server := comes (comes late 12 bob) 12 elena
+
+#guard (groupOf pending).proposals.map (·.due.isSome) == [true]
+#guard (groupOf pending).presentAdmins == [alice]
+-- One of three is short of half: it brings nothing, and nobody is heard by it.
+#guard !serves (comes late 12 bob)
+#guard (groupOf (comes late 12 bob)).presentAdmins == [alice]
+-- Two: the group is here and everybody counts as heard, Alice included.
+#guard serves landedThere
+#guard (groupOf landedThere).presentAdmins == [elena, bob, alice]
+-- What was waiting is still open, has no deadline, and did not fall due.
+#guard (groupOf landedThere).admins == [elena, bob, alice]
+#guard (groupOf landedThere).proposals.map (·.due) == [none]
+#guard (groupOf landedThere).coming == []
+
+-- An open question about moving does not come along.
+def overtaken : Server :=
+  comes (comes (comes (gives (.empty 200) 9 (copy approved)) 9 elena) 9 franco) 9 gina
+#guard (groupOf approved).proposals.length == 1
+#guard serves overtaken && (groupOf overtaken).proposals.isEmpty
+
+-- A server that serves the group takes no coming of it.
+#guard !takes pairOfAdmins 9 alice (.come elsewhere 100)
+-- A copy whose history puts the group here under another key waits.
+#guard !serves (gives (.empty 300) 9 (copy flown))
+-- What an admin said of one server does not count for another.
+def other : Server := gives (.empty 300) 9 (copy (comes waiting 9 alice))
+def told (w : Server) (x : Ident) : Server := does w 9 x (.come there 300)
+#guard takes other 9 bob (.come there 300)
+#guard !serves (told other bob)
+#guard serves (told (told other bob) alice)
+
 end KelGroups.Sovereign.Flying

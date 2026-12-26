@@ -272,6 +272,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.waits_since' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms waits_since
 
+/-- info: 'KelGroups.Sovereign.a_served_group_takes_no_coming' depends on axioms: [propext] -/
+#guard_msgs in #print axioms a_served_group_takes_no_coming
+
 /-- info: 'KelGroups.Sovereign.takes_only_its_own' depends on axioms: [propext] -/
 #guard_msgs in #print axioms takes_only_its_own
 
