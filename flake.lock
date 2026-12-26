@@ -494,11 +494,11 @@
     "keri-hs": {
       "flake": false,
       "locked": {
-        "lastModified": 1798285503,
+        "lastModified": 1798288187,
         "narHash": "sha256-QmFiHdsUViv0echROCFcLhY2J5NUirjaelm9ao6ZPKY=",
         "owner": "paolino",
         "repo": "keri-hs",
-        "rev": "a84cd823a279e29a043380ca6d088580d11bdcf7",
+        "rev": "4cfe8ad8b06411ccececb0f578529292b20bbcb5",
         "type": "github"
       },
       "original": {

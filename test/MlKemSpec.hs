@@ -61,25 +61,27 @@ cases :: Text -> Int -> (Object -> Parser a) -> (a -> IO ()) -> IO ()
 cases name howMany parse check =
     eitherDecodeFileStrict file >>= \case
         Left e -> expectationFailure e
-        Right o -> case parseEither (\v -> (v .: Key.fromText name :: Parser [Object]) >>= traverse parse) o of
+        Right o -> case parseEither listed o of
             Left e -> expectationFailure e
             Right found -> do
                 length found `shouldBe` howMany
                 forM_ found check
+  where
+    listed v = (v .: Key.fromText name :: Parser [Object]) >>= traverse parse
 
 spec :: Spec
 spec = describe "ML-KEM-768 and the values of FIPS 203" $ do
-    it "makes the public key of a seed" $
-        cases
+    it "makes the public key of a seed"
+        $ cases
             "keyGen"
             5
             (\o -> (,,) <$> bytes o "d" <*> bytes o "z" <*> bytes o "ek")
-            $ \(d, z, ek) ->
-                fmap (written . fst) (generateWith kem d z)
-                    `shouldBe` Just ek
+        $ \(d, z, ek) ->
+            fmap (written . fst) (generateWith kem d z)
+                `shouldBe` Just ek
 
-    it "seals for a public key with given randomness" $
-        cases
+    it "seals for a public key with given randomness"
+        $ cases
             "encapsulate"
             5
             ( \o ->
@@ -89,24 +91,24 @@ spec = describe "ML-KEM-768 and the values of FIPS 203" $ do
                     <*> bytes o "c"
                     <*> bytes o "k"
             )
-            $ \(ek, m, c, k) -> do
-                let made = public ek >>= (`encapsulateWith` m)
-                fmap (\(s, ct) -> (convert s, convert ct)) made
-                    `shouldBe` Just (k, c)
+        $ \(ek, m, c, k) -> do
+            let made = public ek >>= (`encapsulateWith` m)
+            fmap (\(s, ct) -> (convert s, convert ct)) made
+                `shouldBe` Just (k, c)
 
-    it "opens what was sealed, and something else of what was damaged" $
-        cases
+    it "opens what was sealed, and something else of what was damaged"
+        $ cases
             "decapsulate"
             10
             (\o -> (,,) <$> bytes o "dk" <*> bytes o "c" <*> bytes o "k")
-            $ \(dk, c, k) ->
-                (convert <$> (decapsulate <$> secret dk <*> sealed c))
-                    `shouldBe` Just k
+        $ \(dk, c, k) ->
+            (convert <$> (decapsulate <$> secret dk <*> sealed c))
+                `shouldBe` Just k
 
-    it "takes a public key only when it is one" $
-        cases
+    it "takes a public key only when it is one"
+        $ cases
             "encapsulationKeyCheck"
             10
             (\o -> (,) <$> o .: "valid" <*> bytes o "ek")
-            $ \(valid, ek) ->
-                maybe False (const True) (public ek) `shouldBe` valid
+        $ \(valid, ek) ->
+            maybe False (const True) (public ek) `shouldBe` valid
