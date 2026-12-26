@@ -193,7 +193,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | an inception without an ML-KEM key, a rotation whose anchors are not one alone | 422 | `noQuantumKey` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
 | a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
-| a key, a promised key, a signature or a server's key of a kind this program does not know; the detail is "made with a newer kind of key" | 422 | `newerKind` |
+| a key or a promised key of a kind this program does not know, when everything it can check of the event holds | 422 | `newerKind` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |
@@ -203,6 +203,22 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | inception of a hosted prefix; `p`/`s` not the tip's successor | 409 | `alreadyHosted`, `notTipSuccessor` |
 
 Refusal bodies are `{"error": <class>, "detail": <text>}`.
+
+#### A kind of key this program does not know
+
+A newer program may write a key, a promised key or a server's key with a code this one cannot read.
+What can be checked is checked first, so that a history that was altered is still said to be wrong:
+
+- With a key this program knows, a signature that does not verify is a wrong signature, however it
+  is written. Only a signature at the place of a key of a newer kind cannot be checked.
+- A promise is the digest of the key's text, so a key of a newer kind that was never promised is
+  refused as not promised.
+- A new promise, or a server's key, of a newer kind is told only when everything else of that event
+  holds, its signatures included.
+
+What is left (a promised key of a newer kind, or a first event with one) cannot be checked further.
+The words then vouch for nothing: *holds a kind of key this program does not know, so it cannot say
+whether it is right; a newer version may*.
 
 Other query keys of a history are ignored. A client that already holds a validated KEL
 up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip.
@@ -356,7 +372,7 @@ A refusal stores nothing. `said` is [what the server signs](#what-the-server-sig
 | not exactly one well-formed group anchor | 400 | `notAGroupAction` |
 | not an interaction | 422 | `unexpectedEventKind` |
 | SAID mismatch; signatures invalid or under threshold | 422 | `saidMismatch`, `invalidSignatures` |
-| a signature or a server's key of a kind this program does not know | 422 | `newerKind` |
+| a server's key of a kind this program does not know, when everything else holds | 422 | `newerKind` |
 | signer not hosted | 404 | `unhosted` |
 | signer not a member at the action's time, or a group id with no chain | 403 | `notAMember` |
 | `p`/`s` not the tip's successor; `prev` not the head; genesis of an existing id | 409 | `notTipSuccessor`, `prevNotHead`, `groupExists` |
@@ -513,9 +529,10 @@ A replaced key needs a new reader.
 thresholds, no witnesses, revealed commitments, signatures at distinct indices of canonical keys
 meeting the threshold (a rotation also the prior `nt`). A failure refuses the sync as
 `KelInvalid {prefix, s, reason}`, the reason being the server's refusal class. A key, a promised
-key, a signature or a server's key written as CESR writes one with a code this program does not
-know was made by a newer program: the history is refused as `NewerKind {prefix, s}`, "made with a
-newer kind of key", both on a first read and on a refresh. An event whose `s` is
+key or a server's key written as CESR writes one with a code this program does not know was made by
+a newer program. [What can be checked is checked first](#a-kind-of-key-this-program-does-not-know);
+only when it holds is the history refused as `NewerKind {prefix, s}`, both on a first read and on a
+refresh. An event whose `s` is
 past the successor of the tip while its `p` is not the tip, or a first event that is no inception
 past `s` 0, means events are missing: `Gap {missing: <its p>}`. An interaction that is not exactly
 one group anchor refuses its KEL (`notAGroupAction`).
@@ -610,6 +627,7 @@ signatures that satisfy the stated assumptions.
 
 | What a member can count on | Theorems |
 |---|---|
+| **Nothing is taken unsigned.** A first key and a new key have signed their own event, and an action is signed by the key in force where it stands | `nothing_is_taken_unsigned` |
 | **The group never stalls**, moving aside. In the model of the group's rules, which has no other server to go to, from every group the server can reach, a member whose key works and with no removal of them open can, by their own actions alone, be an admin who is present, and then have a removal or revocation of someone else, a grant or a settings change enacted | `becomes_admin`, `admin_enacts` |
 | **No decision on fewer approvals than its majority**, which is at least half of those who vote. A vote takes effect with a majority of all admins with a say at that moment, or at its deadline after a majority of those present had approved it at every recorded action of the wait | `passesFull_needs`, `passesPresent_needs`, `Majority.half`, `advance_decides`, `judge_decides`, `deadline_was_approved` |
 | **Nobody decides their own removal among three or more admins.** A removal of an admin, or the end of their role, passes only with an approval from another present admin, who is the proposer only if no other admin is present | `admin_concerned_cannot_decide` |

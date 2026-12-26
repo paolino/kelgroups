@@ -98,6 +98,7 @@ import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.DerivationCode (DerivationCode (..), identifyCode)
 import Keri.Cesr.Encode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (..))
+import Keri.Crypto.Blake3 qualified as Blake3
 import Keri.Crypto.Ed25519 qualified as Ed25519
 import Keri.Crypto.SAID (verifySaid)
 import Keri.Event
@@ -192,7 +193,9 @@ data KelRefusal
 
 -- | What is said of a history that holds something of a newer kind.
 newerKindReason :: Text
-newerKindReason = "made with a newer kind of key"
+newerKindReason =
+    "holds a kind of key this program does not know, so it cannot say \
+    \whether it is right; a newer version may"
 
 -- | The signed events of the KEL, oldest first.
 kelEvents :: MemberKel -> [SignedEvent]
@@ -266,7 +269,6 @@ host se@SignedEvent{event, signatures} = case event of
         unless (verifySaid event) $ Left SaidMismatch
         unless (prefix == digest) $ Left PrefixNotSaid
         unless (sequenceNumber == 0) $ Left InceptionNotFirst
-        knownKinds $ keys <> nextKeys <> map snd signatures
         (named, introduction) <-
             maybe (Left NoGroupNamed) Right $ purpose anchors
         establishment
@@ -276,7 +278,7 @@ host se@SignedEvent{event, signatures} = case event of
             nextThreshold
             (witnessThreshold == 0 && null witnesses)
         unless
-            ( signaturesMeet
+            ( signaturesHold
                 keys
                 signingThreshold
                 (serializeEvent event)
@@ -285,6 +287,8 @@ host se@SignedEvent{event, signatures} = case event of
             $ Left InvalidSignatures
         asKeriWrites event
         unless (isJust (quantumIn anchors)) $ Left NoQuantumKey
+        -- only now, when all that can be checked holds
+        knownKinds $ keys <> nextKeys
         pure
             MemberKel
                 { kelPrefix = prefix
@@ -338,7 +342,6 @@ rotate kel se@SignedEvent{event, signatures} = case event of
     Rotation RotationData{..} -> do
         unless (verifySaid event) $ Left SaidMismatch
         extendsTip kel prefix priorDigest sequenceNumber
-        knownKinds $ keys <> nextKeys <> map snd signatures
         establishment
             keys
             signingThreshold
@@ -352,12 +355,13 @@ rotate kel se@SignedEvent{event, signatures} = case event of
             Left CommitmentNotRevealed
         let msg = serializeEvent event
         unless
-            ( signaturesMeet keys signingThreshold msg signatures
-                && signaturesMeet keys (kelNextThreshold kel) msg signatures
+            ( signaturesHold keys signingThreshold msg signatures
+                && signaturesHold keys (kelNextThreshold kel) msg signatures
             )
             $ Left InvalidSignatures
         asKeriWrites event
         unless (writesKeyOnly anchors) $ Left NoQuantumKey
+        knownKinds $ keys <> nextKeys
         pure
             kel
                 { kelLog = kelLog kel |> se
@@ -378,8 +382,6 @@ appendInteraction kel se@SignedEvent{event, signatures} =
         Interaction InteractionData{..} -> do
             unless (verifySaid event) $ Left SaidMismatch
             extendsTip kel prefix priorDigest sequenceNumber
-            knownKinds $
-                map snd signatures <> concatMap serverKeysIn anchors
             unless
                 ( signaturesMeet
                     (kelKeys kel)
@@ -389,6 +391,7 @@ appendInteraction kel se@SignedEvent{event, signatures} =
                 )
                 $ Left InvalidSignatures
             asKeriWrites event
+            knownKinds $ concatMap serverKeysIn anchors
             pure
                 kel
                     { kelLog = kelLog kel |> se
@@ -448,7 +451,23 @@ serverKeysIn anchor =
         Object o -> toList (KeyMap.lookup name o)
         _ -> []
 
--- | Every key and signature is of a kind this program knows.
+{- | 'signaturesMeet' for an event that brings its keys: a signature at the
+place of a key of a newer kind cannot be checked, and counts. With a key
+this program knows, any signature that does not verify is a wrong one.
+Never enough to accept an event: a key of a newer kind refuses it after.
+-}
+signaturesHold
+    :: [Text] -> Int -> ByteString -> [(Int, Text)] -> Bool
+signaturesHold keys threshold msg sigs =
+    length sigs >= threshold
+        && length (nub (map fst sigs)) == length sigs
+        && all holds sigs
+  where
+    holds (i, sig) = case drop i keys of
+        k : _ | i >= 0 -> ofNewerKind k || signaturesMeet [k] 1 msg [(0, sig)]
+        _ -> False
+
+-- | Every key is of a kind this program knows.
 knownKinds :: [Text] -> Either KelRefusal ()
 knownKinds texts = when (any ofNewerKind texts) $ Left NewerKind
 
@@ -511,7 +530,17 @@ reveals commitments revealed =
     length commitments == length revealed
         && and (zipWith committed revealed commitments)
   where
-    committed k c = verifyCommitment k c == Right True
+    committed k c
+        -- The promise is the digest of the key's text, so it can be checked
+        -- for a key of a newer kind too
+        | ofNewerKind k = promise k == c
+        | otherwise = verifyCommitment k c == Right True
+    promise k =
+        Cesr.encode
+            Primitive
+                { code = Blake2bDigest
+                , raw = Blake3.hash (TE.encodeUtf8 k)
+                }
 
 {- | Every signature is a canonical Ed25519 signature at a
 distinct index of a canonical Ed25519 key and verifies over the

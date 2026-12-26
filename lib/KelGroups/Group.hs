@@ -190,6 +190,7 @@ import Keri.Event
     ( Event (..)
     , InteractionData (..)
     , eventDigest
+    , eventPrefix
     , eventSequenceNumber
     , eventType
     )
@@ -1405,7 +1406,15 @@ admit
     -> SignedEvent
     -> Either GroupRefusal Admitted
 admit key now Hosted{hostedKels, hostedChains, hostedSince} se = do
-    a <- decodeAction se
+    a <- case decodeAction se of
+        -- as in a history: what can be checked of it comes first
+        Left (KelRefused NewerKind) -> do
+            kel <-
+                maybe (Left (KelRefused Unhosted)) Right $
+                    Map.lookup (eventPrefix (event se)) hostedKels
+            _ <- first KelRefused $ appendInteraction kel se
+            Left (KelRefused NewerKind)
+        decoded -> decoded
     kel <-
         maybe (Left (KelRefused Unhosted)) Right $
             Map.lookup (signer a) hostedKels

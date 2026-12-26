@@ -6,11 +6,10 @@ Description : A history with a kind of key this program does not know
 Copyright   : (c) 2026 Paolo Veronelli
 License     : Apache-2.0
 
-A key, a promised key or a signature that is written as CESR writes
+A key, a promised key or a server's key that is written as CESR writes
 one, with a code this program does not know, was made by a newer
-program. The history that holds it is refused for that and for
-nothing else: it is not said to be altered, and it is not read as
-something else.
+program. What this program can check of the history that holds it is
+checked first; only when all of that holds is it refused as newer.
 -}
 module NewerKindSpec (spec) where
 
@@ -36,6 +35,7 @@ import KelGroups.Copy
 import KelGroups.Group
     ( GroupRefusal (..)
     , Hosted (..)
+    , admit
     , decodeAction
     )
 import KelGroups.Kel
@@ -49,6 +49,10 @@ import KelGroups.Kel.Codec
     , encodeSignedEvent
     )
 import KelGroups.ServerKey (noServerKey)
+import Keri.Cesr.DerivationCode (DerivationCode (..))
+import Keri.Cesr.Encode qualified as Cesr
+import Keri.Cesr.Primitive (Primitive (..))
+import Keri.Crypto.Blake3 qualified as Blake3
 import Keri.Event
     ( Event (..)
     , InceptionData (..)
@@ -101,12 +105,15 @@ data World = World
     { current :: KeySet
     , next :: KeySet
     , later :: KeySet
+    , stranger :: KeySet
+    -- ^ Keys that nobody promised
     }
 
 world :: IO World
 world =
     World
         <$> generate (one <$> genKeySetSized 1)
+        <*> generate (one <$> genKeySetSized 1)
         <*> generate (one <$> genKeySetSized 1)
         <*> generate (one <$> genKeySetSized 1)
   where
@@ -143,9 +150,41 @@ interactionWith held w@World{..} =
                 (\InteractionData{..} -> InteractionData{anchors = held, ..})
                 (interactionOf (eventPrefix first) 1 (eventDigest first))
 
--- | One signature more, at this place, made in a newer way.
+-- | One signature more, at a place of its own, written in a newer way.
 alsoSigned :: Text -> SignedEvent -> SignedEvent
 alsoSigned s se = se{signatures = signatures se <> [(1, s)]}
+
+-- | The promise of a key: the digest of its text, whatever its kind.
+promiseOf :: Text -> Text
+promiseOf k =
+    Cesr.encode
+        Primitive{code = Blake2bDigest, raw = Blake3.hash (TE.encodeUtf8 k)}
+
+-- | Signed at the first place, which holds a key this program cannot read.
+unreadably :: Event -> SignedEvent
+unreadably e = SignedEvent{event = e, signatures = [(0, newerSignature)]}
+
+{- | A founder who promised a key of a newer kind, and the change of key
+that reveals this one
+-}
+revealing :: Text -> World -> [SignedEvent]
+revealing k w@World{..} =
+    let first =
+            inceptionWith
+                ( \InceptionData{..} ->
+                    InceptionData{nextKeys = [promiseOf newerKey], ..}
+                )
+                w
+        change =
+            resaid
+                . mapRotation (\RotationData{..} -> RotationData{keys = [k], ..}) $
+                rotationOf
+                    (eventPrefix (event first))
+                    1
+                    (eventDigest (event first))
+                    next
+                    later
+    in  [first, unreadably change]
 
 -- | The three places a group's history names the key of a server.
 namingServer :: Text -> [(String, Value)]
@@ -163,17 +202,12 @@ namingServer k =
     mutation fields =
         payload ["t" .= s "propose", "mutation" .= object fields]
 
--- | Every history of one identity that holds something of a newer kind.
+{- | Every history of one identity that holds something of a newer kind
+and nothing wrong that this program could see.
+-}
 histories :: World -> [(String, [SignedEvent])]
 histories w =
-    [
-        ( "a key at the start"
-        ,
-            [ inceptionWith
-                (\InceptionData{..} -> InceptionData{keys = keys <> [newerKey], ..})
-                w
-            ]
-        )
+    [ ("a key at the start", [withNewerKey w])
     ,
         ( "a promised key at the start"
         ,
@@ -184,16 +218,7 @@ histories w =
                 w
             ]
         )
-    , ("a signature at the start", [alsoSigned newerSignature (honest w)])
-    ,
-        ( "a revealed key"
-        ,
-            [ honest w
-            , rotationWith
-                (\RotationData{..} -> RotationData{keys = keys <> [newerKey], ..})
-                w
-            ]
-        )
+    , ("a promised key, revealed", revealing newerKey w)
     ,
         ( "a promised key at a change of key"
         ,
@@ -205,23 +230,112 @@ histories w =
                 w
             ]
         )
-    ,
-        ( "a signature of a change of key"
-        ,
-            [ honest w
-            , alsoSigned newerSignature (rotationWith id w)
-            ]
-        )
-    ,
-        ( "a signature of an action"
-        , [honest w, alsoSigned newerSignature (interactionWith [] w)]
-        )
     ]
         <> [ ( "the server's key in " <> what
              , [honest w, interactionWith [anchor] w]
              )
            | (what, anchor) <- namingServer newerKey
            ]
+
+withNewerKey :: World -> SignedEvent
+withNewerKey =
+    inceptionWith
+        (\InceptionData{..} -> InceptionData{keys = keys <> [newerKey], ..})
+
+{- | Histories with something wrong that this program can see, though they
+hold something of a newer kind too, or look as if they did.
+-}
+wrongs :: World -> [(String, [SignedEvent], KelRefusal)]
+wrongs w@World{..} =
+    [
+        ( "an amount altered, signed with a known code"
+        , [honest w, altered knownSignature]
+        , InvalidSignatures
+        )
+    ,
+        ( "an amount altered, signed with an unknown code"
+        , [honest w, altered newerSignature]
+        , InvalidSignatures
+        )
+    ,
+        ( "a change of key to a stranger's key"
+        , [honest w, toStranger]
+        , CommitmentNotRevealed
+        )
+    ,
+        ( "the same, with one more signature of an unknown code"
+        , [honest w, alsoSigned newerSignature toStranger]
+        , CommitmentNotRevealed
+        )
+    ,
+        ( "one letter of the last signature changed"
+        , [honest w, spoiled (paid 10)]
+        , InvalidSignatures
+        )
+    ,
+        ( "a stranger's key of a newer kind, never promised"
+        , revealing ("1AAB" <> T.replicate 44 "B") w
+        , CommitmentNotRevealed
+        )
+    ,
+        ( "one signature more at the start"
+        , [alsoSigned newerSignature (honest w)]
+        , InvalidSignatures
+        )
+    ,
+        ( "one signature more on a change of key"
+        , [honest w, alsoSigned newerSignature (rotationWith id w)]
+        , InvalidSignatures
+        )
+    ,
+        ( "one signature more on an action"
+        , [honest w, alsoSigned newerSignature (paid 10)]
+        , InvalidSignatures
+        )
+    ,
+        ( "a wrong signature beside a key of a newer kind"
+        , [(withNewerKey w){signatures = [(0, knownSignature)]}]
+        , InvalidSignatures
+        )
+    ,
+        ( "no signature beside a key of a newer kind"
+        , [(withNewerKey w){signatures = []}]
+        , InvalidSignatures
+        )
+    ,
+        ( "a wrong signature of an action naming a newer server's key"
+        ,
+            [ honest w
+            , (interactionWith (snd <$> take 1 (namingServer newerKey)) w)
+                { signatures = [(0, knownSignature)]
+                }
+            ]
+        , InvalidSignatures
+        )
+    ]
+  where
+    knownSignature = "0B" <> T.replicate 86 "A"
+    amount n = object ["paid" .= (n :: Int)]
+    paid n = interactionWith [amount n] w
+    altered sig =
+        SignedEvent
+            { event = event (paid 1000)
+            , signatures = [(0, sig)]
+            }
+    toStranger =
+        let first = event (honest w)
+        in  signAll (ksPairs stranger) $
+                rotationOf
+                    (eventPrefix first)
+                    1
+                    (eventDigest first)
+                    stranger
+                    later
+    spoiled se =
+        se
+            { signatures =
+                [(i, T.cons '1' (T.drop 1 t)) | (i, t) <- signatures se]
+            }
 
 -- | The rule of a history, event by event.
 judged :: [SignedEvent] -> Either KelRefusal ()
@@ -234,7 +348,9 @@ judged (first : rest) = host first >>= go rest
         _ -> appendInteraction kel se >>= go more
 
 reason :: Text
-reason = "made with a newer kind of key"
+reason =
+    "holds a kind of key this program does not know, so it cannot say \
+    \whether it is right; a newer version may"
 
 errorAndDetail :: Value -> (Maybe Value, Maybe Value)
 errorAndDetail = \case
@@ -258,14 +374,34 @@ spec = describe "a kind of key this program does not know" $ do
                        | (what, _) <- namingServer newerKey
                        ]
 
-    it "is not what a wrong signature of a known kind is" $ do
+    it "is not said where something can be seen to be wrong" $ do
         w <- world
-        let known = "0B" <> T.replicate 86 "A"
-            noKindAtAll = "0CAAA"
-        map
-            (judged . pure . (`alsoSigned` honest w))
-            [known, noKindAtAll]
-            `shouldBe` [Left InvalidSignatures, Left InvalidSignatures]
+        [(what, judged ses) | (what, ses, _) <- wrongs w]
+            `shouldBe` [(what, Left why) | (what, _, why) <- wrongs w]
+
+    it "is said of a submission only when the rest of it holds" $ do
+        w <- world
+        let kel = either (error . show) id (host (honest w))
+            hosted =
+                Hosted
+                    (Map.singleton (eventPrefix (event (honest w))) kel)
+                    Map.empty
+                    Map.empty
+            answered se = either Just (const Nothing) (admit noServerKey 0 hosted se)
+            sound = interactionWith (snd <$> take 1 (namingServer newerKey)) w
+            redigested =
+                sound
+                    { event =
+                        mapInteraction
+                            (\InteractionData{..} -> InteractionData{sequenceNumber = 2, ..})
+                            (event sound)
+                    }
+            missigned =
+                sound{signatures = [(0, "0B" <> T.replicate 86 "A")]}
+        map answered [sound, redigested, missigned]
+            `shouldBe` map
+                (Just . KelRefused)
+                [NewerKind, SaidMismatch, InvalidSignatures]
 
     it "is not said of a history that was altered" $ do
         w <- world
@@ -308,10 +444,8 @@ spec = describe "a kind of key this program does not know" $ do
                     pure (status, errorAndDetail answer)
                 refused =
                     (422, (Just (String "newerKind"), Just (String reason)))
-                ses = [alsoSigned newerSignature (honest w)]
-            r <-
-                posted "/kel" $
-                    encodeSignedEvent (alsoSigned newerSignature (honest w))
+                ses = [withNewerKey w]
+            r <- posted "/kel" $ encodeSignedEvent (withNewerKey w)
             r `shouldBe` refused
             copy <-
                 posted "/groups" $
@@ -322,8 +456,7 @@ spec = describe "a kind of key this program does not know" $ do
         w <- world
         withDb $ \path -> do
             withKels path (const (pure ()))
-            let SignedEvent{event = e, signatures} =
-                    alsoSigned newerSignature (honest w)
+            let SignedEvent{event = e, signatures} = withNewerKey w
             withConnection path $ \conn ->
                 execute
                     conn

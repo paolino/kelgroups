@@ -1,32 +1,43 @@
 -- | A history with a kind of key this program does not know.
 -- |
--- | A key, a promised key or a signature that is written as CESR writes
+-- | A key, a promised key or a server's key that is written as CESR writes
 -- | one, with a code this program does not know, was made by a newer
--- | program. The history that holds it is refused for that and for nothing
--- | else: it is not said to be altered, and it is not read as something
--- | else.
+-- | program. What this program can check of the history that holds it is
+-- | checked first; only when all of that holds is it refused as newer.
 module Test.NewerKindSpec (checks) where
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromObject, fromString, stringify)
+import Data.Argonaut.Core
+  ( Json
+  , fromNumber
+  , fromObject
+  , fromString
+  , stringify
+  )
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
+import Data.String as String
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
+import FFI.Blake3 as Blake3
+import FFI.TextEncoder as TE
 import Foreign.Object as Object
 import KelGroups.Client.Copy (readCopy)
 import KelGroups.Client.Kel
   ( SyncRefusal(..)
   , encodeSignedEvent
   , extendKel
+  , newerKindReason
   , validateKel
   )
 import KelGroups.Client.Sync (sync)
-import Keri.Event (Event(..), eventPrefix)
+import Keri.Cesr.DerivationCode (DerivationCode(..))
+import Keri.Cesr.Encode as CesrEncode
+import Keri.Event (Event(..), eventDigest, eventPrefix)
 import Keri.Kel (SignedEvent)
 import Test.Check (Part, check, effectful, property)
 import Test.FakeServer (fakeTransport, newFake, setState)
@@ -70,6 +81,8 @@ type World =
   { current :: Keys
   , next :: Keys
   , later :: Keys
+  -- | Keys that nobody promised
+  , stranger :: Keys
   }
 
 genWorld :: Gen World
@@ -77,12 +90,13 @@ genWorld = do
   current <- genKeysN 1 1
   next <- genKeysN 1 1
   later <- genKeysN 1 1
-  pure { current, next, later }
+  stranger <- genKeysN 1 1
+  pure { current, next, later, stranger }
 
 founded :: World -> Ident
 founded w = incept w.current w.next
 
--- | One signature more, made in a newer way.
+-- | One signature more, at a place of its own, written in a newer way.
 alsoSigned :: String -> SignedEvent -> SignedEvent
 alsoSigned s se =
   se { signatures = Array.snoc se.signatures { index: 1, signature: s } }
@@ -116,16 +130,40 @@ namingServer k =
   payload fields = obj [ Tuple "payload" (obj fields) ]
   mutation fields = payload [ s "t" "propose", Tuple "mutation" (obj fields) ]
 
--- | Every history of one identity that holds something of a newer kind.
+-- | The promise of a key: the digest of its text, whatever its kind.
+promiseOf :: String -> String
+promiseOf k =
+  CesrEncode.encode
+    { code: Blake2bDigest, raw: Blake3.hash (TE.encodeUtf8 k) }
+
+-- | A founder who promised a key of a newer kind, and the change of key
+-- | that reveals this one, signed where that key stands.
+revealing :: String -> World -> Array SignedEvent
+revealing k w =
+  [ first, { event: change, signatures: [ { index: 0, signature: newerSignature } ] } ]
+  where
+  first = inceptionWith
+    case _ of
+      Inception d -> Inception d { nextKeys = [ promiseOf newerKey ] }
+      other -> other
+    w
+  id = (founded w) { tip = eventDigest first.event, prefix = eventPrefix first.event }
+  Tuple good _ = rotate w.later id
+  change = resaid case good.event of
+    Rotation d -> Rotation d { keys = [ k ] }
+    other -> other
+
+withNewerKey :: World -> SignedEvent
+withNewerKey = inceptionWith
+  case _ of
+    Inception d -> Inception d { keys = Array.snoc d.keys newerKey }
+    other -> other
+
+-- | Every history of one identity that holds something of a newer kind and
+-- | nothing wrong that this program could see.
 histories :: World -> Array (Tuple String (Array SignedEvent))
 histories w =
-  [ Tuple "a key at the start"
-      [ inceptionWith
-          case _ of
-            Inception d -> Inception d { keys = Array.snoc d.keys newerKey }
-            other -> other
-          w
-      ]
+  [ Tuple "a key at the start" [ withNewerKey w ]
   , Tuple "a promised key at the start"
       [ inceptionWith
           case _ of
@@ -133,15 +171,7 @@ histories w =
             other -> other
           w
       ]
-  , Tuple "a signature at the start" [ alsoSigned newerSignature honest ]
-  , Tuple "a revealed key"
-      [ honest
-      , rotationWith
-          case _ of
-            Rotation d -> Rotation d { keys = Array.snoc d.keys newerKey }
-            other -> other
-          w
-      ]
+  , Tuple "a promised key, revealed" (revealing newerKey w)
   , Tuple "a promised key at a change of key"
       [ honest
       , rotationWith
@@ -150,19 +180,97 @@ histories w =
             other -> other
           w
       ]
-  , Tuple "a signature of a change of key"
-      [ honest, alsoSigned newerSignature (rotationWith identity w) ]
-  , Tuple "a signature of an action"
-      [ honest, alsoSigned newerSignature (saying [] w) ]
   ]
     <> map (\(Tuple what a) -> Tuple ("the server's key in " <> what) [ honest, saying [ a ] w ])
       (namingServer newerKey)
   where
   honest = lastEvent (founded w)
 
+-- | Histories with something wrong that this program can see, though they
+-- | hold something of a newer kind too, or look as if they did.
+wrongs :: World -> Array { what :: String, ses :: Array SignedEvent, why :: String }
+wrongs w =
+  [ { what: "an amount altered, signed with a known code"
+    , ses: [ honest, altered knownSignature ]
+    , why: "invalidSignatures"
+    }
+  , { what: "an amount altered, signed with an unknown code"
+    , ses: [ honest, altered newerSignature ]
+    , why: "invalidSignatures"
+    }
+  , { what: "a change of key to a stranger's key"
+    , ses: [ honest, toStranger ]
+    , why: "commitmentNotRevealed"
+    }
+  , { what: "the same, with one more signature of an unknown code"
+    , ses: [ honest, alsoSigned newerSignature toStranger ]
+    , why: "commitmentNotRevealed"
+    }
+  , { what: "one letter of the last signature changed"
+    , ses: [ honest, spoiled (paid 10.0) ]
+    , why: "invalidSignatures"
+    }
+  , { what: "a stranger's key of a newer kind, never promised"
+    , ses: revealing ("1AAB" <> repeated 44 "B") w
+    , why: "commitmentNotRevealed"
+    }
+  , { what: "one signature more at the start"
+    , ses: [ alsoSigned newerSignature honest ]
+    , why: "invalidSignatures"
+    }
+  , { what: "one signature more on a change of key"
+    , ses: [ honest, alsoSigned newerSignature (rotationWith identity w) ]
+    , why: "invalidSignatures"
+    }
+  , { what: "one signature more on an action"
+    , ses: [ honest, alsoSigned newerSignature (paid 10.0) ]
+    , why: "invalidSignatures"
+    }
+  , { what: "a wrong signature beside a key of a newer kind"
+    , ses: [ (withNewerKey w) { signatures = [ { index: 0, signature: knownSignature } ] } ]
+    , why: "invalidSignatures"
+    }
+  , { what: "no signature beside a key of a newer kind"
+    , ses: [ (withNewerKey w) { signatures = [] } ]
+    , why: "invalidSignatures"
+    }
+  , { what: "a wrong signature of an action naming a newer server's key"
+    , ses:
+        [ honest
+        , (saying (Array.take 1 (map (\(Tuple _ a) -> a) (namingServer newerKey))) w)
+            { signatures = [ { index: 0, signature: knownSignature } ] }
+        ]
+    , why: "invalidSignatures"
+    }
+  ]
+  where
+  honest = lastEvent (founded w)
+  knownSignature = "0B" <> repeated 86 "A"
+  paid n = saying [ obj [ Tuple "paid" (fromNumber n) ] ] w
+  altered signature =
+    { event: (paid 1000.0).event, signatures: [ { index: 0, signature } ] }
+  toStranger =
+    let
+      id = founded w
+      Tuple good _ = rotate w.later (id { next = w.stranger })
+    in
+      good
+  spoiled se = se
+    { signatures = map
+        (\x -> x { signature = "1" <> String.drop 1 x.signature })
+        se.signatures
+    }
+
 -- | Which refusal a history gets, its events dropped.
 judged :: Array SignedEvent -> Either SyncRefusal Unit
 judged = map (const unit) <<< validateKel
+
+-- | The refusal of a history that breaks the rule at its last event.
+wrong :: String -> Array SignedEvent -> Either SyncRefusal Unit
+wrong reason ses = case Array.head ses, Array.last ses of
+  Just first, Just last ->
+    Left (KelInvalid { prefix: eventPrefix first.event, s: snOf last, reason })
+  _, _ -> Right unit
 
 -- | The refusal of a history of a newer kind, at its last event.
 newer :: Array SignedEvent -> Either SyncRefusal Unit
@@ -196,14 +304,15 @@ kelParts =
   [ property "wherever it stands in a history" 1 do
       w <- genWorld
       pure (each w judged newer)
-  , property "not what a wrong signature of a known kind is" 1 do
+  , property "not said where something can be seen to be wrong" 1 do
       w <- genWorld
       let
-        honest = lastEvent (founded w)
-        refused s = judged [ alsoSigned s honest ]
-        wrong = Left
-          (KelInvalid { prefix: eventPrefix honest.event, s: 0, reason: "invalidSignatures" })
-      pure ([ refused ("0B" <> repeated 86 "A"), refused "0CAAA" ] === [ wrong, wrong ])
+        got = map (\x -> Tuple x.what (judged x.ses)) (wrongs w)
+        expected = map (\x -> Tuple x.what (wrong x.why x.ses)) (wrongs w)
+      pure (got === expected)
+  , property "said in words that vouch for nothing" 1 do
+      pure $ newerKindReason ===
+        "holds a kind of key this program does not know, so it cannot say whether it is right; a newer version may"
   , property "not said of a history that was altered" 1 do
       w <- genWorld
       let
@@ -220,14 +329,23 @@ kelParts =
       pure $ judged [ altered ]
         === Left
           (KelInvalid { prefix: eventPrefix se.event, s: 0, reason: "saidMismatch" })
-  , property "nor of one that rewrites what was read" 1 do
+  , property "said after what was read, when the rest holds" 1 do
+      w <- genWorld
+      let
+        honest = lastEvent (founded w)
+        named = saying (Array.take 1 (map (\(Tuple _ a) -> a) (namingServer newerKey))) w
+      pure $ refreshed honest named === newer [ honest, named ]
+  , property "not said after what was read, when something is wrong" 1 do
       w <- genWorld
       let
         honest = lastEvent (founded w)
         next = alsoSigned newerSignature (saying [] w)
-      pure $ map (const unit) (validateKel [ honest ] >>= \k -> extendKel k [ next ])
-        === newer [ honest, next ]
+      pure $ refreshed honest next === Left
+        (HistoryRewritten { prefix: eventPrefix honest.event, s: 1 })
   ]
+  where
+  refreshed honest next =
+    map (const unit) (validateKel [ honest ] >>= \k -> extendKel k [ next ])
 
 copyParts :: Array Part
 copyParts =
@@ -250,8 +368,9 @@ syncParts =
       case before, W.ident t.a w of
         Right view, Just idA -> do
           let
-            Tuple good _ = interact [] idA
-            next = alsoSigned newerSignature good
+            Tuple next _ = interact
+              (Array.take 1 (map (\(Tuple _ a) -> a) (namingServer newerKey)))
+              idA
             served = map
               (\(Tuple p es) -> Tuple p (if p == t.a then Array.snoc es next else es))
               (W.kels w)

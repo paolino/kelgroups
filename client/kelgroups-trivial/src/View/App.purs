@@ -164,4 +164,4 @@ refusal = case _ of
   HistoryRewritten h -> "History rewritten: " <> h.prefix <> " at s " <> show h.s
   NotSigner n -> "Not a signer: " <> n.prefix
   Transport t -> "Server answered " <> show t.status <> ": " <> t.detail
-  NewerKind k -> "History " <> k.prefix <> " at s " <> show k.s <> " was " <> newerKindReason
+  NewerKind k -> "History " <> k.prefix <> " at s " <> show k.s <> " " <> newerKindReason
