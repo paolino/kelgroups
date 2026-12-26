@@ -85,7 +85,9 @@ theorem never_half_said {skew : Nat} (chain : List Action) (site : Site) :
   have empty : ∀ g : Group, g.coming = [] →
       g.moreThanHalf (g.saidBy g.coming site) = false := by
     intro g e
-    simp [Group.moreThanHalf, Group.saidBy, e]
+    have nobody : g.admins.filter (fun _ => false) = [] :=
+      List.filter_eq_nil_iff.mpr (by simp)
+    simp [Group.moreThanHalf, Group.saidBy, e, nobody]
   suffices ∀ rev : List Action,
       (group C skew rev.reverse).moreThanHalf
         ((group C skew rev.reverse).saidBy
@@ -452,6 +454,21 @@ theorem nothing_stays_approved_by_all {skew : Nat} (chain : List Action) :
     · rw [step_group _ _ _ _ (by simpa using come)]
       exact judge_settles skew _ a.time
 
+/-- Those kept by a narrower test are among those kept by a wider one. -/
+theorem filter_sublist_filter {α : Type} {p q : α → Bool} (l : List α)
+    (wider : ∀ x, p x = true → q x = true) :
+    (l.filter p).Sublist (l.filter q) := by
+  induction l with
+  | nil => exact List.Sublist.slnil
+  | cons a l ih =>
+    simp only [List.filter_cons]
+    by_cases kept : p a = true
+    · rw [if_pos kept, if_pos (wider a kept)]; exact ih.cons₂ a
+    · rw [if_neg kept]
+      split
+      · exact ih.cons a
+      · exact ih
+
 /-- Counting everybody as heard approves nothing more: an approval is only ever
     held from somebody present. -/
 theorem landed_approves_nothing {g : Group} (s : Sound g) (t : Nat) (site : Site)
@@ -466,10 +483,16 @@ theorem landed_approves_nothing {g : Group} (s : Sound g) (t : Nat) (site : Site
   refine Bool.eq_false_iff.mp (none p mem) ?_
   have say : ∃ f : Ident → Bool, ∀ B,
       g.withSay p.mutation B = B.filter f := by
+    have all : ∀ B : List Ident, B = B.filter fun _ => true := fun B =>
+      (List.filter_eq_self.mpr fun _ _ => rfl).symm
     unfold Group.withSay
-    cases p.mutation <;> (try split) <;> first
-      | exact ⟨_, fun _ => rfl⟩
-      | exact ⟨fun _ => true, fun B => (List.filter_eq_self.mpr fun _ _ => rfl).symm⟩
+    by_cases three : 3 ≤ g.admins.length
+    · cases p.mutation <;> first
+        | exact ⟨fun _ => true, all⟩
+        | exact ⟨_, fun _ => if_pos three⟩
+    · cases p.mutation <;> first
+        | exact ⟨fun _ => true, all⟩
+        | exact ⟨fun _ => true, fun B => (if_neg three).trans (all B)⟩
   obtain ⟨f, hf⟩ := say
   have say' : ∀ B, (cleanup (g.landed t site)).withSay p.mutation B =
       B.filter f := fun B => by
@@ -485,7 +508,7 @@ theorem landed_approves_nothing {g : Group} (s : Sound g) (t : Nat) (site : Site
   refine List.Sublist.length_le ?_
   rw [List.filter_filter, List.filter_filter, List.filter_filter,
     List.filter_filter]
-  refine List.monotone_filter_right _ fun x hx => ?_
+  refine filter_sublist_filter _ fun x hx => ?_
   simp only [Bool.and_eq_true] at hx ⊢
   obtain ⟨⟨⟨approved, own⟩, say_⟩, _⟩ := hx
   have was : x ∈ p.approvals := by
@@ -513,7 +536,7 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
   split at arrives
   case h_2 => cases arrives
   rename_i to key come
-  have after : g' = { (judge skew (g.landed a.time ⟨some to, key⟩) a.time).1 with
+  have after : g' = { (Sovereign.judge skew (g.landed a.time ⟨some to, key⟩) a.time).1 with
       last := a.time, coming := [] } := by
     show group C skew (s.chain a.gid ++ [a]) = _
     rw [group_append, step_come _ _ _ _ come]
@@ -523,11 +546,11 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
     · exact e
   have full := landed_approves_nothing sound a.time ⟨some to, key⟩
     (nothing_stays_approved_by_all C _)
-  have judged : (judge skew (g.landed a.time ⟨some to, key⟩) a.time).1 =
+  have judged : (Sovereign.judge skew (g.landed a.time ⟨some to, key⟩) a.time).1 =
       { cleanup (g.landed a.time ⟨some to, key⟩) with
         proposals := (cleanup (g.landed a.time ⟨some to, key⟩)).proposals.map
           (mark skew (cleanup (g.landed a.time ⟨some to, key⟩)) a.time) } := by
-    unfold judge
+    unfold Sovereign.judge
     rw [enactFull_none
       (acc := (cleanup (g.landed a.time ⟨some to, key⟩), [])) full]
   rw [judged] at after

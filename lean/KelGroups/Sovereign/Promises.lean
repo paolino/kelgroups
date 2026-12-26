@@ -271,7 +271,8 @@ theorem seen_le_last (skew : Nat) (chain : List Action)
     by_cases come : a.payload.isCome = true
     · obtain ⟨to, key, hp⟩ := is_come come
       rw [group_append, step_come _ _ _ _ hp]
-      refine ⟨?_, fun t h => h a (List.mem_append_right _ (.head _))⟩
+      refine ⟨?_, fun t h => by
+        rw [arrive_last]; exact h a (List.mem_append_right _ (.head _))⟩
       rw [arrive_last]
       rcases arrive_cases skew (group C skew c) a.time a.signer ⟨some to, key⟩
         with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e]
@@ -380,7 +381,10 @@ theorem leave_admitted (s : State) (a : Action) (hl : a.payload = .leave)
     admit C skew judge now s a = some (s.append a) := by
   refine (admit_some C).mpr ⟨⟨sig, tipped, headed, ?_, ?_⟩, rfl⟩
   · simp [hl, Payload.isGenesis]
-  · simp only [groupOk, Bool.and_eq_true]
+  · have on : (group C skew (s.chain a.gid)).judgedOn a =
+        (advance (group C skew (s.chain a.gid)) a.time).1 := by
+      simp [Group.judgedOn, hl, Payload.isCome]
+    simp only [groupOk, Bool.and_eq_true, on]
     refine ⟨⟨⟨timely, ?_⟩, ?_⟩, by simp [appOk, hl]⟩
     · rw [hl]; simpa [Payload.isGenesis] using member
     · simpa [membershipOk, hl] using guard

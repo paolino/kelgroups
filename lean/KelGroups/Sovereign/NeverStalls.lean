@@ -1436,7 +1436,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       · refine c.alone x (e₂m.1 ▸ hx) ?_
         have : e₂.here x = true := hxh
         rw [e₂m.2.2.1] at this; exact this
-      · show mu.validAt { cleanup e₂ with proposals := D ++ [p₂], last := t } = true
+      · show mu.validAt
+          { cleanup e₂ with proposals := D ++ [p₂], last := t, coming := [] } = true
         rw [← valid₂]; cases mu <;> rfl
     obtain ⟨s₃, run', hi₃, done⟩ :=
       carry C (judge := judge) hk gid (d - t) s₂ t (Nat.le_refl _) hi₂ pend

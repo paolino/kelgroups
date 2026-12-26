@@ -13,6 +13,7 @@ import KelGroups.Sovereign.Answers
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Keeping
+import KelGroups.Sovereign.Fly
 
 namespace KelGroups.Sovereign
 
@@ -169,7 +170,7 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.only_presence_when_due' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms only_presence_when_due
 
-/-- info: 'KelGroups.Sovereign.started' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'KelGroups.Sovereign.started' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms started
 
 /-- info: 'KelGroups.Sovereign.same_after_move' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -252,5 +253,81 @@ namespace KelGroups.Sovereign
 
 /-- info: 'KelGroups.Sovereign.accepted_by_vote' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms accepted_by_vote
+
+/-- info: 'KelGroups.Sovereign.nodup_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms nodup_length_le
+
+/-- info: 'KelGroups.Sovereign.landed_no_place' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms landed_no_place
+
+/-- info: 'KelGroups.Sovereign.enactFull_place' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms enactFull_place
+
+/-- info: 'KelGroups.Sovereign.judge_place' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms judge_place
+
+/-- info: 'KelGroups.Sovereign.never_half_said' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms never_half_said
+
+/-- info: 'KelGroups.Sovereign.waits_since' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms waits_since
+
+/-- info: 'KelGroups.Sovereign.takes_only_its_own' depends on axioms: [propext] -/
+#guard_msgs in #print axioms takes_only_its_own
+
+/-- info: 'KelGroups.Sovereign.waiting_records_only_comings' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms waiting_records_only_comings
+
+/-- info: 'KelGroups.Sovereign.waiting_members_only_come_or_change_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms waiting_members_only_come_or_change_key
+
+/-- info: 'KelGroups.Sovereign.a_coming_short_of_half_changes_nothing' depends on axioms: [propext] -/
+#guard_msgs in #print axioms a_coming_short_of_half_changes_nothing
+
+/-- info: 'KelGroups.Sovereign.there_exactly_from_more_than_half' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms there_exactly_from_more_than_half
+
+/-- info: 'KelGroups.Sovereign.waiting_is_short_of_half' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms waiting_is_short_of_half
+
+/-- info: 'KelGroups.Sovereign.served_from_more_than_half' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms served_from_more_than_half
+
+/-- info: 'KelGroups.Sovereign.two_admins_both' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms two_admins_both
+
+/-- info: 'KelGroups.Sovereign.a_copy_alone_is_not_served' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_copy_alone_is_not_served
+
+/-- info: 'KelGroups.Sovereign.nothing_stays_approved_by_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms nothing_stays_approved_by_all
+
+/-- info: 'KelGroups.Sovereign.filter_sublist_filter' depends on axioms: [propext] -/
+#guard_msgs in #print axioms filter_sublist_filter
+
+/-- info: 'KelGroups.Sovereign.landed_approves_nothing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms landed_approves_nothing
+
+/-- info: 'KelGroups.Sovereign.on_arrival' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms on_arrival
+
+/-- info: 'KelGroups.Sovereign.two_halves_share' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms two_halves_share
+
+/--
+info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms a_coming_and_a_change_passed_at_once_share
+
+/-- info: 'KelGroups.Sovereign.two_places_two_actions_after_one' does not depend on any axioms -/
+#guard_msgs in #print axioms two_places_two_actions_after_one
+
+/-- info: 'KelGroups.Sovereign.the_history_says_where' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms the_history_says_where
+
+/-- info: 'KelGroups.Sovereign.arrived_waits' depends on axioms: [propext] -/
+#guard_msgs in #print axioms arrived_waits
 
 end KelGroups.Sovereign
