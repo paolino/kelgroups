@@ -1200,8 +1200,8 @@ theorem a_longer_copy_ends_as_a_first_start {skew : Nat} {judge : Judge}
 
 /-! ## A server that the group left -/
 
-/-- A server that a group has left takes no copy that lacks anything it holds of
-    the group. -/
+/-- A server that a group has left takes no copy that lacks an action it has
+    recorded of the group. -/
 theorem a_left_server_takes_no_less {skew : Nat} {judge : Judge} {w : Server}
     {gid : GroupId} (gone : w.departed C skew gid = true) {copy : List Op}
     (less : w.covered gid copy = false) (now : Nat) (here : Address) :
@@ -1210,6 +1210,21 @@ theorem a_left_server_takes_no_less {skew : Nat} {judge : Judge} {w : Server}
   have refused : w.start C skew judge now here gid copy = none := by
     simp [Server.start, gone, less]
   exact ⟨refused, by simp [Server.step, refused]⟩
+
+/-- A change of key made at a server a group left, or anything else it holds of
+    an identity, is kept when the server takes a copy of the group: what the copy
+    brings is added to it. -/
+theorem a_left_server_keeps_key_changes {skew : Nat} {judge : Judge} {w w' : Server}
+    {now : Nat} {here : Address} {gid : GroupId} {copy : List Op}
+    (gone : w.departed C skew gid = true)
+    (took : w.start C skew judge now here gid copy = some w') (x : Ident) :
+    w.state.kel x <+: w'.state.kel x := by
+  have held : w.state.chain gid ≠ [] := by
+    intro empty
+    simp [Server.departed, empty] at gone
+  have copied := (start_some C took).2.1
+  rw [if_neg held] at copied
+  exact (steps_prefix C (perform_copy_steps C _ _ _ copied)).1 x
 
 theorem enact_placed (g : Group) (i : Nat) (p : Proposal)
     (placed : g.place.address.isSome) : (enact g i p).1.place.address.isSome := by

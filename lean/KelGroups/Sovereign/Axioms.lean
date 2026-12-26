@@ -413,6 +413,9 @@ info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends o
 /-- info: 'KelGroups.Sovereign.a_left_server_takes_no_less' depends on axioms: [propext] -/
 #guard_msgs in #print axioms a_left_server_takes_no_less
 
+/-- info: 'KelGroups.Sovereign.a_left_server_keeps_key_changes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_left_server_keeps_key_changes
+
 /-- info: 'KelGroups.Sovereign.a_left_server_does_not_forget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms a_left_server_does_not_forget
 

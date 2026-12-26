@@ -144,25 +144,17 @@ def listed (copy : List Op) : Event → Bool
     | .admit _ a' => a' == a
     | _ => false
 
-/-- The identities a history is about: who signed in it and who was added. -/
-def named (chain : List Action) : List Ident :=
-  chain.map (·.signer) ++ chain.filterMap fun a =>
-    match a.payload with
-    | .add x => some x
-    | _ => none
-
-/-- Whether the copy has everything the server holds of the group: every action,
-    and every event of the identities the history is about. An identity somebody
-    hosted for the group and that it never took in does not count: anybody can
-    host one. -/
+/-- Whether the copy has every action the server has recorded of the group. The
+    identities' own histories are not asked of it: as at any waiting server,
+    what is here of them is joined with what comes, and a copy that parts from
+    it is not performed. -/
 def Server.covered (w : Server) (gid : GroupId) (copy : List Op) : Bool :=
-  (w.state.chain gid).all (fun a => listed copy (.ixn a)) &&
-    (named (w.state.chain gid)).all fun i => (w.state.kel i).all (listed copy)
+  (w.state.chain gid).all (fun a => listed copy (.ixn a))
 
 /-- Give a server a copy of a group, at the address it is reached at. Refused
     while the group is served here, and once signatures to come here are
     recorded. A server that the group has left takes only a copy that has
-    everything it holds of the group. Before any signature a server that waits
+    every action it recorded of the group. Before any signature a server that waits
     can be given a longer copy. Where
     the recorded history ends up at this
     address and accepts this server's key, the server serves it at once: the
