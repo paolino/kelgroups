@@ -2,7 +2,7 @@
 
 > **History: nothing on this page describes the software as it is.** It was written for an
 > earlier design, with a server identity, outcome and voting logs, and admins known by bare
-> keys. The server now holds no key, each member has their own log, and admins vote in the
+> keys. The server now has no say in a group, each member has their own log, and admins vote in the
 > group's one history. Read [Group rules](group-rules.md),
 > [Security design](security-design.md) and [Implementation](implementation.md) instead. The
 > Lean files it names are no longer in the repository.

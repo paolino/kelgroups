@@ -1,5 +1,6 @@
 # Key Export/Import (JWK)
-> The server holds no key of its own (see the [security design](security-design.md)); this page covers member keys.
+> This page is about members' keys. The server's one key, which signs its
+> [answers](security-design.md#trust), is neither exported nor imported.
 
 Ed25519 private keys can be exported and imported in the
 standard JSON Web Key format
