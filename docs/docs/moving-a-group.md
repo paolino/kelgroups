@@ -83,8 +83,8 @@ after it. So a server tells three things apart:
 - A group that is served here is never replaced.
 - A group that was here before goes on from what is recorded here: a copy that
   tells it differently is refused.
-- After a group has left, the server takes only a copy that has all it holds of
-  the group.
+- After a group has left, the server takes only a copy that has every action it
+  recorded of the group.
 
 An identity that somebody put on the new server beforehand, with keys that are not
 those of the copy, does not stand in the way: the copy decides.
@@ -98,9 +98,10 @@ those of the copy, does not stand in the way: the copy decides.
   recover the group there from an old copy, and the start of the real one is then
   refused until that is dropped. Agree with whoever runs the server before the
   vote.
-- A server the group has left takes only a copy that has all it holds of the
-  group. Whatever it is handed, it goes on saying where the group went, also
-  while it waits for it, until the group has arrived there again.
+- A server the group has left takes only a copy that has every action it
+  recorded of the group, and goes on saying where the group went while it waits
+  for it. This does not hold against somebody who adds to all of it: see
+  [What no rule can prevent](#what-no-rule-can-prevent).
 - A server that refuses to let the group go cannot be made to close it. The group
   can leave as a recovery, and its members have to know which of the two they use.
 - The address is a host name, with a port when it is not the usual one, in lower
@@ -184,10 +185,14 @@ before Anna removed Bruno and Elena, and finds the newer one afterwards:
 - if Bruno has signed, the newer copy is refused. The member takes it to another
   server, where Bruno's signature does not count.
 
-A change of key made at the waiting server stays when a longer copy is given.
-One case does not work: when that member also signed something on the old
-server, with the key they had there, after the first copy was taken. The longer
-copy is then refused, and has to go to a server that does not hold the group.
+A change of key made at the waiting server stays when a longer copy is given,
+also at a server the group had left. One case does not work: when that member
+also signed something on another server that had the group, with the key they
+had there. The copy from that server then parts from what is recorded here and
+is refused (`diverges`), so it has to go to a server that does not hold the
+group. On the way back to a server the group had left, this is found only after
+the vote has closed the other one: a member does not change their key on a
+server the group has left.
 
 ### When the group arrives
 
@@ -219,11 +224,17 @@ then removed, or cut one at the founding, when they were alone, and bring a grou
 with the same identifier to a server. There they are its only admin, and their
 signature, or a vote to move written into that copy, is enough.
 
+The server the group left is no exception. Somebody can add to everything it
+recorded, remove the others there, and vote the group back to it: it then serves
+that history and no longer says where the group went.
+
 What cannot be done: nobody else's signature can be made, and nothing you hold
-can be taken from you. What protects you is your own copy. It is longer than that
-one, and where that one was changed at home, yours parts from it. So before you
-follow anybody to a new address, compare what it holds with your copy: it has to
-contain all of yours.
+can be taken from you. What protects you is your own copy. It shows a prepared
+one when it has something recorded after the point where the other was cut: the
+two part, or the other stops short of yours. A prepared copy that contains all of
+yours is not told apart by that. So keep your copy recent, and before you follow
+anybody to a new address, compare what it holds with your copy: it has to contain
+all of yours, and you look at who the admins are there and here, and since when.
 
 **Admins removed while they were silent can take the group back from an older
 copy.** Anna, Bruno and Elena are admins. Bruno and Elena go silent, and Anna

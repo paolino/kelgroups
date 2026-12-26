@@ -340,7 +340,7 @@ server's key is stored too, and the group is not served: the server waits for th
 [say that it comes](moving-a-group.md#leaving-a-server-that-does-not-help) (table `group_waits`).
 While it waits it takes of the group only those signatures and longer copies that go on from what
 it has, and the members' changes of their own keys; its members can read what it holds. A server
-that the group has left takes a copy only if it has all it holds of the group (`lacksRecorded`),
+that the group has left takes a copy only if it has every action recorded there (`lacksRecorded`),
 and goes on saying where the group went while it waits for it again (table `group_waits`, column
 `had_left`). Why, and what a copy cannot prove, is in [Moving a group](moving-a-group.md).
 
@@ -365,7 +365,7 @@ action that creates a group: the group's id is its founder's identifier.
 | the group is served here | 409 | `stillServed` |
 | an admin has said here that the group comes: no other copy is taken | 409 | `signedToComeHere` |
 | a history other than the one recorded here, or a copy that parts from the one waiting here, with the identifier | 409 | `diverges` |
-| the group has left this server, and the copy lacks part of what is recorded of it here | 409 | `lacksRecorded` |
+| the group has left this server, and the copy lacks actions that are recorded of it here | 409 | `lacksRecorded` |
 
 `stillServed`, `signedToComeHere`, `diverges` and `lacksRecorded` are answered only for a copy that
 some server would take, so that nobody learns from them which groups are here.
