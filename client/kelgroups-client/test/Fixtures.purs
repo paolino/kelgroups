@@ -22,7 +22,10 @@ module Test.Fixtures
   , foundPurpose
   , joinPurpose
   , inceptN
+  , inceptWith
+  , quantumText
   , rotate
+  , rotateAs
   , interact
   , interactText
   , resaid
@@ -55,13 +58,13 @@ module Test.Fixtures
 
 import Prelude
 
-import Data.Argonaut.Core (Json, fromNumber, fromObject, fromString)
+import Data.Argonaut.Core (Json, fromNumber, fromObject, fromString, toObject)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (fromRight)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..))
-import FFI.KeyBytes (fromArray, fromSeed)
+import FFI.KeyBytes (fromArray, fromSeed, toArray)
 import FFI.TextEncoder (byteLength, encodeUtf8)
 import FFI.TweetNaCl (KeyPair)
 import FFI.TweetNaCl as NaCl
@@ -77,9 +80,11 @@ import JS.BigInt (BigInt)
 import JS.BigInt as BigInt
 import KelGroups.Client.Exact (canonical)
 import KelGroups.Client.Kel (anchor, eventText, interaction)
+import KelGroups.Client.Locked (quantumOf)
 import Keri.Kel (SignedEvent)
 import Keri.KeyState.PreRotation (commitKey)
 import Test.QuickCheck.Gen (Gen, chooseInt, vectorOf)
+import Test.Vectors (base64Url)
 
 -- | Key pairs and their signing threshold.
 type Keys = { pairs :: Array KeyPair, threshold :: Int }
@@ -156,11 +161,24 @@ joining g cur nxt = (inceptAs [ joinPurpose g ] cur nxt) { home = g }
 
 -- | A KEL holding only an inception with these anchors.
 inceptAs :: Array Json -> Keys -> Keys -> Ident
-inceptAs anchors = inceptWith anchors identity
+inceptAs anchors cur = inceptWith (map (withQuantum cur) anchors) identity cur
+
+-- | The ML-KEM public key made from the seed of a signing key, as an
+-- | identity writes it.
+quantumText :: KeyPair -> String
+quantumText kp =
+  base64Url (quantumOf (fromArray (Array.take 32 (toArray kp.secretKey))))
+
+-- | The same anchor, holding the ML-KEM key of the first signing key too,
+-- | when it is an object.
+withQuantum :: Keys -> Json -> Json
+withQuantum keys anchor' = case toObject anchor', Array.head keys.pairs of
+  Just o, Just kp -> fromObject (Object.insert "quantum" (fromString (quantumText kp)) o)
+  _, _ -> anchor'
 
 -- | A founder's inception, its fields changed before the SAID is computed.
 inceptN :: (Event -> Event) -> Keys -> Keys -> Ident
-inceptN = inceptWith [ foundPurpose ]
+inceptN f cur = inceptWith [ withQuantum cur foundPurpose ] f cur
 
 inceptWith :: Array Json -> (Event -> Event) -> Keys -> Keys -> Ident
 inceptWith anchors f cur nxt =
@@ -200,10 +218,17 @@ inceptWith anchors f cur nxt =
 
 -- | Rotate to the committed keys, committing to `nxt`.
 rotate :: Keys -> Ident -> Tuple SignedEvent Ident
-rotate nxt id =
+rotate nxt id = rotateAs anchors nxt id
+  where
+  anchors = map (\kp -> obj [ Tuple "quantum" (fromString (quantumText kp)) ])
+    (Array.take 1 id.next.pairs)
+
+-- | Rotate with these anchors and no others.
+rotateAs :: Array Json -> Keys -> Ident -> Tuple SignedEvent Ident
+rotateAs anchors nxt id =
   let
     revealed = id.next
-    e = mkRotation
+    e = resaid $ mkRotation
       { prefix: id.prefix
       , sequenceNumber: id.sn + 1
       , priorDigest: id.tip
@@ -211,7 +236,7 @@ rotate nxt id =
       , signingThreshold: revealed.threshold
       , nextKeys: map commit nxt.pairs
       , nextThreshold: nxt.threshold
-      , anchors: []
+      , anchors: map anchor anchors
       }
     se = signWith revealed.pairs e
   in

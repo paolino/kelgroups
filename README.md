@@ -16,6 +16,8 @@ server sees who is a member and who signed when, not what was written
   the KERI rule checked on every append
   ([keri-hs](https://github.com/paolino/keri-hs)); `POST /kel`,
   `GET /kel/<prefix>` for an identity's own history
+- **Two locks** — the key of a locked group is behind X25519 and ML-KEM-768,
+  so that breaking one of them reads nothing
 - **One identity, one group** — an inception says that its identity founds a
   group or which group it joins, and no other group takes it
   ([why](https://paolino.github.io/kelgroups/security-design/#one-identity-one-group))

@@ -161,7 +161,9 @@ Interactions are group actions, admitted only through `POST /actions` (below).
 {"t": "join", "group": "<group id>"}
 ```
 
-either of them optionally with `"introduction": "<digest>"`. A digest is a canonical CESR
+either of them optionally with `"introduction": "<digest>"`, and each with
+`"quantum": "<key>"`, the ML-KEM-768 public key that goes with the first signing key: 1184 bytes in
+base64url ([two locks](locked-groups.md#two-locks)). A digest is a canonical CESR
 Blake2b-256 digest, and no other label and no `null` is taken. A founder's group is its own
 identifier; a joining identity's is the one named. The store keeps it with the KEL, and only that
 group takes the identity ([One identity, one group](security-design.md#one-identity-one-group)).
@@ -170,9 +172,14 @@ Wire form of a signed event, the POST body and each element of the GET array:
 
 ```json
 {"event": {"v": "...", "t": "icp", "d": "...", "i": "...", "s": "0", "kt": "1", "k": ["..."],
-           "nt": "1", "n": ["..."], "bt": "0", "b": [], "c": [], "a": [{"t": "found"}]},
+           "nt": "1", "n": ["..."], "bt": "0", "b": [], "c": [], "a": [{"t": "found", "quantum": "…"}]},
  "signatures": [{"index": 0, "signature": "0B..."}]}
 ```
+
+A rotation holds one anchor too, `{"quantum": "<key>"}` for the new signing key, and nothing else.
+In both, the server asks that the key is there, of its length, and a key by the check of FIPS 203:
+every one of its coefficients below 3329. What is written goes with the first signing key of the
+event alone.
 
 The event carries exactly the labels keri-hs serializes for its kind, `s` and the
 thresholds in hexadecimal; a history returns each event in that canonical byte form.
@@ -183,6 +190,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | interaction or receipt at `POST /kel` | 422 | `unexpectedEventKind` |
 | SAID mismatch, `i` != `d`, inception `s` not 0 | 422 | `saidMismatch`, `prefixNotSaid`, `inceptionNotFirst` |
 | an inception that does not say, and only say, what its identity is for | 422 | `noGroupNamed` |
+| an inception without an ML-KEM key, a rotation whose anchors are not one alone | 422 | `noQuantumKey` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
 | a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
@@ -459,6 +467,7 @@ KELs see the same group, whatever order the KELs arrive in.
 | Module | Role |
 |---|---|
 | `KelGroups.Client.Exact` | JSON kept with its source text, and written in the server's canonical form; integers of any size |
+| `KelGroups.Client.Locked` | The key of a group, its copies and what is locked with it, the same bytes as `KelGroups.Locked` |
 | `KelGroups.Client.Kel` | The wire form of a signed event and the KERI rule of `KelGroups.Kel` (`validateKel`, `extendKel`) |
 | `KelGroups.Client.Rules` | The group rules (`admit`, `step`, `advance`, `membershipOk`) |
 | `KelGroups.Client.Group` | Anchor wire form, `replayGroup`, `signAction` |
@@ -476,7 +485,8 @@ validateKel :: Array SignedEvent -> Either SyncRefusal ValidatedKel
 extendKel :: ValidatedKel -> Array SignedEvent -> Either SyncRefusal ValidatedKel
 kelHome :: ValidatedKel -> Prefix
 kelIntroduction :: ValidatedKel -> Maybe Digest
-inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int } -> Event
+kelQuantumFor :: ValidatedKel -> String -> Maybe String
+inception :: { purpose :: Purpose, introduction :: Maybe Digest, keys :: Array String, signingThreshold :: Int, nextKeys :: Array String, nextThreshold :: Int, quantum :: String } -> Event
 replayGroup :: GroupId -> Digest -> Map Prefix ValidatedKel -> Either SyncRefusal GroupView
 signAction :: Signer -> BigInt -> GroupView -> Payload -> Either SyncRefusal SignedEvent
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)

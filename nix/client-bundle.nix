@@ -26,15 +26,21 @@ let
         '')
       lockFile.packages));
 
-  # npm dependencies (FFI runtime deps bundled by esbuild)
-  tweetnacl = pkgs.fetchurl {
-    url = "https://registry.npmjs.org/tweetnacl/-/tweetnacl-1.0.3.tgz";
-    hash = "sha256-X43EnLRIPiBro+uyKrvM/AIYxZtg/HjM4kGXztW54QI=";
-  };
-  blakejs = pkgs.fetchurl {
-    url = "https://registry.npmjs.org/blakejs/-/blakejs-1.2.1.tgz";
-    hash = "sha256-P1AQJnwaPFI0/G6xGCDqitY6HGX0R8cTXCz687ugHt4=";
-  };
+  # npm dependencies (FFI runtime deps bundled by esbuild), each at the
+  # version and with the hash the npm lock file holds
+  npmLock =
+    builtins.fromJSON (builtins.readFile ../client/package-lock.json);
+  npmPackages = builtins.concatStringsSep "\n" (pkgs.lib.mapAttrsToList
+    (path: info:
+      let
+        tarball = pkgs.fetchurl {
+          url = info.resolved;
+          hash = info.integrity;
+        };
+      in ''
+        mkdir -p ${path}
+        tar xzf ${tarball} -C ${path} --strip-components=1
+      '') (removeAttrs npmLock.packages [ "" ]));
 in pkgs.stdenvNoCC.mkDerivation {
   name = "kelgroups-client-bundle";
   src = ../client;
@@ -45,12 +51,7 @@ in pkgs.stdenvNoCC.mkDerivation {
     shopt -s globstar
 
     # Set up node_modules for FFI require() resolution
-    mkdir -p node_modules/tweetnacl
-    tar xzf ${tweetnacl} -C node_modules/tweetnacl \
-      --strip-components=1
-    mkdir -p node_modules/blakejs
-    tar xzf ${blakejs} -C node_modules/blakejs \
-      --strip-components=1
+    ${npmPackages}
 
     # Compile PureScript (sources + all registry deps)
     purs compile \

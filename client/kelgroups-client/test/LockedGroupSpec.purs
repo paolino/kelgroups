@@ -35,12 +35,17 @@ obj = fromObject <<< Object.fromFoldable
 
 copy :: Tuple String String -> Json
 copy (Tuple who key) = obj
-  [ Tuple "for" (fromString who), Tuple "with" (fromString key), Tuple "copy" (fromString (zeros 107)) ]
+  [ Tuple "for" (fromString who), Tuple "with" (fromString key), Tuple "copy" (fromString (zeros 1558)) ]
+
+recipeJ :: String -> Number -> Json
+recipeJ name number =
+  obj [ Tuple "name" (fromString name), Tuple "number" (fromNumber number) ]
 
 -- | A new key with these copies, after the key brought by this action.
 keyFrom :: Maybe String -> Array Json -> Tuple String Json
 keyFrom before copies = Tuple "key" $ obj
-  [ Tuple "print" (fromString (zeros 43))
+  [ Tuple "recipe" (recipeJ "x25519-ml-kem-768" 1.0)
+  , Tuple "print" (fromString (zeros 43))
   , Tuple "copies" (fromArray copies)
   , Tuple "back" $ before # maybe jsonNull \d ->
       obj [ Tuple "at" (fromString d), Tuple "key" (fromString (zeros 64)) ]
@@ -160,9 +165,10 @@ checks =
             carried = noLocking
               { content = Just (zeros 40)
               , keyChange = Just
-                  { print: zeros 43
+                  { recipe: { name: "x25519-ml-kem-768", number: 1 }
+                  , print: zeros 43
                   , back: Just { at: w.head, locked: zeros 64 }
-                  , copies: map (\x -> { member: x, with: keyOf w x, locked: zeros 107 }) (Array.sort [ t.a, t.b ])
+                  , copies: map (\x -> { member: x, with: keyOf w x, locked: zeros 1558 }) (Array.sort [ t.a, t.b ])
                   }
               }
           in
@@ -189,6 +195,30 @@ checks =
             , Tuple "a copy for a stranger" $ refuses "keyNotForThem" (puts t.a presentP [ keyFor w [ t.a, t.b, t.c ] ] w)
             , Tuple "for a key that was never theirs" $ refuses "keyNotForThem"
                 (puts t.a presentP [ keyFrom (Just w.head) (map copy (Array.sort [ Tuple t.a (keyOf w t.a), Tuple t.b strange ])) ] w)
+            ]
+      , property "a change of key of another recipe, and of another size" 3 do
+          t <- genTeam
+          let
+            w = two t
+            both = map copy (Array.sort (map (\x -> Tuple x (keyOf w x)) [ t.a, t.b ]))
+            Tuple _ right = keyFrom (Just w.head) both
+            changed k v = puts t.a presentP
+              [ Tuple "key" (fromObject (Object.insert k v (fromMaybe Object.empty (toObject right)))) ]
+              w
+            sized n = changed "copies" $ fromArray $ map
+              ( \x -> fromObject
+                  ( Object.insert "copy" (fromString (zeros n))
+                      (fromMaybe Object.empty (toObject x))
+                  )
+              )
+              both
+          pure $ allOf
+            [ Tuple "a later one" $ refuses "unknownRecipe" (changed "recipe" (recipeJ "x25519-ml-kem-768" 2.0))
+            , Tuple "none" $ refuses "unknownRecipe" (changed "recipe" (recipeJ "x25519-ml-kem-768" 0.0))
+            , Tuple "another name" $ refuses "unknownRecipe" (changed "recipe" (recipeJ "x25519" 1.0))
+            , Tuple "one lock only" $ unreadable (sized 107)
+            , Tuple "a byte short" $ unreadable (sized 1556)
+            , Tuple "a byte more" $ unreadable (sized 1559)
             ]
       , property "who left has no copy, and the next action brings a key" 5 $ team \t ->
           let

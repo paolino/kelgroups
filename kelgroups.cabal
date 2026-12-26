@@ -1,7 +1,7 @@
-cabal-version:   3.0
-name:            kelgroups
-version:         0.1.0.0
-synopsis:        Groups of KERI identities over hosted member KELs
+cabal-version:      3.0
+name:               kelgroups
+version:            0.1.0.0
+synopsis:           Groups of KERI identities over hosted member KELs
 description:
   A server and library for groups of KERI identities. The
   server hosts each member's own KEL (keri-hs); group actions
@@ -9,14 +9,18 @@ description:
   by prev links, admitted under the membership and admin rules
   of a Lean 4 model, and stored in SQLite.
 
-license:         Apache-2.0
-license-file:    LICENSE
-copyright:       (c) 2026 Paolo Veronelli
-author:          Paolo Veronelli
-maintainer:      paolo.veronelli@gmail.com
-category:        Cryptography
-build-type:      Simple
-extra-doc-files: README.md
+license:            Apache-2.0
+extra-source-files:
+  test/vectors/copies.json
+  test/vectors/ml-kem-768.json
+
+license-file:       LICENSE
+copyright:          (c) 2026 Paolo Veronelli
+author:             Paolo Veronelli
+maintainer:         paolo.veronelli@gmail.com
+category:           Cryptography
+build-type:         Simple
+extra-doc-files:    README.md
 
 common language
   default-language:   GHC2021
@@ -59,20 +63,15 @@ library pure
     KelGroups.X25519
 
   build-depends:
-    , aeson       >=2.1  && <2.3
-    , base        >=4.18 && <5
-    , bytestring  >=0.11 && <0.13
-    , containers  >=0.6  && <0.8
-    , crypton     >=0.34 && <2
+    , aeson       >=2.1   && <2.3
+    , base        >=4.18  && <5
+    , bytestring  >=0.11  && <0.13
+    , containers  >=0.6   && <0.8
+    , crypton     >=1.1.1 && <2
     , keri-hs
-    , text        >=2.0  && <2.2
-
-  -- as in keri-hs: memory does not build for WebAssembly
-  if arch(wasm32)
-    build-depends: ram >=0.20 && <1
-
-  else
-    build-depends: memory >=0.16 && <1
+    , mlkem       >=0.2.4 && <0.3
+    , ram         >=0.20  && <1
+    , text        >=2.0   && <2.2
 
 library
   import:          language, opts-lib
@@ -84,19 +83,19 @@ library
     KelGroups.Server
 
   build-depends:
-    , aeson           >=2.1  && <2.3
-    , base            >=4.18 && <5
-    , bytestring      >=0.11 && <0.13
-    , containers      >=0.6  && <0.8
-    , crypton         >=0.34 && <2
-    , http-types      >=0.12 && <0.13
+    , aeson           >=2.1   && <2.3
+    , base            >=4.18  && <5
+    , bytestring      >=0.11  && <0.13
+    , containers      >=0.6   && <0.8
+    , crypton         >=1.1.1 && <2
+    , http-types      >=0.12  && <0.13
     , kelgroups:pure
     , keri-hs
-    , memory          >=0.16 && <1
-    , sqlite-simple   >=0.4  && <0.5
-    , stm             >=2.5  && <2.7
-    , text            >=2.0  && <2.2
-    , wai             >=3.2  && <3.3
+    , ram             >=0.20  && <1
+    , sqlite-simple   >=0.4   && <0.5
+    , stm             >=2.5   && <2.7
+    , text            >=2.0   && <2.2
+    , wai             >=3.2   && <3.3
 
 executable kelgroups-server
   import:         language, opts-lib
@@ -138,6 +137,7 @@ test-suite invariants
     MemberKelServerSpec
     MemberKelSpec
     MemberKelStoreSpec
+    MlKemSpec
     MoveSpec
     NeverStallsSpec
     ReadAccessServerSpec
@@ -153,28 +153,29 @@ test-suite invariants
     WaitingSpec
 
   build-depends:
-    , aeson           >=2.1  && <2.3
-    , async           >=2.2  && <2.3
-    , base            >=4.18 && <5
-    , bytestring      >=0.11 && <0.13
-    , containers      >=0.6  && <0.8
-    , crypton         >=0.34 && <2
-    , directory       >=1.3  && <1.4
-    , hspec           >=2.11 && <2.12
-    , http-client     >=0.7  && <0.8
-    , http-types      >=0.12 && <0.13
+    , aeson           >=2.1   && <2.3
+    , async           >=2.2   && <2.3
+    , base            >=4.18  && <5
+    , bytestring      >=0.11  && <0.13
+    , containers      >=0.6   && <0.8
+    , crypton         >=1.1.1 && <2
+    , directory       >=1.3   && <1.4
+    , hspec           >=2.11  && <2.12
+    , http-client     >=0.7   && <0.8
+    , http-types      >=0.12  && <0.13
     , kelgroups
     , kelgroups:pure
     , keri-hs
-    , memory          >=0.16 && <1
-    , network         >=3.1  && <3.3
-    , process         >=1.6  && <1.7
-    , QuickCheck      >=2.14 && <2.16
-    , scientific      >=0.3  && <0.4
-    , sqlite-simple   >=0.4  && <0.5
-    , temporary       >=1.3  && <1.4
-    , text            >=2.0  && <2.2
-    , unix            >=2.7  && <2.9
-    , wai             >=3.2  && <3.3
-    , wai-app-static  >=3.1  && <3.2
-    , warp            >=3.3  && <3.5
+    , mlkem           >=0.2.4 && <0.3
+    , network         >=3.1   && <3.3
+    , process         >=1.6   && <1.7
+    , QuickCheck      >=2.14  && <2.16
+    , ram             >=0.20  && <1
+    , scientific      >=0.3   && <0.4
+    , sqlite-simple   >=0.4   && <0.5
+    , temporary       >=1.3   && <1.4
+    , text            >=2.0   && <2.2
+    , unix            >=2.7   && <2.9
+    , wai             >=3.2   && <3.3
+    , wai-app-static  >=3.1   && <3.2
+    , warp            >=3.3   && <3.5

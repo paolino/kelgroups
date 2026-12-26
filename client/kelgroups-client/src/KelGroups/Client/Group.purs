@@ -68,13 +68,14 @@ module KelGroups.Client.Group
 import Prelude
 
 import Control.Monad.Rec.Class (Step(..), tailRec)
-import Data.Argonaut.Core (Json, fromArray, fromObject, fromString, jsonNull)
+import Data.Argonaut.Core (Json, fromArray, fromNumber, fromObject, fromString, jsonNull)
 import Data.Array as Array
 import Data.ArrayBuffer.Types (Uint8Array)
 import Data.Either (Either(..), note)
 import Data.Foldable (all, minimum)
 import Data.Map (Map)
 import Data.Map as Map
+import Data.Int as Int
 import Data.Int.Bits ((.&.))
 import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
 import Data.String.CodeUnits as CU
@@ -112,6 +113,7 @@ import KelGroups.Client.Rules
   , clockSkew
   , emptyState
   )
+import KelGroups.Client.Locked (Recipe, copySize, recipe)
 import KelGroups.Client.Rules (Config, Mutation(..), Payload(..), Roster(..), State, ThresholdRule(..)) as Rules
 import KelGroups.Client.Kel
   ( Digest
@@ -160,7 +162,12 @@ noLocking = { keyChange: Nothing, content: Nothing }
 
 -- | Lean `Change`: a new key of the group, by its fingerprint, with a copy
 -- | for each member in the order of the identifiers, and the key before.
-type KeyChange = { print :: String, copies :: Array KeyCopy, back :: Maybe KeyBack }
+type KeyChange =
+  { recipe :: Recipe
+  , print :: String
+  , copies :: Array KeyCopy
+  , back :: Maybe KeyBack
+  }
 
 -- | The key, locked for one member and the public key they sign with.
 type KeyCopy = { member :: Prefix, with :: String, locked :: String }
@@ -292,21 +299,31 @@ parseAnchor founder json = do
 parseChange :: Exact -> Either String KeyChange
 parseChange json = do
   o <- object "key" json
-  exactKeys "key" [ "print", "copies", "back" ] o
+  exactKeys "key" [ "recipe", "print", "copies", "back" ] o
+  made <- field o "recipe" >>= named
   print <- field o "print" >>= base64Of (_ == 32)
-  copies <- field o "copies" >>= exactArray >>> note "copies: not an array" >>= traverse copy
+  copies <- field o "copies" >>= exactArray >>> note "copies: not an array" >>= traverse (copy made)
   back <- field o "back" >>= \b -> if exactRaw b == "null" then pure Nothing else Just <$> before b
   let who = map _.member copies
   unless (all identity (Array.zipWith (<) who (Array.drop 1 who)))
     $ Left "copies: not in the order of the members, each once"
-  pure { print, copies, back }
+  pure { recipe: made, print, copies, back }
   where
-  copy j = do
+  named j = do
+    o <- object "recipe" j
+    exactKeys "recipe" [ "name", "number" ] o
+    name <- field o "name" >>= string "name"
+    number <- natural o "number" >>= BigInt.toString >>> Int.fromString >>> note "number: too large"
+    pure { name, number }
+  -- A copy of another recipe is as long as that one makes it: it is read,
+  -- so that the refusal can say what is wrong
+  size made = if made == recipe then (_ == copySize) else const true
+  copy made j = do
     o <- object "copy" j
     exactKeys "copy" [ "for", "with", "copy" ] o
     member <- field o "for" >>= string "for"
     with <- field o "with" >>= string "with"
-    locked <- field o "copy" >>= base64Of (_ == 80)
+    locked <- field o "copy" >>= base64Of (size made)
     pure { member, with, locked }
   before j = do
     o <- object "back" j
@@ -441,6 +458,10 @@ encodeAnchor g h time payload locking = anchor case payload of
     [ Tuple "back" (maybe jsonNull backJson c.back)
     , Tuple "copies" (fromArray (map copyJson c.copies))
     , Tuple "print" (fromString c.print)
+    , Tuple "recipe" $ obj
+        [ Tuple "name" (fromString c.recipe.name)
+        , Tuple "number" (fromNumber (Int.toNumber c.recipe.number))
+        ]
     ]
   copyJson c = obj
     [ Tuple "copy" (fromString c.locked)
@@ -627,6 +648,8 @@ keyKept kels a before readers = case before of
         unless (fits old) $ Left "keyNeeded"
         pure (Just old)
       Just c -> do
+        -- There is one recipe yet, so its number cannot go back
+        unless (c.recipe == recipe) $ Left "unknownRecipe"
         let new = map (\x -> { member: x.member, key: x.with }) c.copies
         unless (fits new) $ Left "keyNotForThem"
         pure (Just new)

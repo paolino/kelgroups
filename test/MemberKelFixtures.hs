@@ -20,6 +20,11 @@ module MemberKelFixtures
     , genKeySetSized
     , pubKey
     , commitment
+    , quantumText
+
+      -- * Events as given
+    , inceptionAs
+    , rotationAs
 
       -- * Events
     , inceptionOf
@@ -53,9 +58,17 @@ module MemberKelFixtures
 
 import Crypto.Error (CryptoFailable (..))
 import Crypto.PubKey.Ed25519 qualified as Ed
-import Data.Aeson (Value, object, (.=))
+import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteArray (convert)
+import Data.ByteArray.Encoding
+    ( Base (Base64URLUnpadded)
+    , convertToBase
+    )
 import Data.ByteString qualified as BS
 import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
+import KelGroups.Locked (quantumOf)
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (..))
@@ -131,6 +144,14 @@ pubKey kp =
             , raw = Ed25519.publicKeyBytes (publicKey kp)
             }
 
+{- | The ML-KEM public key made from the seed of a signing key, as an
+identity writes it.
+-}
+quantumText :: KeyPair -> Text
+quantumText kp =
+    TE.decodeUtf8 . convertToBase Base64URLUnpadded $
+        quantumOf (convert (secretKey kp) :: BS.ByteString)
+
 -- | keri-hs next-key commitment of a key.
 commitment :: KeyPair -> Text
 commitment = either error id . commitKey . pubKey
@@ -143,9 +164,21 @@ commitment = either error id . commitKey . pubKey
 inceptionOf :: KeySet -> KeySet -> Event
 inceptionOf = inceptionFor [object ["t" .= ("found" :: Text)]]
 
--- | Inception with these anchors.
+{- | Inception with these anchors, each object of which also holds the
+ML-KEM key of the first signing key.
+-}
 inceptionFor :: [Value] -> KeySet -> KeySet -> Event
-inceptionFor purpose cur next =
+inceptionFor purpose cur = inceptionAs (map written purpose) cur
+  where
+    written = \case
+        Object o
+            | kp : _ <- ksPairs cur ->
+                Object (KeyMap.insert "quantum" (String (quantumText kp)) o)
+        other -> other
+
+-- | Inception with these anchors and no others.
+inceptionAs :: [Value] -> KeySet -> KeySet -> Event
+inceptionAs anchors cur next =
     mkInception
         InceptionConfig
             { icKeys = map pubKey (ksPairs cur)
@@ -153,12 +186,23 @@ inceptionFor purpose cur next =
             , icNextKeys = map commitment (ksPairs next)
             , icNextThreshold = ksThreshold next
             , icConfig = []
-            , icAnchors = purpose
+            , icAnchors = anchors
             }
 
 -- | Rotation revealing @cur@ and committing to @next@.
 rotationOf :: Text -> Int -> Text -> KeySet -> KeySet -> Event
-rotationOf pfx sn prior cur next =
+rotationOf pfx sn prior cur =
+    rotationAs
+        [object ["quantum" .= quantumText kp] | kp <- take 1 (ksPairs cur)]
+        pfx
+        sn
+        prior
+        cur
+
+-- | Rotation with these anchors and no others.
+rotationAs
+    :: [Value] -> Text -> Int -> Text -> KeySet -> KeySet -> Event
+rotationAs anchors pfx sn prior cur next =
     mkRotation
         RotationConfig
             { rcPrefix = pfx
@@ -168,7 +212,7 @@ rotationOf pfx sn prior cur next =
             , rcSigningThreshold = ksThreshold cur
             , rcNextKeys = map commitment (ksPairs next)
             , rcNextThreshold = ksThreshold next
-            , rcAnchors = []
+            , rcAnchors = anchors
             }
 
 -- | Interaction with no anchors.
