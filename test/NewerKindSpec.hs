@@ -177,8 +177,8 @@ revealing k w@World{..} =
                 w
         change =
             resaid
-                . mapRotation (\RotationData{..} -> RotationData{keys = [k], ..}) $
-                rotationOf
+                . mapRotation (\RotationData{..} -> RotationData{keys = [k], ..})
+                $ rotationOf
                     (eventPrefix (event first))
                     1
                     (eventDigest (event first))
@@ -374,7 +374,8 @@ besides w =
     ]
 
 -- | A newer key at the start, and the anchors beside it changed.
-newerWith :: (KM.KeyMap Value -> KM.KeyMap Value) -> World -> SignedEvent
+newerWith
+    :: (KM.KeyMap Value -> KM.KeyMap Value) -> World -> SignedEvent
 newerWith f =
     inceptionWith
         ( \InceptionData{..} ->
@@ -483,7 +484,9 @@ spec = describe "a kind of key this program does not know" $ do
             unreadable = [withNewerKey newer]
         map
             started
-            [[unreadable, [wronglySigned faulty]], [[wronglySigned faulty], unreadable]]
+            [ [unreadable, [wronglySigned faulty]]
+            , [[wronglySigned faulty], unreadable]
+            ]
             `shouldBe` replicate 2 (Just (BadHistory InvalidSignatures))
 
     it "is not said of a store that holds a fault in another history" $ do
