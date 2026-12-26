@@ -13,7 +13,7 @@ server it leaves or the one it goes to.
 | A member of a moved group | go on | this server names the new address; there, the same identity, group and history | the group was not started at the new address yet |
 | A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, or was altered |
 | A member | take the group away from a server that does not help | hand a copy to another server, which waits for the admins | the server serves the group already, or an admin has signed for another copy |
-| An admin | bring the group to that server | sign that it comes there; it is there once more than half of all the admins have | you have signed it already |
+| An admin | bring the group to that server | sign that it comes there; it is there once more than half of all the admins in the copy have | you have signed it already |
 | Someone running a server | bring back a group whose admins cannot | start it from the last copy somebody has, as a recovery | the group is already being served here |
 
 ## How it goes
@@ -83,19 +83,24 @@ after it. So a server tells three things apart:
 - A group that is served here is never replaced.
 - A group that was here before goes on from what is recorded here: a copy that
   tells it differently is refused.
+- After a group has left, the server takes only a copy that has all it holds of
+  the group.
 
 An identity that somebody put on the new server beforehand, with keys that are not
 those of the copy, does not stand in the way: the copy decides.
 
 ## Limits
 
-- Somebody with an old copy can hand it to a server first. A longer copy takes
-  its place only while no admin has signed there. Whoever runs a server can also
+- Somebody with an old copy, or with one that parts from yours, can hand it to a
+  server first. A longer copy takes its place only while no admin has signed
+  there, and only if it goes on from that one. Whoever finds another copy there
+  uses a server that does not hold the group. Whoever runs a server can also
   recover the group there from an old copy, and the start of the real one is then
   refused until that is dropped. Agree with whoever runs the server before the
   vote.
-- A server the group has left takes a copy of it, like any other server: it then
-  waits, and no longer says where the group went.
+- A server the group has left takes only a copy that has all it holds of the
+  group. Whatever it is handed, it goes on saying where the group went, also
+  while it waits for it, until the group has arrived there again.
 - A server that refuses to let the group go cannot be made to close it. The group
   can leave as a recovery, and its members have to know which of the two they use.
 - The address is a host name, with a port when it is not the usual one, in lower
@@ -108,8 +113,9 @@ those of the copy, does not stand in the way: the copy decides.
 ## Leaving a server that does not help
 
 An admin whose server is gone, does not answer, or does not take the vote to
-move, gets the group to another server by what the admins themselves sign. No
-one person can do it.
+move, gets the group to another server by what the admins themselves sign. What
+those signatures prove, and what they do not, is under
+[What no rule can prevent](#what-no-rule-can-prevent).
 
 ### Going on, or waiting
 
@@ -145,9 +151,9 @@ sequenceDiagram
     N-->>M: the same group goes on
 ```
 
-**More than half of all the admins**, silent or not: with two admins both, with
-three two, with four three. Half is not enough, so one of two admins cannot take
-the group from the other.
+**More than half of all the admins of the copy that was given**, silent or not:
+with two admins both, with three two, with four three. Half is not enough: in a
+copy with two admins, both have to sign.
 
 While it waits, the server takes of the group nothing but those signatures, or a
 longer copy given to it, and besides them the members' changes of their own
@@ -159,10 +165,11 @@ application's money, which the group rules do not hold.
 ### A longer copy
 
 The copy given first may not be the last one there was. **As long as no admin
-has signed**, a longer copy can be given to the waiting server, and it ends as if
-that one had been given first. **After the first signature no other copy is
-taken**: the server answers that this group already has signatures to come here,
-and nothing changes.
+has signed**, a longer copy that goes on from the first can be given to the
+waiting server, and it ends as if that one had been given first. A copy that
+parts from the first is refused: the server answers that the histories diverge.
+**After the first signature no other copy is taken**: the server answers that
+this group already has signatures to come here, and nothing changes.
 
 So give the longest copy the admins have before anybody signs. What was done on
 the old server after that copy is done again on the new one. If the copy was the
@@ -203,7 +210,20 @@ group does not stop for them.
 ### What no rule can prevent
 
 A server that does not help cannot be made to close a group, and nobody outside
-it knows what it recorded last. So two things stay possible.
+it knows what it recorded last. So these stay possible.
+
+**The count is of the admins in the copy that is given, at the times written in
+it.** Nobody vouches for those times once the server that recorded them is not
+asked. So one admin can prepare at home a copy in which the others are silent and
+then removed, or cut one at the founding, when they were alone, and bring a group
+with the same identifier to a server. There they are its only admin, and their
+signature, or a vote to move written into that copy, is enough.
+
+What cannot be done: nobody else's signature can be made, and nothing you hold
+can be taken from you. What protects you is your own copy. It is longer than that
+one, and where that one was changed at home, yours parts from it. So before you
+follow anybody to a new address, compare what it holds with your copy: it has to
+contain all of yours.
 
 **Admins removed while they were silent can take the group back from an older
 copy.** Anna, Bruno and Elena are admins. Bruno and Elena go silent, and Anna
@@ -224,7 +244,7 @@ ends, or if they changed their key in between. An admin who signs two places
 after the same event of their own history does leave a proof, two different
 actions in the same place of it.
 
-In both cases, what a member has is their own copy. Agree between you which
+In every case, what a member has is their own copy. Agree between you which
 server you use.
 
 Where the admins cannot sign, because too few of them are left, the way out is

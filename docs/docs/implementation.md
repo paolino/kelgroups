@@ -338,9 +338,11 @@ transaction, with the address the admins had last moved the group to. The group 
 as that is still so (`movedAway`). A copy whose history does not reach this address with this
 server's key is stored too, and the group is not served: the server waits for the admins to
 [say that it comes](moving-a-group.md#leaving-a-server-that-does-not-help) (table `group_waits`).
-While it waits it takes of the group only those signatures and longer copies, and the members'
-changes of their own keys; its members can read what it holds. Why, and what a copy cannot prove,
-is in [Moving a group](moving-a-group.md).
+While it waits it takes of the group only those signatures and longer copies that go on from what
+it has, and the members' changes of their own keys; its members can read what it holds. A server
+that the group has left takes a copy only if it has all it holds of the group (`lacksRecorded`),
+and goes on saying where the group went while it waits for it again (table `group_waits`, column
+`had_left`). Why, and what a copy cannot prove, is in [Moving a group](moving-a-group.md).
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -362,10 +364,11 @@ action that creates a group: the group's id is its founder's identifier.
 | the name the request was sent to is not written as a server's address; the detail is where the history moves the group, or empty | 403 | `notMovedHere` |
 | the group is served here | 409 | `stillServed` |
 | an admin has said here that the group comes: no other copy is taken | 409 | `signedToComeHere` |
-| a history other than the one recorded here, with the identifier | 409 | `diverges` |
+| a history other than the one recorded here, or a copy that parts from the one waiting here, with the identifier | 409 | `diverges` |
+| the group has left this server, and the copy lacks part of what is recorded of it here | 409 | `lacksRecorded` |
 
-`stillServed` and `diverges` are answered only for a copy that some server would take, so that nobody learns
-from them which groups are here.
+`stillServed`, `signedToComeHere`, `diverges` and `lacksRecorded` are answered only for a copy that
+some server would take, so that nobody learns from them which groups are here.
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -482,7 +485,8 @@ and re-checks everything.
 
 `movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
 `waits` is the address this server waits for the group at, null when it serves it; `coming` is
-what admins have said so far about where the group comes.
+what admins have said so far about where the group comes. A server that the group left and that
+waits for it again says both, until the group has arrived.
 
 An admin says it with the payload `{"t": "come", "to": "<address>", "key": "<server key>"}`. Its
 anchor carries nothing beside it, also in a [group that has a key](locked-groups.md). It opens no
