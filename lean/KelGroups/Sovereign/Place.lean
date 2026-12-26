@@ -28,9 +28,12 @@ structure Server where
   /-- Per group, the address this server is reached at while it waits for the
       admins to say the group comes to it. -/
   waits : GroupId → Option Address
+  /-- Per group the server waits for: whether the group had left this server
+      when it was given the copy. -/
+  left : GroupId → Bool
 
 def Server.empty (key : ServerKey) : Server :=
-  ⟨State.empty, fun _ => none, key, fun _ => none⟩
+  ⟨State.empty, fun _ => none, key, fun _ => none, fun _ => false⟩
 
 variable (C : Assumptions)
 
@@ -54,6 +57,20 @@ def Server.signedFor (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
   match w.waits gid with
   | some here => (group C skew (w.state.chain gid)).coming.any (·.2 == ⟨some here, w.key⟩)
   | none => false
+
+/-- Whether the group left this server and has not arrived again: the server
+    holds a history of the group that it neither serves nor waits for, or it
+    waits again for a group that had left it. -/
+def Server.departed (skew : Nat) (w : Server) (gid : GroupId) : Bool :=
+  !(w.state.chain gid).isEmpty &&
+    (match w.waits gid with
+      | none => !w.serves C skew gid
+      | some _ => w.left gid)
+
+/-- Where the server says a group that left it went: where the history it holds
+    puts the group. It goes on saying so while it waits for the group again. -/
+def Server.wentTo (skew : Nat) (w : Server) (gid : GroupId) : Option Address :=
+  if w.departed C skew gid then place C skew w.state gid else none
 
 /-- Whether the server takes an action. When a move that was waiting has come
     to its instant by the time of the action, only a bare sign of presence is
@@ -114,18 +131,50 @@ def perform_copy (skew : Nat) (judge : Judge) (gid : GroupId) :
 def State.without (s : State) (gid : GroupId) : State :=
   { s with kel := fun i => if home (s.kel i) == some gid then [] else s.kel i }
 
+/-- Whether a copy lists an event of an identity. An interaction is listed as the
+    action it carries. -/
+def listed (copy : List Op) : Event → Bool
+  | .icp e => copy.any fun
+    | .host e' => e' == e
+    | _ => false
+  | .rot r => copy.any fun
+    | .rotate r' => r' == r
+    | _ => false
+  | .ixn a => copy.any fun
+    | .admit _ a' => a' == a
+    | _ => false
+
+/-- The identities a history is about: who signed in it and who was added. -/
+def named (chain : List Action) : List Ident :=
+  chain.map (·.signer) ++ chain.filterMap fun a =>
+    match a.payload with
+    | .add x => some x
+    | _ => none
+
+/-- Whether the copy has everything the server holds of the group: every action,
+    and every event of the identities the history is about. An identity somebody
+    hosted for the group and that it never took in does not count: anybody can
+    host one. -/
+def Server.covered (w : Server) (gid : GroupId) (copy : List Op) : Bool :=
+  (w.state.chain gid).all (fun a => listed copy (.ixn a)) &&
+    (named (w.state.chain gid)).all fun i => (w.state.kel i).all (listed copy)
+
 /-- Give a server a copy of a group, at the address it is reached at. Refused
     while the group is served here, and once signatures to come here are
-    recorded. Before that a server that waits can be given a longer copy. Where
+    recorded. A server that the group has left takes only a copy that has
+    everything it holds of the group. Before any signature a server that waits
+    can be given a longer copy. Where
     the recorded history ends up at this
     address and accepts this server's key, the server serves it at once: the
-    admins had moved it here. Otherwise it waits: nobody's word alone makes it
-    serve the group. Identities made for a group that was never here are taken
+    admins had moved it here. Otherwise it waits for the admins of that history
+    to say that the group comes. Identities made for a group that was never here
+    are taken
     from the copy alone, so that nobody hosted beforehand can stop it. -/
 def Server.start (skew : Nat) (judge : Judge) (w : Server) (now : Nat) (here : Address)
     (gid : GroupId) (copy : List Op) : Option Server :=
   let absent := (w.state.chain gid).isEmpty
-  if (!absent && w.serves C skew gid) || w.signedFor C skew gid then none
+  if (!absent && w.serves C skew gid) || w.signedFor C skew gid ||
+      (w.departed C skew gid && !w.covered gid copy) then none
   else
     (perform_copy C skew judge gid copy (if absent then w.state.without gid else w.state)).bind
       fun t =>
@@ -133,7 +182,8 @@ def Server.start (skew : Nat) (judge : Judge) (w : Server) (now : Nat) (here : A
           some ⟨t, upd w.since gid (some here), w.key,
             upd w.waits gid
               (if (group C skew (t.chain gid)).place == ⟨some here, w.key⟩ then none
-               else some here)⟩
+               else some here),
+            upd w.left gid (w.departed C skew gid)⟩
         else none
 
 /-- What can be asked of a server. -/
@@ -410,7 +460,9 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
     w'.waits = upd w.waits gid
       (if (group C skew (w'.state.chain gid)).place == ⟨some here, w.key⟩ then none
        else some here) ∧
-    w.signedFor C skew gid = false := by
+    w.signedFor C skew gid = false ∧
+    w'.left = upd w.left gid (w.departed C skew gid) ∧
+    (w.departed C skew gid = true → w.covered gid copy = true) := by
   unfold Server.start at h
   simp only at h
   split at h
@@ -424,12 +476,13 @@ theorem start_some {skew : Nat} {judge : Judge} {w w' : Server} {now : Nat} {her
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
         decide_eq_true_eq] at hok
       simp only [Bool.not_eq_true, Bool.or_eq_false_iff] at hc
-      refine ⟨?_, ?_, hok.1, hok.2, rfl, rfl, rfl, hc.2⟩
+      refine ⟨?_, ?_, hok.1, hok.2, rfl, rfl, rfl, hc.1.2, rfl, fun gone => ?_⟩
       · by_cases e : w.state.chain gid = []
         · exact .inl e
         · refine .inr ?_
-          simpa [e] using hc.1
+          simpa [e] using hc.1.1
       · simpa [List.isEmpty_iff] using ht
+      · simpa [gone] using hc.2
     · cases hs
 
 /-- What a server does when something is recorded changes only what it waits

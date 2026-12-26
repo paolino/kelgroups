@@ -235,4 +235,36 @@ def told (w : Server) (x : Ident) : Server := does w 9 x (.come there 300)
 #guard !serves (told other bob)
 #guard serves (told (told other bob) alice)
 
+/-! ### A server that the group left
+
+Five admins vote the group from this server to `elsewhere`. Somebody who holds
+a copy from before the vote hands it back to this server: it is refused, and the
+server goes on saying where the group went. A copy with everything it holds is
+taken: it waits, and still says so. -/
+
+def went (w : Server) : Option Address := w.wentTo C 1 alice
+def waitsAt (w : Server) : Option Address := w.waits alice
+
+#guard went gone == some elsewhere
+-- a stranger with an old copy
+#guard !(gone.start C 1 yes 9 there alice (copy quiet)).isSome
+#guard went (gives gone 9 (copy quiet)) == some elsewhere
+#guard !(gone.start C 1 yes 9 there alice (copy approved)).isSome
+
+def back : Server := gives gone 9 (copy gone)
+#guard !serves back && waitsAt back == some there && went back == some elsewhere
+-- the old copy is refused while it waits, too
+#guard !(back.start C 1 yes 9 there alice (copy quiet)).isSome
+-- until the group has arrived here again; this server's key is 100
+def returns (w : Server) (x : Ident) : Server := does w 9 x (.come there 100)
+#guard went (returns (returns back elena) franco) == some elsewhere
+def returned : Server := returns (returns (returns back elena) franco) gina
+#guard serves returned && went returned == none && waitsAt returned == none
+
+-- A server that knew nothing of the group is as before: it takes the old copy,
+-- and says nothing of where the group was.
+#guard waitsAt (gives (.empty 200) 9 (copy gone)) == some there
+#guard went (gives (.empty 200) 9 (copy gone)) == none
+#guard went waiting == none
+
 end KelGroups.Sovereign.Flying

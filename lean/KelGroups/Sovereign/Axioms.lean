@@ -410,6 +410,19 @@ info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends o
 /-- info: 'KelGroups.Sovereign.no_copy_once_signed' depends on axioms: [propext] -/
 #guard_msgs in #print axioms no_copy_once_signed
 
+/-- info: 'KelGroups.Sovereign.a_left_server_takes_no_less' depends on axioms: [propext] -/
+#guard_msgs in #print axioms a_left_server_takes_no_less
+
+/-- info: 'KelGroups.Sovereign.a_left_server_does_not_forget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms a_left_server_does_not_forget
+
+/--
+info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms a_first_start_says_nothing_of_having_left
+
 /-- info: 'KelGroups.Sovereign.a_recorded_coming_is_signed_for' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms a_recorded_coming_is_signed_for
 
