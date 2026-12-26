@@ -140,6 +140,7 @@ test-suite invariants
     MlKemSpec
     MoveSpec
     NeverStallsSpec
+    NewerKindSpec
     ReadAccessServerSpec
     SaidSpec
     ServerFixtures

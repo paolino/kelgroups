@@ -64,6 +64,9 @@ module KelGroups.Kel
     , signedByCurrentKey
     , signaturesMeet
     , canonical
+    , ofNewerKind
+    , serverKeysIn
+    , newerKindReason
     ) where
 
 import Control.Monad (foldM, guard, unless, when)
@@ -78,7 +81,8 @@ import Data.ByteArray.Encoding
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as LC
-import Data.Char (isDigit)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Either (isLeft)
 import Data.Foldable (toList)
 import Data.List (nub)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
@@ -91,7 +95,7 @@ import KelGroups.Address (Address)
 import KelGroups.Kel.Codec (base64Of)
 import KelGroups.Locked (isQuantumKey)
 import Keri.Cesr.Decode qualified as Cesr
-import Keri.Cesr.DerivationCode (DerivationCode (..))
+import Keri.Cesr.DerivationCode (DerivationCode (..), identifyCode)
 import Keri.Cesr.Encode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (..))
 import Keri.Crypto.Ed25519 qualified as Ed25519
@@ -168,6 +172,10 @@ data KelRefusal
       CommitmentNotRevealed
     | -- | Signatures invalid or under the threshold
       InvalidSignatures
+    | {- | A key, a promised key or a signature of a kind this program does
+      not know: a newer program made it
+      -}
+      NewerKind
     | -- | An inception of a hosted prefix
       AlreadyHosted
     | -- | A rotation or an action of a prefix that is not hosted
@@ -181,6 +189,10 @@ data KelRefusal
     | -- | Server: one removed from the group has added all they may
       TooManyAfterRemoval
     deriving stock (Show, Eq)
+
+-- | What is said of a history that holds something of a newer kind.
+newerKindReason :: Text
+newerKindReason = "made with a newer kind of key"
 
 -- | The signed events of the KEL, oldest first.
 kelEvents :: MemberKel -> [SignedEvent]
@@ -254,6 +266,7 @@ host se@SignedEvent{event, signatures} = case event of
         unless (verifySaid event) $ Left SaidMismatch
         unless (prefix == digest) $ Left PrefixNotSaid
         unless (sequenceNumber == 0) $ Left InceptionNotFirst
+        knownKinds $ keys <> nextKeys <> map snd signatures
         (named, introduction) <-
             maybe (Left NoGroupNamed) Right $ purpose anchors
         establishment
@@ -325,6 +338,7 @@ rotate kel se@SignedEvent{event, signatures} = case event of
     Rotation RotationData{..} -> do
         unless (verifySaid event) $ Left SaidMismatch
         extendsTip kel prefix priorDigest sequenceNumber
+        knownKinds $ keys <> nextKeys <> map snd signatures
         establishment
             keys
             signingThreshold
@@ -364,6 +378,8 @@ appendInteraction kel se@SignedEvent{event, signatures} =
         Interaction InteractionData{..} -> do
             unless (verifySaid event) $ Left SaidMismatch
             extendsTip kel prefix priorDigest sequenceNumber
+            knownKinds $
+                map snd signatures <> concatMap serverKeysIn anchors
             unless
                 ( signaturesMeet
                     (kelKeys kel)
@@ -396,6 +412,45 @@ replayKel first rest = host first >>= \kel -> foldM extend kel rest
 -- --------------------------------------------------------
 -- Rule clauses
 -- --------------------------------------------------------
+
+{- | Whether the text is written as CESR writes a key, a digest or a
+signature, with a code this program does not know: a newer program made
+it. What is written otherwise, or with a known code and badly, is not of a
+newer kind but wrong.
+-}
+ofNewerKind :: Text -> Bool
+ofNewerKind t =
+    not (T.null t)
+        && T.length t `mod` 4 == 0
+        && T.all base64url t
+        && isLeft (identifyCode t)
+  where
+    base64url c =
+        isAsciiUpper c
+            || isAsciiLower c
+            || isDigit c
+            || c == '-'
+            || c == '_'
+
+{- | The keys of a server that a group anchor names: of the founding, of a
+proposed move and of a proposed new key.
+-}
+serverKeysIn :: Value -> [Text]
+serverKeysIn anchor =
+    [ k
+    | payload <- under "payload" anchor
+    , at <- payload : under "mutation" payload
+    , name <- ["server", "key"]
+    , String k <- under name at
+    ]
+  where
+    under name = \case
+        Object o -> toList (KeyMap.lookup name o)
+        _ -> []
+
+-- | Every key and signature is of a kind this program knows.
+knownKinds :: [Text] -> Either KelRefusal ()
+knownKinds texts = when (any ofNewerKind texts) $ Left NewerKind
 
 -- | @i@, @p@ and @s@ extend the KEL tip.
 extendsTip :: MemberKel -> Text -> Text -> Int -> Either KelRefusal ()

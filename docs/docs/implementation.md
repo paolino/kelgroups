@@ -193,6 +193,7 @@ thresholds in hexadecimal; a history returns each event in that canonical byte f
 | an inception without an ML-KEM key, a rotation whose anchors are not one alone | 422 | `noQuantumKey` |
 | no next-key commitment, threshold out of range, witnesses | 422 | `missingNextCommitment`, `thresholdOutOfRange`, `witnessesPresent` |
 | a declared size that is not its own, configuration traits, a number that is not whole, a backspace or form feed in a text | 422 | `notAsKeriWrites` |
+| a key, a promised key, a signature or a server's key of a kind this program does not know; the detail is "made with a newer kind of key" | 422 | `newerKind` |
 | rotation not revealing the committed keys | 422 | `commitmentNotRevealed` |
 | signatures invalid or under threshold | 422 | `invalidSignatures` |
 | rotation for an unhosted prefix | 404 | `unhosted` |
@@ -355,6 +356,7 @@ A refusal stores nothing. `said` is [what the server signs](#what-the-server-sig
 | not exactly one well-formed group anchor | 400 | `notAGroupAction` |
 | not an interaction | 422 | `unexpectedEventKind` |
 | SAID mismatch; signatures invalid or under threshold | 422 | `saidMismatch`, `invalidSignatures` |
+| a signature or a server's key of a kind this program does not know | 422 | `newerKind` |
 | signer not hosted | 404 | `unhosted` |
 | signer not a member at the action's time, or a group id with no chain | 403 | `notAMember` |
 | `p`/`s` not the tip's successor; `prev` not the head; genesis of an existing id | 409 | `notTipSuccessor`, `prevNotHead`, `groupExists` |
@@ -510,7 +512,10 @@ A replaced key needs a new reader.
 [Member KELs](#member-kels): SAID, inception prefix and `s`, tip succession, next-key commitment,
 thresholds, no witnesses, revealed commitments, signatures at distinct indices of canonical keys
 meeting the threshold (a rotation also the prior `nt`). A failure refuses the sync as
-`KelInvalid {prefix, s, reason}`, the reason being the server's refusal class. An event whose `s` is
+`KelInvalid {prefix, s, reason}`, the reason being the server's refusal class. A key, a promised
+key, a signature or a server's key written as CESR writes one with a code this program does not
+know was made by a newer program: the history is refused as `NewerKind {prefix, s}`, "made with a
+newer kind of key", both on a first read and on a refresh. An event whose `s` is
 past the successor of the tip while its `p` is not the tip, or a first event that is no inception
 past `s` 0, means events are missing: `Gap {missing: <its p>}`. An interaction that is not exactly
 one group anchor refuses its KEL (`notAGroupAction`).

@@ -104,6 +104,7 @@ import KelGroups.Kel
     , MemberKel
     , currentKeys
     , kelPrefix
+    , newerKindReason
     , signedByCurrentKey
     )
 import KelGroups.Kel qualified as Kel
@@ -470,6 +471,7 @@ refusalStatus = \case
     NotAsKeriWrites -> status422
     CommitmentNotRevealed -> status422
     InvalidSignatures -> status422
+    NewerKind -> status422
 
 -- | Stable machine-readable name of a refusal class.
 refusalName :: KelRefusal -> Text
@@ -488,6 +490,7 @@ refusalName = \case
     NotTipSuccessor -> "notTipSuccessor"
     CommitmentNotRevealed -> "commitmentNotRevealed"
     InvalidSignatures -> "invalidSignatures"
+    NewerKind -> "newerKind"
     AlreadyHosted -> "alreadyHosted"
     Unhosted -> "unhosted"
     GroupMovedAway _ -> "movedAway"
@@ -500,6 +503,7 @@ group, for a program to follow.
 kelRefusalDetail :: KelRefusal -> Text
 kelRefusalDetail = \case
     GroupMovedAway a -> addressText a
+    NewerKind -> newerKindReason
     other -> T.pack (show other)
 
 -- | @{"error": <class>, "detail": <text>}@.
@@ -815,6 +819,7 @@ startRefusalStatus = \case
 startRefusalName :: StartRefusal -> Text
 startRefusalName = \case
     StillServed -> "stillServed"
+    BadHistory NewerKind -> "newerKind"
     BadHistory _ -> "badHistory"
     NotOfThisGroup _ -> "notOfThisGroup"
     Diverges _ -> "diverges"

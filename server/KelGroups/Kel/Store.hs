@@ -140,6 +140,7 @@ import KelGroups.Kel
     , kelEvents
     , kelHome
     , kelPrefix
+    , newerKindReason
     , replayKel
     , rotate
     )
@@ -860,7 +861,10 @@ loadKel rows = do
             kel <- either (Left . refused) Right (replayKel e es)
             pure (kelPrefix kel, kel)
   where
-    refused r = "KEL " <> T.unpack pfx <> ": " <> show r
+    refused r = "KEL " <> T.unpack pfx <> ": " <> why r
+    why = \case
+        NewerKind -> T.unpack newerKindReason
+        r -> show r
     pfx = case rows of
         (p, _, _, _, _) : _ -> p
         [] -> T.empty

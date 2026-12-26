@@ -173,6 +173,8 @@ import KelGroups.Kel
     , everyKey
     , kelEvents
     , kelHome
+    , ofNewerKind
+    , serverKeysIn
     )
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec (base64Of, exactKeys)
@@ -366,6 +368,8 @@ decodeAction se@SignedEvent{event} = case event of
     Interaction InteractionData{prefix, priorDigest, anchors} ->
         case anchors of
             [anchor] -> do
+                when (any ofNewerKind (serverKeysIn anchor)) $
+                    Left (KelRefused NewerKind)
                 (g, pl, h, t, locking) <-
                     first (NotAGroupAction . T.pack) $
                         parseEither (parseAnchor prefix) anchor
