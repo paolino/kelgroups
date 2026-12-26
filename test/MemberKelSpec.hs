@@ -21,6 +21,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text qualified as T
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
@@ -31,6 +32,7 @@ import KelGroups.Kel
     , kelHome
     , kelIntroduction
     , kelPrefix
+    , quantumFor
     , replayKel
     , rotate
     , tip
@@ -54,6 +56,7 @@ import MemberKelFixtures
     , genKeyPair
     , genKeySet
     , genKeySetSized
+    , inceptionAs
     , inceptionFor
     , inceptionOf
     , interactChain
@@ -62,8 +65,10 @@ import MemberKelFixtures
     , mapInteraction
     , mapRotation
     , pubKey
+    , quantumText
     , resaid
     , rotateChain
+    , rotationAs
     , rotationOf
     , sigOf
     , signAll
@@ -234,6 +239,76 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                                 , ("another key", [object [found, "name" .= ("Anna" :: Text)]])
                                 ]
                            ]
+
+    prop
+        "an inception writes the member's ML-KEM key, of its own length"
+        $ forAll ((,) <$> genKeySetSized 1 <*> genKeySetSized 1)
+        $ \(cur, next) ->
+            let hosted as =
+                    host . signAll (ksPairs cur) $ inceptionAs as cur next
+                q = foldMap quantumText (ksPairs cur)
+                with v = hosted [object ["t" .= ("found" :: Text), "quantum" .= v]]
+            in  conjoin
+                    [ accepted (with (String q))
+                    , refusedAs NoQuantumKey $
+                        hosted [object ["t" .= ("found" :: Text)]]
+                    , refusedAs NoQuantumKey $ with (String (T.drop 4 q))
+                    , refusedAs NoQuantumKey $ with (String (q <> "AAAA"))
+                    , refusedAs NoQuantumKey $ with (String (T.drop 1 q <> "!"))
+                    , refusedAs NoQuantumKey $ with Null
+                    ]
+
+    prop
+        "every rotation writes the ML-KEM key of its new signing key, and \
+        \nothing else"
+        $ forAll genRotationInputs
+        $ \(ch, n1, other) ->
+            let kel = kelOf ch
+                rotated as =
+                    rotate kel . signAll (ksPairs (chNext ch)) $
+                        rotationAs
+                            as
+                            (chPrefix ch)
+                            (chSn ch + 1)
+                            (chTip ch)
+                            (chNext ch)
+                            n1
+                q = foldMap quantumText (take 1 (ksPairs (chNext ch)))
+                key = "quantum" .= q
+            in  conjoin $
+                    accepted (rotated [object [key]])
+                        : [ counterexample what $
+                                refusedAs NoQuantumKey (rotated as)
+                          | (what, as) <-
+                                [ ("nothing", [])
+                                , ("no key", [object []])
+                                , ("short", [object ["quantum" .= T.drop 4 q]])
+                                , ("twice", [object [key], object [key]])
+                                , ("another field", [object [key, "t" .= ("found" :: Text)]])
+                                , ("not an object", [String q])
+                                ,
+                                    ( "another anchor"
+                                    , [object [key], object ["g" .= foldMap pubKey (ksPairs other)]]
+                                    )
+                                ]
+                          ]
+
+    prop "a signing key has the ML-KEM key written with it" $
+        forAll genRotationInputs $ \(ch, n1, other) ->
+            let (_, after) = rotateChain n1 ch
+                signing = take 1 . ksPairs
+                was = signing (chCurrent ch)
+                is = signing (chCurrent after)
+            in  conjoin
+                    [ counterexample "before the rotation" $
+                        map (quantumFor (kelOf after) . pubKey) was
+                            === map (Just . quantumText) was
+                    , counterexample "after it" $
+                        map (quantumFor (kelOf after) . pubKey) is
+                            === map (Just . quantumText) is
+                    , map (quantumFor (kelOf after) . pubKey) (signing other)
+                        === map (const Nothing) (signing other)
+                    ]
 
     prop
         "INV-38-ROT-REVEAL/rule: a rotation whose keys do not match \
@@ -691,14 +766,12 @@ spec = describe "KelGroups.Kel (KERI rule on append)" $ do
                     resaid . \case
                         Interaction InteractionData{..} ->
                             Interaction InteractionData{anchors = [v], ..}
-                        Rotation RotationData{..} ->
-                            Rotation RotationData{anchors = [v], ..}
                         e -> e
                 memo t = object ["memo" .= (t :: Text)]
+                -- A rotation holds its ML-KEM key and nothing else, so
+                -- only an interaction can hold these
                 both v =
-                    [ appendInteraction kel (signAll kps (saying v ixn))
-                    , rotate kel (signAll revealed (saying v rot))
-                    ]
+                    [appendInteraction kel (signAll kps (saying v ixn))]
                 icp = inceptionOf (chCurrent ch) (chNext ch)
                 withTraits =
                     mapInception

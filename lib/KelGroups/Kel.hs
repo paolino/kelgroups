@@ -29,12 +29,17 @@ type and the KERI rule every appended event must satisfy
 * An identity takes part in one group, and its inception says which:
   its @a@ is exactly one of
 
-  > {"t": "found"}
-  > {"t": "join", "group": <id>}
+  > {"t": "found", "quantum": <key>}
+  > {"t": "join", "group": <id>, "quantum": <key>}
 
   A founded group has the founder's identifier. Either may also hold
   @"introduction"@, the digest of what the person showed to be
   recognised; no rule looks at it.
+* The inception and every rotation write the member's ML-KEM-768 public
+  key, 1184 bytes in base64url, by which the group's key is locked for
+  them beside their signing key. A rotation's @a@ is exactly
+
+  > {"quantum": <key>}
 
 Built on keri-hs event types, serialization, SAID and
 pre-rotation primitives; @Keri.Kel.Append@ is not used, as it
@@ -48,6 +53,7 @@ module KelGroups.Kel
     , kelHome
     , kelIntroduction
     , kelEvents
+    , quantumFor
     , host
     , rotate
     , appendInteraction
@@ -71,12 +77,13 @@ import Data.ByteString.Lazy.Char8 qualified as LC
 import Data.Char (isDigit)
 import Data.Foldable (toList)
 import Data.List (nub)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (Address)
+import KelGroups.Kel.Codec (base64Of)
 import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
@@ -132,6 +139,10 @@ data KelRefusal
       identity is for
       -}
       NoGroupNamed
+    | {- | An inception or a rotation that does not write the ML-KEM public
+      key of its member, or writes one of another length
+      -}
+      NoQuantumKey
     | -- | No next-key commitment: @n@ empty or @nt@ 0
       MissingNextCommitment
     | -- | @kt@ or @nt@ outside 1 .. number of keys
@@ -172,6 +183,35 @@ kelEvents = toList . kelLog
 -- | Lean @tip@: the digest of the last event.
 tip :: MemberKel -> Text
 tip = kelTip
+
+{- | The ML-KEM public key that was written with this signing key: in the
+inception or the rotation that brought it.
+-}
+quantumFor :: MemberKel -> Text -> Maybe Text
+quantumFor kel key =
+    listToMaybe
+        [ q
+        | SignedEvent{event} <- kelEvents kel
+        , Just (keys, anchors) <- [establishing event]
+        , key `elem` keys
+        , Just q <- [quantumIn anchors]
+        ]
+  where
+    establishing = \case
+        Inception InceptionData{keys, anchors} -> Just (keys, anchors)
+        Rotation RotationData{keys, anchors} -> Just (keys, anchors)
+        _ -> Nothing
+
+{- | The ML-KEM public key in the one anchor of an inception or a rotation:
+1184 bytes. That they are a key at all is not asked here: with what is none
+nothing is locked (see "KelGroups.Locked").
+-}
+quantumIn :: [Value] -> Maybe Text
+quantumIn = \case
+    [Object o] ->
+        KeyMap.lookup "quantum" o
+            >>= parseMaybe (base64Of (== 1184))
+    _ -> Nothing
 
 -- | The controlling keys and signing threshold.
 currentKeys :: MemberKel -> ([Text], Int)
@@ -219,6 +259,7 @@ host se@SignedEvent{event, signatures} = case event of
             )
             $ Left InvalidSignatures
         asKeriWrites event
+        unless (isJust (quantumIn anchors)) $ Left NoQuantumKey
         pure
             MemberKel
                 { kelPrefix = prefix
@@ -233,6 +274,12 @@ host se@SignedEvent{event, signatures} = case event of
                 , kelNextThreshold = nextThreshold
                 }
     other -> Left (UnexpectedEventKind (eventType other))
+
+-- | Whether a rotation's anchors are its ML-KEM key and nothing else.
+writesKeyOnly :: [Value] -> Bool
+writesKeyOnly anchors = case anchors of
+    [Object o] -> KeyMap.size o == 1 && isJust (quantumIn anchors)
+    _ -> False
 
 {- | The group an inception names, none for a founder's, and the digest
 of the introduction.
@@ -250,8 +297,9 @@ parsePurpose = withObject "purpose" $ \o -> do
         "join" -> Just <$> (o .: "group" >>= digestText)
         _ -> fail "neither found nor join"
     introduction <- o .:? "introduction" >>= traverse digestText
-    let labels =
-            1 + length named + length introduction
+    -- What is in it is judged apart, so that it has its own refusal
+    let quantum = fromEnum (KeyMap.member "quantum" o)
+        labels = 1 + length named + length introduction + quantum
     unless (KeyMap.size o == labels) $ fail "other keys"
     pure (named, introduction)
   where
@@ -283,6 +331,7 @@ rotate kel se@SignedEvent{event, signatures} = case event of
             )
             $ Left InvalidSignatures
         asKeriWrites event
+        unless (writesKeyOnly anchors) $ Left NoQuantumKey
         pure
             kel
                 { kelLog = kelLog kel |> se

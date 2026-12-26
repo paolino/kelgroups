@@ -20,6 +20,7 @@ import Data.Argonaut.Core
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.String.CodeUnits (drop)
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
 import Foreign.Object as Object
@@ -28,6 +29,7 @@ import KelGroups.Client.Kel
   , SyncRefusal(..)
   , eventText
   , inception
+  , kelQuantumFor
   , kelHome
   , kelIntroduction
   , validateKel
@@ -39,8 +41,11 @@ import Test.Fixtures
   , foundPurpose
   , genKeys
   , inceptAs
+  , inceptWith
   , joinPurpose
   , pubKey
+  , quantumText
+  , rotateAs
   )
 import Test.QuickCheck (Result(..), (===))
 
@@ -127,8 +132,68 @@ checks =
   [ check "INV-61-INCEPTION/unit"
       "an inception says that it founds a group or which group it joins, with at most one introduction, and nothing else"
       (map judged cases <> Array.mapMaybe written cases)
+  , check "INV-80-QUANTUM/unit"
+      "an inception and a rotation write the member's ML-KEM key, and it is found by their signing key"
+      [ property "inception" 2 do
+          cur <- genKeys
+          nxt <- genKeys
+          let
+            q = fromMaybe "" (quantumText <$> Array.head cur.pairs)
+            founding extra = validateKel
+              (inceptWith [ obj ([ text "t" "found" ] <> extra) ] identity cur nxt).events
+            with v = founding [ Tuple "quantum" v ]
+          pure $
+            map why
+              [ with (fromString q)
+              , founding []
+              , with (fromString (drop 4 q))
+              , with (fromString (q <> "AAAA"))
+              , with (fromString (drop 1 q <> "!"))
+              , with jsonNull
+              ] === [ Nothing ] <> Array.replicate 5 (Just "noQuantumKey")
+      , property "rotation" 2 do
+          cur <- genKeys
+          nxt <- genKeys
+          later <- genKeys
+          let
+            id = inceptAs [ foundPurpose ] cur nxt
+            q = fromMaybe "" (quantumText <$> Array.head nxt.pairs)
+            key = text "quantum" q
+            rotated anchors =
+              let Tuple _ id' = rotateAs anchors later id in validateKel id'.events
+          pure $
+            map (why <<< rotated)
+              [ [ obj [ key ] ]
+              , []
+              , [ obj [] ]
+              , [ obj [ text "quantum" (drop 4 q) ] ]
+              , [ obj [ key ], obj [ key ] ]
+              , [ obj [ key, text "t" "found" ] ]
+              , [ fromString q ]
+              ] === [ Nothing ] <> Array.replicate 6 (Just "noQuantumKey")
+      , property "found by the signing key" 2 do
+          cur <- genKeys
+          nxt <- genKeys
+          later <- genKeys
+          let
+            id = inceptAs [ foundPurpose ] cur nxt
+            written' keys = quantumText <$> Array.head keys.pairs
+            Tuple _ id' = rotateAs
+              [ obj [ text "quantum" (fromMaybe "" (written' nxt)) ] ]
+              later
+              id
+            found keys = validateKel id'.events <#> \kel ->
+              kelQuantumFor kel (fromMaybe "" (pubKey <$> Array.head keys.pairs))
+          pure $ [ found cur, found nxt, found later ] ===
+            [ Right (written' cur), Right (written' nxt), Right Nothing ]
+      ]
   ]
   where
+  why = case _ of
+    Left (KelInvalid r) -> Just r.reason
+    Left other -> Just (show other)
+    Right _ -> Nothing
+
   judged c = property c.name 2 do
     cur <- genKeys
     nxt <- genKeys
@@ -160,6 +225,7 @@ checks =
         , signingThreshold: cur.threshold
         , nextKeys: map commit nxt.pairs
         , nextThreshold: nxt.threshold
+        , quantum: fromMaybe "" (quantumText <$> Array.head cur.pairs)
         }
     pure $ fromMaybe (Failed "no event") do
       se <- Array.head id.events

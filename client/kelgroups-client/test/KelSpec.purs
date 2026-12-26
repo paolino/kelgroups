@@ -59,6 +59,7 @@ import Test.Fixtures
   , lastEvent
   , interact
   , pubKey
+  , quantumText
   , resaid
   , sizedAs
   , rotate
@@ -151,7 +152,7 @@ nextIxn id = interaction
   }
 
 nextRot :: Ident -> Array String -> Int -> Keys -> Event
-nextRot id keys kt nxt = mkRotation
+nextRot id keys kt nxt = resaid $ mkRotation
   { prefix: id.prefix
   , sequenceNumber: id.sn + 1
   , priorDigest: id.tip
@@ -159,7 +160,9 @@ nextRot id keys kt nxt = mkRotation
   , signingThreshold: kt
   , nextKeys: map commit nxt.pairs
   , nextThreshold: nxt.threshold
-  , anchors: []
+  , anchors: map
+      (\kp -> anchor (fromObject (Object.singleton "quantum" (fromString (quantumText kp)))))
+      (Array.take 1 id.next.pairs)
   }
 
 -- | The KEL with the tampered event is refused at that event: the KEL
@@ -325,7 +328,8 @@ checks =
                   }
               )
               "witnessesPresent"
-        , clause "an accented text is taken" extending \k -> do
+        -- a rotation holds its ML-KEM key and nothing else
+        , clause "an accented text is taken" [ Ixn ] \k -> do
             tg <- genTarget k 1 1
             let se = edited tg (saying [ memo "caffè ☕\n\t\"tè\"" ])
             pure $ map kelTip (validateKel (Array.snoc tg.before se)) === Right (digestOf se)

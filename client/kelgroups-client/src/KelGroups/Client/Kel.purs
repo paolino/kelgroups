@@ -39,6 +39,7 @@ module KelGroups.Client.Kel
   , kelIntroduction
   , Purpose(..)
   , purposeAnchor
+  , kelQuantumFor
   , inception
   , kelEvents
   , kelTip
@@ -204,6 +205,43 @@ kelHome (ValidatedKel k) = k.home
 kelIntroduction :: ValidatedKel -> Maybe Digest
 kelIntroduction (ValidatedKel k) = k.introduction
 
+-- | The ML-KEM public key that was written with this signing key: in the
+-- | inception or the rotation that brought it.
+kelQuantumFor :: ValidatedKel -> String -> Maybe String
+kelQuantumFor (ValidatedKel k) signing = Array.findMap (written <<< _.event) k.events
+  where
+  written = case _ of
+    Inception d | Array.elem signing d.keys -> quantumIn d.anchors
+    Rotation d | Array.elem signing d.keys -> quantumIn d.anchors
+    _ -> Nothing
+
+-- | The ML-KEM public key in the one anchor of an inception or a rotation:
+-- | 1184 bytes in base64url, in the one way there is to write them. Whether
+-- | they are a key at all is not asked here.
+quantumIn :: Array Json -> Maybe String
+quantumIn = case _ of
+  [ held ] -> do
+    o <- hush (Exact.parseExact (anchorText held)) >>= exactObject
+    t <- Object.lookup "quantum" o >>= exactString
+    -- 394 groups of four characters and two bytes more
+    if
+      String.length t == 1579 && Array.all base64url (toCharArray t)
+        && Array.elem (String.drop 1578 t) canonicalEnds then Just t
+    else Nothing
+  _ -> Nothing
+  where
+  -- The last character holds four bits and two zeros
+  canonicalEnds =
+    [ "A", "E", "I", "M", "Q", "U", "Y", "c", "g", "k", "o", "s", "w", "0", "4", "8" ]
+
+-- | Whether a rotation's anchors are its ML-KEM key and nothing else.
+writesKeyOnly :: Array Json -> Boolean
+writesKeyOnly anchors = isJust (quantumIn anchors) && case anchors of
+  [ held ] ->
+    map Object.size (hush (Exact.parseExact (anchorText held)) >>= exactObject)
+      == Just 1
+  _ -> false
+
 -- --------------------------------------------------------
 -- What an inception says
 -- --------------------------------------------------------
@@ -220,11 +258,13 @@ instance Show Purpose where
     Join g -> "Join " <> show g
 
 -- | `{"t": "found"}` or `{"group": g, "t": "join"}`, either with the
--- | digest of an introduction.
-purposeAnchor :: Purpose -> Maybe Digest -> Json
-purposeAnchor purpose introduction =
-  fromObject $ Object.fromFoldable $ said <> shown
+-- | digest of an introduction, and each with the member's ML-KEM public
+-- | key in base64url.
+purposeAnchor :: Purpose -> Maybe Digest -> String -> Json
+purposeAnchor purpose introduction quantum =
+  fromObject $ Object.fromFoldable $ said <> shown <> key
   where
+  key = [ Tuple "quantum" (fromString quantum) ]
   said = case purpose of
     Found -> [ Tuple "t" (fromString "found") ]
     Join g -> [ Tuple "group" (fromString g), Tuple "t" (fromString "join") ]
@@ -246,9 +286,11 @@ purposeOf = case _ of
       _ -> Nothing
     introduction <- traverse digest (Object.lookup "introduction" o)
     let
+      -- What is in `quantum` is judged apart, to have its own refusal
       labels = 1
         + (if purpose == Found then 0 else 1)
         + (if isJust introduction then 1 else 0)
+        + (if isJust (Object.lookup "quantum" o) then 1 else 0)
     if Object.size o == labels then Just { purpose, introduction }
     else Nothing
   _ -> Nothing
@@ -267,6 +309,8 @@ inception
      , signingThreshold :: Int
      , nextKeys :: Array String
      , nextThreshold :: Int
+     -- | The ML-KEM public key of the first signing key, in base64url
+     , quantum :: String
      }
   -> Event
 inception c =
@@ -284,7 +328,7 @@ inception c =
     , witnessThreshold: 0
     , witnesses: []
     , config: []
-    , anchors: [ anchor (purposeAnchor c.purpose c.introduction) ]
+    , anchors: [ anchor (purposeAnchor c.purpose c.introduction c.quantum) ]
     }
   versioned = blank
     { version = mkVersion (byteLength (eventText (Inception blank))) }
@@ -340,6 +384,7 @@ host se = case se.event of
     unless (signaturesMeet d.keys d.signingThreshold (eventText se.event) se.signatures)
       $ refuse "invalidSignatures"
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
+    unless (isJust (quantumIn d.anchors)) $ refuse "noQuantumKey"
     pure $ ValidatedKel
       { prefix: d.prefix
       , events: [ se ]
@@ -379,6 +424,7 @@ appendEvent kel@(ValidatedKel k) se = case se.event of
       )
       $ refuse "invalidSignatures"
     unless (asKeriWrites se.event) $ refuse "notAsKeriWrites"
+    unless (writesKeyOnly d.anchors) $ refuse "noQuantumKey"
     pure $ ValidatedKel k
       { events = Array.snoc k.events se
       , tip = d.digest

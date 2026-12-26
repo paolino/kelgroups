@@ -90,7 +90,12 @@ import KelGroups.Group
     , noLocking
     , step
     )
-import KelGroups.Kel (MemberKel)
+import KelGroups.Kel
+    ( MemberKel
+    , currentKeys
+    , kelPrefix
+    , quantumFor
+    )
 import KelGroups.Kel.Codec (exactKeys)
 import KelGroups.Locked
 import Keri.Cesr.Decode qualified as Cesr
@@ -180,6 +185,17 @@ bytes64 =
         . convertFromBase Base64URLUnpadded
         . TE.encodeUtf8
 
+{- | The two public keys of a member who signs with this key: what is in
+their KEL beside it, and nothing if it is not there.
+-}
+keysFor :: Map Text MemberKel -> Holder -> Keys
+keysFor kels (who, key) =
+    Keys
+        (fromMaybe mempty (rawKey key))
+        ( fromMaybe mempty $
+            Map.lookup who kels >>= (`quantumFor` key) >>= bytes64
+        )
+
 -- | The bytes of a public key as KERI writes it.
 rawKey :: Text -> Maybe ByteString
 rawKey = either (const Nothing) (Just . raw) . Cesr.decode
@@ -188,17 +204,27 @@ placeOf :: Action -> Place
 placeOf a = Place (gid a) (fromMaybe "" (prev a))
 
 -- | Lean @Change.make@: what an honest member writes for a new key.
-make :: Place -> Maybe Held -> [Holder] -> GroupKey -> KeyChange
-make at before holders k =
+make
+    :: Map Text MemberKel
+    -> Place
+    -> Maybe Held
+    -> [Holder]
+    -> GroupKey
+    -> KeyChange
+make kels at before holders k =
     KeyChange
-        { keyPrint = printOf at k
-        , keyCopies = zipWith copy holders (copiesFor at k signing)
+        { keyRecipe = recipe
+        , keyPrint = printOf at k
+        , keyCopies =
+            zipWith
+                copy
+                holders
+                -- For what is no key the copy opens nothing: a member who has
+                -- such a one must not keep the group from changing its key
+                (copiesFor at k (map (keysFor kels) holders))
         , keyBack = back <$> before
         }
   where
-    -- For what is no key the copy opens nothing: a member who has such a one
-    -- must not keep the group from changing its key
-    signing = map (fromMaybe mempty . rawKey . snd) holders
     copy (who, key) = KeyCopy who key . text64
     back Held{heldAt, heldKey} =
         KeyBack heldAt (text64 (lockBefore at k heldKey))
@@ -210,7 +236,7 @@ printOf at = text64 . fingerprint at
 unopened :: KeyChange -> [Text]
 unopened c = [copyMember x | x <- keyCopies c, copyLocked x == nothing]
   where
-    nothing = text64 (B.replicate 80 0)
+    nothing = text64 (B.replicate copySize 0)
 
 -- | The key in the reader's copy, whatever the rest of the change is.
 mine :: Reader -> KeyChange -> Maybe GroupKey
@@ -221,9 +247,15 @@ mine Reader{readerId, readerSeeds} KeyChange{keyCopies} = do
     bytes64 copyLocked >>= openCopy seed
 
 -- | Lean @brings@: the change is what the recipe makes of this key.
-brings :: Action -> Maybe Held -> KeyChange -> GroupKey -> Bool
-brings a before c k =
-    make (placeOf a) before holders k == c
+brings
+    :: Map Text MemberKel
+    -> Action
+    -> Maybe Held
+    -> KeyChange
+    -> GroupKey
+    -> Bool
+brings kels a before c k =
+    make kels (placeOf a) before holders k == c
   where
     holders = [(copyMember x, copyWith x) | x <- keyCopies c]
 
@@ -255,8 +287,8 @@ key they find now, the history is judged again from its start (Lean
 @judged@), so one right change puts right whoever was told wrong. Who has
 been out has none until a right one is made for them.
 -}
-trail :: Reader -> Chain -> ([Held], Bool)
-trail me chain
+trail :: Reader -> Map Text MemberKel -> Chain -> ([Held], Bool)
+trail me kels chain
     | any ((`elem` map actionDigest sinceIn) . heldAt) (take 1 held) =
         (held, good)
     | otherwise = ([], False)
@@ -268,7 +300,7 @@ trail me chain
         Nothing -> (before, right)
         Just c -> case Map.lookup (actionDigest a) keys of
             Just k
-                | brings a (listToMaybe before) c k ->
+                | brings kels a (listToMaybe before) c k ->
                     (Held (actionDigest a) k : before, True)
             _ -> (before, False)
     sinceIn = takeWhile (maybe True toMe . keyChange . locking) (reverse actions)
@@ -278,10 +310,16 @@ trail me chain
 -- Reading
 -- ----------------------------------------------------------
 
--- | The group and the state of a chain, as this member reads them.
+{- | The group and the state of a chain, as this member reads them, who has
+the KELs of everybody who is or was in it.
+-}
 readChain
-    :: Program s -> Reader -> Chain -> Either Stopped (Reading s)
-readChain program me chain = do
+    :: Program s
+    -> Reader
+    -> Map Text MemberKel
+    -> Chain
+    -> Either Stopped (Reading s)
+readChain program me kels chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
     (group, state, shown) <-
         foldM (one keys) (emptyGroup, start program, []) actions
@@ -295,7 +333,7 @@ readChain program me chain = do
             }
   where
     actions = chainActions chain
-    (now, good) = trail me chain
+    (now, good) = trail me kels chain
     allKeys held
         | isNothing (chainLocked chain) = Just Map.empty
         | null held = Nothing
@@ -420,10 +458,18 @@ data Unwritten
       NoCopyFor [Text]
     deriving stock (Eq, Show)
 
--- | What the genesis of a group that has a key carries.
-found :: Text -> Holder -> Fresh -> Maybe Locking
-found founder holder Fresh{freshKey} = do
-    let c = make (Place founder "") Nothing [holder] freshKey
+-- | What the genesis of a group that has a key carries, by its founder.
+found :: MemberKel -> Fresh -> Maybe Locking
+found kel Fresh{freshKey} = do
+    signing <- listToMaybe (fst (currentKeys kel))
+    let founder = kelPrefix kel
+        c =
+            make
+                (Map.singleton founder kel)
+                (Place founder "")
+                Nothing
+                [(founder, signing)]
+                freshKey
     guard (null (unopened c))
     pure noLocking{keyChange = Just c}
 
@@ -466,7 +512,7 @@ write program me kels chain Reading{..} Fresh{..} m given = do
             | lastGood && chainLocked chain == Just holders ->
                 Right (Nothing, heldKey)
         _ -> do
-            let c = make here (listToMaybe readKeys) holders freshKey
+            let c = make kels here (listToMaybe readKeys) holders freshKey
             case filter (`elem` arriving) (unopened c) of
                 [] -> pure ()
                 who -> Left (NoCopyFor who)

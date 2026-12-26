@@ -13,6 +13,7 @@ words, and refuses the word @no@.
 module LockedGroupSpec (spec) where
 
 import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (second)
 import Data.ByteArray (convert)
 import Data.ByteString qualified as B
@@ -29,12 +30,16 @@ import KelGroups.Address (address)
 import KelGroups.App
 import KelGroups.Group hiding (Chain, head)
 import KelGroups.Group qualified as Group
-import KelGroups.Kel (replayKel, rotate)
-import KelGroups.Locked (GroupKey, groupKey)
+import KelGroups.Kel (currentKeys, replayKel, rotate)
+import KelGroups.Locked (GroupKey, Recipe (..), groupKey, recipe)
 import KelGroups.Reading
 import KelGroups.Replay (lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
-import Keri.Event (InceptionData (keys), eventPrefix)
+import Keri.Event
+    ( Event (Inception)
+    , InceptionData (anchors, keys)
+    , eventPrefix
+    )
 import MemberKelFixtures
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.QuickCheck
@@ -109,7 +114,9 @@ cast = do
                 , clock = 1000
                 }
         w1 = foldr arrives w0 [a, b, c]
-        first = fromJust $ found (chPrefix a) (chPrefix a, keyOf a) (new w1)
+        first =
+            fromJust $
+                found (hostedKels (server w1) Map.! chPrefix a) (new w1)
     pure
         Cast
             { anna = chPrefix a
@@ -117,6 +124,13 @@ cast = do
             , carla = chPrefix c
             , world = ok (signs (chPrefix a) (Genesis settings testKey) first w1)
             }
+
+-- | The key somebody signs with, as the server has it.
+keyOfKel :: World -> Text -> Text
+keyOfKel w x
+    | Just c <- Map.lookup x (people w) = keyOf c
+    | otherwise =
+        mconcat (take 1 (fst (currentKeys (hostedKels (server w) Map.! x))))
 
 keyOf :: Chain -> Text
 keyOf = \case
@@ -173,7 +187,12 @@ reader :: Text -> World -> Reader
 reader who w = Reader who (seeds w Map.! who)
 
 reads' :: Text -> World -> Either Stopped (Reading ([Text], [Text]))
-reads' who w = readChain wordsSaid (reader who w) (chainOf w)
+reads' who w =
+    readChain
+        wordsSaid
+        (reader who w)
+        (hostedKels (server w))
+        (chainOf w)
 
 -- | The words as this member reads them.
 hears :: Text -> World -> Either Stopped [Text]
@@ -262,6 +281,23 @@ with other who pl w = ok (signs who pl locked w)
 
 changes :: World -> [Bool]
 changes = map (isJust . keyChange . locking) . chainActions . chainOf
+
+{- | The same anchor with 1184 bytes, all ones, where the ML-KEM key is: of
+the right length, and no key.
+-}
+junkQuantum :: Value -> Value
+junkQuantum = \case
+    Object o ->
+        Object $
+            KeyMap.insert
+                "quantum"
+                (String (T.replicate 1578 "_" <> "8"))
+                o
+    other -> other
+
+-- | A copy of zeros.
+nothing :: Text
+nothing = T.replicate 1558 "A"
 
 -- --------------------------------------------------------
 -- Stories
@@ -358,7 +394,7 @@ spec = describe "a group that has a key" $ do
                 honest
                     { keyCopies =
                         [ if copyMember x == anna
-                            then x{copyLocked = T.replicate 106 "A" <> "A"}
+                            then x{copyLocked = nothing}
                             else x
                         | x <- keyCopies honest
                         ]
@@ -404,46 +440,91 @@ spec = describe "a group that has a key" $ do
             says anna "three" . says carla "two" $
                 with (drop 1) bruno Present only
 
-    it "goes on with a member whose key is no key" $ do
-        Cast{..} <- generate cast
-        signing <- generate (genKeySetSized 1)
-        next <- generate (genKeySetSized 1)
-        let founder = object ["t" .= ("join" :: Text), "group" .= anna]
-            event =
-                resaid . mapInception (\d -> d{keys = "nokey" : keys d}) $
-                    inceptionFor [founder] signing next
-            who = eventPrefix event
-            kel =
-                ok
-                    (replayKel (signIdx (map (1,) (take 1 (ksPairs signing))) event) [])
-            two = does anna (Add bruno) world
-            here =
-                two
-                    { server =
-                        (server two)
-                            { hostedKels = Map.insert who kel (hostedKels (server two))
+    for_
+        [
+            ( "signing"
+            , \d -> d{keys = "nokey" : keys d}
+            , const "nokey"
+            )
+        ,
+            ( "ML-KEM"
+            , \d -> d{anchors = map junkQuantum (anchors d)}
+            , id
+            )
+        ]
+        $ \(which, spoil, with') ->
+            it ("goes on with a member whose " <> which <> " key is no key") $ do
+                Cast{..} <- generate cast
+                signing <- generate (genKeySetSized 1)
+                next <- generate (genKeySetSized 1)
+                let founder = object ["t" .= ("join" :: Text), "group" .= anna]
+                    event =
+                        resaid . mapInception spoil $
+                            inceptionFor [founder] signing next
+                    who = eventPrefix event
+                    -- After what was put before the real key
+                    at = case event of
+                        Inception d -> length (keys d) - 1
+                        _ -> 0
+                    kel =
+                        ok
+                            (replayKel (signIdx (map (at,) (take 1 (ksPairs signing))) event) [])
+                    two = does anna (Add bruno) world
+                    here =
+                        two
+                            { server =
+                                (server two)
+                                    { hostedKels = Map.insert who kel (hostedKels (server two))
+                                    }
                             }
-                    }
-            honest = fromJust (keyChange (ok (writes anna (Add carla) Nothing here)))
-            forged =
+                    honest = fromJust (keyChange (ok (writes anna (Add carla) Nothing here)))
+                    forged =
+                        honest
+                            { keyCopies =
+                                [ KeyCopy
+                                    x
+                                    (if x == who then with' (keyOfKel here x) else keyOfKel here x)
+                                    nothing
+                                | x <- sort [anna, bruno, who]
+                                ]
+                            }
+                    inside =
+                        ok (signs anna (Add who) noLocking{keyChange = Just forged} here)
+                    -- an honest program does not let them in
+                    refused = either Just (const Nothing) (writes anna (Add who) Nothing here)
+                refused `shouldBe` Just (NoCopyFor [who])
+                for_ [anna, bruno] $ \x ->
+                    hears x (says bruno "one" inside) `shouldBe` Right ["one"]
+                sort (groupMembers' (removes anna who inside))
+                    `shouldBe` sort [anna, bruno]
+
+    it "takes a change of key of the recipe it knows, and of its size" $ do
+        Cast{..} <- generate cast
+        let honest = fromJust (keyChange (ok (writes anna (Add bruno) Nothing world)))
+            signed c =
+                either Just (const Nothing) $
+                    signs anna (Add bruno) noLocking{keyChange = Just c} world
+            sized n =
                 honest
                     { keyCopies =
-                        [ KeyCopy
-                            x
-                            (if x == who then "nokey" else keyOf (people here Map.! x))
-                            (T.replicate 107 "A")
-                        | x <- sort [anna, bruno, who]
-                        ]
+                        [x{copyLocked = T.replicate n "A"} | x <- keyCopies honest]
                     }
-            inside =
-                ok (signs anna (Add who) noLocking{keyChange = Just forged} here)
-            -- an honest program does not let them in
-            refused = either Just (const Nothing) (writes anna (Add who) Nothing here)
-        refused `shouldBe` Just (NoCopyFor [who])
-        for_ [anna, bruno] $ \x ->
-            hears x (says bruno "one" inside) `shouldBe` Right ["one"]
-        sort (groupMembers' (removes anna who inside))
-            `shouldBe` sort [anna, bruno]
+            notRead = \case
+                Just (NotAGroupAction _) -> True
+                _ -> False
+        keyRecipe honest `shouldBe` recipe
+        signed honest `shouldBe` Nothing
+        for_
+            [ Recipe (recipeName recipe) 2
+            , Recipe (recipeName recipe) 0
+            , Recipe "x25519" (recipeNumber recipe)
+            ]
+            $ \other ->
+                signed honest{keyRecipe = other}
+                    `shouldBe` Just UnknownRecipe
+        -- one lock only, and one byte more or less than two
+        for_ [107, 1556, 1559] $ \n ->
+            signed (sized n) `shouldSatisfy` notRead
 
     it "records a move that came by waiting" $ do
         Cast{..} <- generate cast

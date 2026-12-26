@@ -1,5 +1,6 @@
 // The recipe of KelGroups.Locked, on Uint8Array.
 import nacl from "tweetnacl";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 
 const text = new TextEncoder();
 const join = (parts) => {
@@ -22,6 +23,12 @@ const plus = (a, b) => {
   return all;
 };
 const noNonce = new Uint8Array(24);
+
+// The ML-KEM keys of who signs with the key of this seed
+const quantumPair = (seed) =>
+  ml_kem768.keygen(
+    plus(derive("kelgroups ml-kem d 1", [seed]), derive("kelgroups ml-kem z 1", [seed])),
+  );
 
 // The key to agree with of who signs with this Ed25519 key
 const P = 2n ** 255n - 19n;
@@ -50,32 +57,54 @@ const agreed = (own, theirs) => {
   const shared = nacl.scalarMult(own, theirs);
   return shared.some((b) => b !== 0) ? shared : null;
 };
-const copyKey = (shared, once, theirs) =>
-  derive("kelgroups copy box 1", [shared, once, theirs]);
+// The key of a copy's box: what both locks give, and all that is public
+const copyKey = (byCurve, byKem, once, sent, curve, quantum) =>
+  derive("kelgroups copy box 2", [byCurve, byKem, once, sent, curve, quantum]);
 
 export const randomImpl = (n) => () => nacl.randomBytes(n);
 
 export const fingerprintImpl = (p, k) =>
   derive("kelgroups key name 1", [k, placed(p)]);
 
-export const copyForImpl = (p, k, signing) => {
-  const none = new Uint8Array(80);
-  const theirs = montgomery(signing);
-  if (!theirs) return none;
-  const own = derive("kelgroups key copy 1", [k, placed(p)]);
+export const quantumOfImpl = (seed) => quantumPair(seed).publicKey;
+
+// The X25519 key made for all, what ML-KEM seals, and the box
+export const copySize = 32 + 1088 + 48;
+
+export const copyForImpl = (p, k, signing, quantum) => {
+  const none = new Uint8Array(copySize);
+  const curve = montgomery(signing);
+  if (!curve || quantum.length !== 1184) return none;
+  const own = derive("kelgroups key copy 2", [k, placed(p)]);
   const once = nacl.scalarMult.base(own);
-  const shared = agreed(own, theirs);
-  if (!shared) return none;
-  return plus(once, nacl.secretbox(k, noNonce, copyKey(shared, once, theirs)));
+  const byCurve = agreed(own, curve);
+  if (!byCurve) return none;
+  let kem;
+  try {
+    kem = ml_kem768.encapsulate(
+      quantum,
+      derive("kelgroups ml-kem coins 1", [k, placed(p), quantum]),
+    );
+  } catch {
+    // What is no ML-KEM key: nothing is locked with it, by either lock
+    return none;
+  }
+  const boxKey = copyKey(byCurve, kem.sharedSecret, once, kem.cipherText, curve, quantum);
+  return plus(plus(once, kem.cipherText), nacl.secretbox(k, noNonce, boxKey));
 };
 
 export const openCopyImpl = (seed, copy) => {
-  if (seed.length !== 32 || copy.length !== 80) return null;
+  if (seed.length !== 32 || copy.length !== copySize) return null;
   const once = copy.slice(0, 32);
+  const sent = copy.slice(32, 32 + 1088);
   const own = nacl.hash(seed).slice(0, 32);
-  const shared = agreed(own, once);
-  return shared &&
-    nacl.secretbox.open(copy.slice(32), noNonce, copyKey(shared, once, nacl.scalarMult.base(own)));
+  const byCurve = agreed(own, once);
+  if (!byCurve) return null;
+  const pair = quantumPair(seed);
+  const byKem = ml_kem768.decapsulate(sent, pair.secretKey);
+  const mine = nacl.scalarMult.base(own);
+  const boxKey = copyKey(byCurve, byKem, once, sent, mine, pair.publicKey);
+  return nacl.secretbox.open(copy.slice(32 + 1088), noNonce, boxKey);
 };
 
 const beforeKey = (p, k) => derive("kelgroups key before 1", [k, placed(p)]);
