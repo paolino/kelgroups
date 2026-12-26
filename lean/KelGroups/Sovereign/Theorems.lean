@@ -191,7 +191,7 @@ theorem admitted_signer_member (s s' : State) (a : Action)
     a.signer ∈ (roster C skew (s.chain a.gid)).members := by
   have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.1
   rw [hg] at rules
-  exact (later_advance _ _).members _ (rules.resolve_left (by decide))
+  exact judgedOn_members _ a _ (rules.resolve_left (by decide))
 
 /-- T5: adding, and proposing anything but an election, take a signer who is
     an admin once what was due at the action's time has happened.
@@ -207,9 +207,11 @@ theorem admitted_admin_signer (s s' : State) (a : Action)
     a.signer ∈ (advance (group C skew (s.chain a.gid)) a.time).1.admins := by
   have rules := (admissible_rules C ((admit_some C).mp h).1).2.2.2.2.1
   rcases hk with ⟨x, hk⟩ | ⟨m, hk, hm⟩
-  · simp only [membershipOk, hk, Bool.and_eq_true] at rules
+  · simp only [Group.judgedOn, hk, Payload.isCome, Bool.false_eq_true, if_false,
+      membershipOk, Bool.and_eq_true] at rules
     exact List.contains_iff_mem.mp rules.1.1
-  · simp only [membershipOk, hk, hm, Bool.false_or, Bool.and_eq_true] at rules
+  · simp only [Group.judgedOn, hk, Payload.isCome, Bool.false_eq_true, if_false,
+      membershipOk, hm, Bool.false_or, Bool.and_eq_true] at rules
     exact List.contains_iff_mem.mp rules.1.1
 
 /-- T5: an admitted leave leaves its signer neither member nor admin.
@@ -229,7 +231,7 @@ theorem leave_removes_signer (s s' : State) (a : Action)
   rw [chain] at sound ⊢
   have gone : a.signer ∉ (group C skew (s.chain a.gid ++ [a])).members := by
     intro hm
-    rw [group_append, step_group] at hm
+    rw [group_append, step_group _ _ _ _ (by simp [Payload.isCome, hl])] at hm
     have := judge_members skew _ a.time _ hm
     simp [direct, hl] at this
   exact ⟨gone, fun ha => gone (sound.admins_members _ ha)⟩
@@ -260,7 +262,7 @@ theorem nonmember_refused (s : State) (a : Action)
   intro h
   rcases (admissible_rules C h).2.2.2.1 with hg | hm'
   · exact hne (admissible_genesis C h hg)
-  · exact hm ((later_advance _ _).members _ hm')
+  · exact hm (judgedOn_members _ a _ hm')
 
 /-- T5: membership of a group is gained only by an admitted add of that
     identifier into that group, or by its own genesis of the group. -/

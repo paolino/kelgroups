@@ -21,5 +21,7 @@ import KelGroups.Sovereign.Answers
 import KelGroups.Sovereign.AnswersExample
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.Keeping
+import KelGroups.Sovereign.Fly
+import KelGroups.Sovereign.FlyExample
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Axioms
