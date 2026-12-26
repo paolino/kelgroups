@@ -329,28 +329,40 @@ theorem enact_key (g : Group) (i : Nat) (p : Proposal) :
 
 theorem Decides.key {due : Proposal → Prop} {g h : Group} (d : Decides due g h)
     (changed : h.place.key ≠ g.place.key) :
-    ∃ g' p, p ∈ g'.proposals ∧ p.mutation.accepts h.place.key ∧
-      (passesFull g' p = true ∨ due p) := by
+    ∃ g' i p, Decides due g g' ∧ p ∈ g'.proposals ∧ (passesFull g' p = true ∨ due p) ∧
+      p.mutation.accepts h.place.key ∧ (enact g' i p).1.place.key = h.place.key ∧
+      Decides due (enact g' i p).1 h := by
   induction d with
   | refl => exact absurd rfl changed
-  | silence i who _ ih => exact ih (by rwa [hush_place])
-  | @vote g h i p hp hw _ ih =>
+  | silence i who _ ih =>
+    obtain ⟨g', j, p, d, rest⟩ := ih (by rwa [hush_place])
+    exact ⟨g', j, p, .silence i who d, rest⟩
+  | @vote g h i p hp hw d ih =>
     by_cases same : h.place.key = (enact g i p).1.place.key
     · rcases enact_key g i p with e | e
       · exact absurd (same.trans e) changed
-      · exact ⟨g, p, hp, by rw [same]; exact e, hw⟩
-    · exact ih same
+      · exact ⟨g, i, p, .refl g, hp, hw, by rw [same]; exact e, same.symm, d⟩
+    · obtain ⟨g', j, q, d', rest⟩ := ih same
+      exact ⟨g', j, q, .vote i p hp hw d', rest⟩
 
 /-- Whatever a server records, the key its members check it with changes only
-    when a decision for the new key takes effect: a majority of all the admins
-    approves it at that moment, or its wait is over (`Fallen`), which a majority
-    of those present had approved after every action since the wait began
-    (`deadline_was_approved`). -/
+    when a decision of this group for the new key takes effect. Either that is
+    before the action, as time passes: the group goes from what was recorded to
+    `g`, where a majority of all its admins approves the decision or its wait is
+    over (`Fallen`), which a majority of those present had approved after every
+    action since the wait began (`deadline_was_approved`). Or it is with the
+    action: the group goes from what the action itself does to `g`, where a
+    majority of all its admins approves. -/
 theorem accepted_by_vote {skew : Nat} {l : List Action} {a : Action}
     (later : a.payload.isGenesis = false)
     (changed : (group C skew (l ++ [a])).place.key ≠ (group C skew l).place.key) :
-    ∃ g p, p ∈ g.proposals ∧ p.mutation.accepts (group C skew (l ++ [a])).place.key ∧
-      (passesFull g p = true ∨ Fallen (group C skew l) a.time p) := by
+    ∃ g i p, p ∈ g.proposals ∧ p.mutation.accepts (group C skew (l ++ [a])).place.key ∧
+      (enact g i p).1.place.key = (group C skew (l ++ [a])).place.key ∧
+      ((Decides (Fallen (group C skew l) a.time) (group C skew l) g ∧
+          (passesFull g p = true ∨ Fallen (group C skew l) a.time p)) ∨
+        (Decides (fun _ => False)
+            (cleanup (direct (idOf C a) ((group C skew l).ready a) a)) g ∧
+          passesFull g p = true)) := by
   rw [group_append] at changed ⊢
   generalize group C skew l = g at changed ⊢
   rw [step_group] at changed ⊢
@@ -361,12 +373,12 @@ theorem accepted_by_vote {skew : Nat} {l : List Action} {a : Action}
   have judged := judge_decides (direct (idOf C a) (g.ready a) a) a.time
   by_cases same : (judge skew (direct (idOf C a) (g.ready a) a) a.time).1.place.key =
       (advance g a.time).1.place.key
-  · obtain ⟨g', p, hp, ok, why⟩ := (advance_decides g a.time).key
+  · obtain ⟨g', i, p, d, hp, why, ok, is, _⟩ := (advance_decides g a.time).key
       (fun e => changed (same.trans e))
-    exact ⟨g', p, hp, by simp only [same]; exact ok, why⟩
-  · obtain ⟨g', p, hp, ok, why⟩ := judged.key (fun e => same (e.trans (by
+    exact ⟨g', i, p, hp, by simp only [same]; exact ok, by simp only [same]; exact is, .inl ⟨d, why⟩⟩
+  · obtain ⟨g', i, p, d, hp, why, ok, is, _⟩ := judged.key (fun e => same (e.trans (by
       show (direct (idOf C a) (g.ready a) a).place.key = _
       rw [own, ready])))
-    exact ⟨g', p, hp, ok, .inl (why.resolve_right id)⟩
+    exact ⟨g', i, p, hp, ok, is, .inr ⟨d, why.resolve_right id⟩⟩
 
 end KelGroups.Sovereign
