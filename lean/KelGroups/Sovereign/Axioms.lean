@@ -247,6 +247,9 @@ namespace KelGroups.Sovereign
 /-- info: 'KelGroups.Sovereign.founded_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms founded_with
 
+/-- info: 'KelGroups.Sovereign.clash_is_proof' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms clash_is_proof
+
 /-- info: 'KelGroups.Sovereign.accepted_by_vote' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms accepted_by_vote
 

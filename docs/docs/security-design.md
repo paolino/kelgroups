@@ -39,13 +39,28 @@ created, and what it signs is evidence of what it did:
 
 | The server signed | What anybody can show with it |
 |---|---|
-| this action is the last of the group, the third at this time | a history without it at the third place, shown later: the server kept it back or has two histories |
-| the group has five actions at this time | another fifth action, or fewer actions at a later time: two histories |
-| this action is refused, on this history of the group and of its signer | the rules applied again to those two histories say whether the refusal holds |
+| this action is the last of the group, the third at this time | a history without it at the third place, which the server showed after that time: it kept the action back or has two histories |
+| the group has five actions, and this is the last | another answer with another fifth action, or one for a later time with fewer than five: two histories |
+| this action is refused, on this history of the group and of its signer | whether the rules refuse it there, by applying them again |
 
+- **Two answers prove something only when they do not go together.** One with
+  five actions and a later one with seven may still be of two histories: that is
+  seen by looking at the fifth action of the seven.
+- **When a history was shown matters.** An older one is shorter without anybody
+  having kept anything back, so what proves it is the server's own answer for the
+  later time, or its answer to a reading done then.
+- **A refusal can also be about the server**: that it does not have the identity
+  of somebody to add, or that the group has moved from it. No history shows
+  either, so there the answer says what the server claims, and no more.
+- **The proof is about the key.** A server started again with its key but less
+  than it had recorded, or whose clock went back, gives answers that do not go
+  together, whatever the reason was.
 - **The key** is in the group's first action, and the server records that action
-  only when the key is its own. Another key comes only from a vote of the
-  admins: with a move to another server, or for the server the group is on.
+  only when the key is its own. It changes only when a decision of the admins
+  takes effect: with a move to another server, or for the server the group is on.
+  An answer counts when it is signed with the key accepted in the history the
+  reader has. After a start from a copy that the group did not vote, the key is
+  not the accepted one until the admins accept it, and the page says so.
 - **A server that does not answer signs nothing**, and no signature proves that.
 - The model is in `lean/KelGroups/Sovereign/Answers.lean`.
 
@@ -70,7 +85,7 @@ What members assume, detect, and leave to the deployment:
 | Category | What it covers |
 |---|---|
 | **Assumed, not detected** | The server may answer nobody, or withhold the latest events from one who asks nobody else. |
-| **Detected when members compare** | The server showed two of them different chains (a fork), or fewer actions than it had signed for: its two signed answers prove it. |
+| **Detected when members compare** | The server showed two of them different chains (a fork), or fewer actions than it had signed for before: its two signed answers prove it, or one of them with the history of the other. |
 | **Detected from member-signed evidence** | Forgery, reordering, and interior omission. |
 | **Outside the protocol** | Transport security: see [Rulings after the design](#rulings-after-the-design). |
 

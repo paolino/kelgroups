@@ -12,6 +12,7 @@
 
   A server that does not answer signs nothing, and nothing here proves that.
 -/
+import KelGroups.Sovereign.Majority
 import KelGroups.Sovereign.Place
 
 namespace KelGroups.Sovereign
@@ -117,6 +118,19 @@ def Answer.contradicts (gid : GroupId) (shown : List Action) : Answer → Bool
   | .last g n d _ => g == gid && (decide (shown.length < n) || head C (shown.take n) != d)
   | .refused .. => false
 
+/-- An answer with the key it is signed with. -/
+structure Said where
+  key : ServerKey
+  answer : Answer
+  deriving DecidableEq, Repr
+
+def Server.says (w : Server) (gid : GroupId) (now : Nat) : Said := ⟨w.key, w.tells C gid now⟩
+
+/-- Whether a member who has this history of a group takes the answer as one of
+    the group's server: it is signed with the key the group accepts there. -/
+def Said.counts (skew : Nat) (shown : List Action) (x : Said) : Bool :=
+  (group C skew shown).place.key == x.key
+
 /-- What a server says is the last action stays at its place for ever. -/
 theorem said_stays {skew : Nat} {judge : Judge} {w w' : Server} {t t' : Nat}
     (h : Goes C skew judge w t w' t') (gid : GroupId) :
@@ -153,6 +167,27 @@ theorem honest_never_clashes {skew : Nat} {judge : Judge} {w w' : Server} {t t' 
       · exact .inl l
   · have : gid' ≠ gid := fun e => hg e.symm
     simp [Server.tells, Answer.clash, hg, this]
+
+/-- Two answers signed with one key that do not go together were not both given
+    by a server that keeps to one history, whichever came first. A server
+    started again from less than it had recorded, with the same key, is such a
+    server too: the proof is about the key, whatever the reason. -/
+theorem clash_is_proof {skew : Nat} {judge : Judge} {x y : Said} (clash : x.answer.clash y.answer = true) :
+    ¬∃ (w w' : Server) (t t' : Nat) (gid gid' : GroupId), Goes C skew judge w t w' t' ∧
+      ((w.says C gid t = x ∧ w'.says C gid' t' = y) ∨
+        (w.says C gid t = y ∧ w'.says C gid' t' = x)) := by
+  rintro ⟨w, w', t, t', gid, gid', h, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩
+  · exact absurd clash (by simp [Server.says, (honest_never_clashes C h gid gid').1])
+  · exact absurd clash (by simp [Server.says, (honest_never_clashes C h gid gid').2])
+
+/-- A server signs with the one key it was started with. -/
+theorem one_key {skew : Nat} {judge : Judge} {w w' : Server} {t t' : Nat}
+    (h : Goes C skew judge w t w' t') (gid gid' : GroupId) :
+    (w'.says C gid' t').key = (w.says C gid t).key := by
+  show w'.key = w.key
+  induction h with
+  | refl => rfl
+  | step r _ _ ih => exact (server_step_key C _ r).trans ih
 
 /-- An action the server says it has recorded is there, at that place, in every
     history it shows from then on: one that lacks it proves that the server kept
@@ -274,56 +309,64 @@ theorem founded_with {skew : Nat} {judge : Judge} {w : Server} {now : Nat} {a : 
     simp [Server.step, took.1, step, ht, State.append, new]
   rw [accepted, after, accepted_first C create, key]
 
-/-- Whatever a server records, the key its members check it with changes only by
-    a proposal for the new one, open before that action or opened by it. -/
+
+theorem hush_place (g : Group) (i : Nat) (who : List Ident) : (hush g i who).1.place = g.place := by
+  unfold hush; split <;> rfl
+
+theorem lapse_place (g : Group) (i : Nat) : (lapse g i).1.place = g.place :=
+  hush_place g i _
+
+/-- A decision that takes effect changes the accepted key only to the one it
+    gives. -/
+theorem enact_key (g : Group) (i : Nat) (p : Proposal) :
+    (enact g i p).1.place.key = g.place.key ∨ p.mutation.accepts (enact g i p).1.place.key := by
+  unfold enact
+  dsimp only
+  split
+  · simp only [lapse_place]
+    cases hm : p.mutation <;> simp [Mutation.apply, cleanup, Group.see, Mutation.accepts]
+  · exact .inl rfl
+
+theorem Decides.key {due : Proposal → Prop} {g h : Group} (d : Decides due g h)
+    (changed : h.place.key ≠ g.place.key) :
+    ∃ g' p, p ∈ g'.proposals ∧ p.mutation.accepts h.place.key ∧
+      (passesFull g' p = true ∨ due p) := by
+  induction d with
+  | refl => exact absurd rfl changed
+  | silence i who _ ih => exact ih (by rwa [hush_place])
+  | @vote g h i p hp hw _ ih =>
+    by_cases same : h.place.key = (enact g i p).1.place.key
+    · rcases enact_key g i p with e | e
+      · exact absurd (same.trans e) changed
+      · exact ⟨g, p, hp, by rw [same]; exact e, hw⟩
+    · exact ih same
+
+/-- Whatever a server records, the key its members check it with changes only
+    when a decision for the new key takes effect: a majority of all the admins
+    approves it at that moment, or its wait is over (`Fallen`), which a majority
+    of those present had approved after every action since the wait began
+    (`deadline_was_approved`). -/
 theorem accepted_by_vote {skew : Nat} {l : List Action} {a : Action}
     (later : a.payload.isGenesis = false)
     (changed : (group C skew (l ++ [a])).place.key ≠ (group C skew l).place.key) :
-    (∃ p ∈ (group C skew l).proposals,
-        p.mutation.accepts (group C skew (l ++ [a])).place.key) ∨
-      ∃ m, a.payload = .propose m ∧ m.accepts (group C skew (l ++ [a])).place.key := by
+    ∃ g p, p ∈ g.proposals ∧ p.mutation.accepts (group C skew (l ++ [a])).place.key ∧
+      (passesFull g p = true ∨ Fallen (group C skew l) a.time p) := by
   rw [group_append] at changed ⊢
   generalize group C skew l = g at changed ⊢
   rw [step_group] at changed ⊢
-  have before := later_ready g a
+  have ready : (g.ready a).place = (advance g a.time).1.place := rfl
   have own : (direct (idOf C a) (g.ready a) a).place = (g.ready a).place := by
     unfold direct
     cases hp : a.payload <;> simp_all [Payload.isGenesis, Group.see]
-  have after := (judge_later (direct (idOf C a) (g.ready a) a) a.time).key
-  have open_before : ∀ {k}, (∃ p ∈ (g.ready a).proposals, p.mutation.accepts k) →
-      ∃ p ∈ g.proposals, p.mutation.accepts k := by
-    rintro k ⟨q, hq, hm⟩
-    obtain ⟨p, hp, kept⟩ := before.proposals q hq
-    exact ⟨p, hp, by rw [← kept.mutation]; exact hm⟩
-  rcases after with same | ⟨q, hq, hm⟩
-  · rw [own] at same
-    rcases before.key with e | found
-    · exact absurd (same.trans e) changed
-    · refine .inl ?_
-      show ∃ p ∈ g.proposals, p.mutation.accepts (judge skew _ _).1.place.key
-      have same' : (judge skew (direct (idOf C a) (g.ready a) a) a.time).1.place.key =
-          (g.ready a).place.key := same
-      rw [same']; exact found
-  · have from_ : (∃ p ∈ (g.ready a).proposals, p.mutation = q.mutation) ∨
-        ∃ m, a.payload = .propose m ∧ m = q.mutation := by
-      unfold direct at hq
-      cases hp : a.payload with
-      | genesis c k => simp [hp, Payload.isGenesis] at later
-      | propose m =>
-        simp only [hp, List.mem_append, List.mem_singleton] at hq
-        rcases hq with hq | rfl
-        · exact .inl ⟨q, hq, rfl⟩
-        · exact .inr ⟨m, rfl, rfl⟩
-      | approve i =>
-        simp only [hp, List.mem_map] at hq
-        obtain ⟨p, hp', rfl⟩ := hq
-        exact .inl ⟨p, hp', by split <;> rfl⟩
-      | add x => simp only [hp] at hq; exact .inl ⟨q, hq, rfl⟩
-      | leave => simp only [hp] at hq; exact .inl ⟨q, hq, rfl⟩
-      | present => simp only [hp] at hq; exact .inl ⟨q, hq, rfl⟩
-      | app d => simp only [hp] at hq; exact .inl ⟨q, hq, rfl⟩
-    rcases from_ with ⟨p, hp, e⟩ | ⟨m, hp, e⟩
-    · exact .inl (open_before ⟨p, hp, by rw [e]; exact hm⟩)
-    · exact .inr ⟨m, hp, by rw [e]; exact hm⟩
+  have judged := judge_decides (direct (idOf C a) (g.ready a) a) a.time
+  by_cases same : (judge skew (direct (idOf C a) (g.ready a) a) a.time).1.place.key =
+      (advance g a.time).1.place.key
+  · obtain ⟨g', p, hp, ok, why⟩ := (advance_decides g a.time).key
+      (fun e => changed (same.trans e))
+    exact ⟨g', p, hp, by simp only [same]; exact ok, why⟩
+  · obtain ⟨g', p, hp, ok, why⟩ := judged.key (fun e => same (e.trans (by
+      show (direct (idOf C a) (g.ready a) a).place.key = _
+      rw [own, ready])))
+    exact ⟨g', p, hp, ok, .inl (why.resolve_right id)⟩
 
 end KelGroups.Sovereign
