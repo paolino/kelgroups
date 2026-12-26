@@ -136,15 +136,16 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps five tables: `server_key`, the
-secret of [the key the server signs with](#what-the-server-signs); `member_kel_events`,
+`KelGroups.Kel.Store` opens the database file itself and keeps six tables: `server_key`, the
+secret of [the key the server signs with](#what-the-server-signs); `last_answer`, the time of the
+latest thing it signed; `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
 server the address its admins had last moved it to; `waiting_since`, when an identity that
 may still be forgotten arrived; and `removed_history`, how long the history of one removed from
 a group was at their first rotation after that. It neither reads nor drops any other table the
 file holds. A
-submission is decided under an append lock: a refusal writes nothing; an acceptance is one
+submission is decided under an append lock: a refusal writes nothing but the time of its answer; an acceptance is one
 transaction, which also forgets who has waited too long, and memory is updated after it commits.
 Opening the database replays every stored KEL through the rule and refuses to open on a violation.
 Interactions are group actions, admitted only through `POST /actions` (below).
@@ -395,8 +396,9 @@ There are two texts, of lines joined by a line feed, without a last one:
 | `kelgroups refused` | digest of the action, digest of the group's last action, the signer's last event, time | this action was not recorded |
 
 - **Two answers that cannot both be true** (`clash`): the same number of actions of one group and
-  another last action; or fewer actions at a later time. Times never go back, whatever the clock
-  does, and equal times prove nothing.
+  another last action, whatever their times; or fewer actions at a later time. An answer has the
+  time the server read when it decided. When the clock is put back, also between one run and the
+  next, answers have the time of the latest one until the clock is past it.
 - **An answer a history denies** (`contradicts`): the line has, at that place, another action or
   none. Compare it with a line at least as new.
 - A refusal is signed when the event holds together and is signed by its signer's current keys.
@@ -408,8 +410,8 @@ The proof is the two signatures, and needs nobody's memory. What it is worth, an
 show, is in [Security design](security-design.md).
 
 Whoever has the database has the key: a copy of the file is enough to sign in this server's name.
-A server that loses its database has another key, and its groups accept it by a vote, or with the
-recovery on the new server.
+A server that loses its database has another key. A group recovered from a copy still accepts the
+key it had, until its admins accept the new one by a vote.
 
 ### Application
 

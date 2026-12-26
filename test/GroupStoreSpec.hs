@@ -136,7 +136,12 @@ memberTable :: Connection -> IO Text
 memberTable c =
     tableNames c >>= \ts -> case filter
         ( `notElem`
-            ["group_since", "removed_history", "server_key", "waiting_since"]
+            [ "group_since"
+            , "last_answer"
+            , "removed_history"
+            , "server_key"
+            , "waiting_since"
+            ]
         )
         ts of
         [t] -> pure t

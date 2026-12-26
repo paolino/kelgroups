@@ -336,7 +336,11 @@ handlePostAction kels req respond = do
                             (saidField said)
                             (groupRefusalStatus refusal)
                             (groupRefusalName refusal)
-                            (groupRefusalDetail refusal)
+                            ( case refusal of
+                                -- whoever founds a group learns the key to name
+                                KeyOfAnotherServer -> serverKeyText (ownKey kels)
+                                _ -> groupRefusalDetail refusal
+                            )
                 Right adm ->
                     responseLBS status200 jsonHeaders $
                         encode $

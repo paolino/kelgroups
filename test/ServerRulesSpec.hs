@@ -196,11 +196,15 @@ spec = describe "server rules" $ do
             let at t =
                     fst $
                         signing t (Just (gid, hd)) Present (alice cast')
-            before <- withConnection (bPath b) dumpTables
+            -- but the time of the answer, which is signed
+            let stored =
+                    filter ((/= "last_answer") . fst)
+                        <$> withConnection (bPath b) dumpTables
+            before <- stored
             refusal b (at 999) >>= (`shouldBe` Just TimeBeforeLast)
             refusal b (at 1699) >>= (`shouldBe` Just TimeTooOld)
             refusal b (at 2001) >>= (`shouldBe` Just TimeAhead)
-            after <- withConnection (bPath b) dumpTables
+            after <- stored
             after `shouldBe` before
             refusal b (at 1700) >>= (`shouldBe` Nothing)
 

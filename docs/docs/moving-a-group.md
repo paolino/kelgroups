@@ -66,7 +66,7 @@ after it. So a server tells two requests apart:
 
 | The copy | Its server | What it can be |
 |---|---|---|
-| reaches a vote for this address | closed the group | going on |
+| reaches a vote for this address, with this server's key | closed the group | going on |
 | reaches a vote for another address | closed the group | a recovery |
 | reaches no vote | may still be recording | a recovery |
 

@@ -9,13 +9,19 @@ License     : Apache-2.0
 -}
 module SaidSpec (spec) where
 
+import Control.Monad (forM_)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.Key (Key)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Lazy qualified as LBS
 import Data.Either (isLeft)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef
+    ( atomicModifyIORef'
+    , newIORef
+    , readIORef
+    , writeIORef
+    )
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -170,6 +176,7 @@ spec = describe "what a server says, signed" $ do
                     pure $
                         conjoin
                             [ named other === (409, Just "keyOfAnotherServer")
+                            , field "detail" other === Just (String (serverKeyText testKey))
                             , named broken === (400, Just "notAGroupAction")
                             , fst own === 200
                             ]
@@ -259,7 +266,23 @@ spec = describe "what a server says, signed" $ do
                             , property . not . isJust $ field "said" r
                             ]
 
-    describe "the time of an answer" $
+    describe "the time of an answer" $ do
+        it "is the one it was decided at" $
+            withDb $ \path -> do
+                alice <- generate genMember
+                clock <- newIORef testTime
+                -- each reading is a second later than the one before
+                kels <-
+                    openTestKels noApp (atomicModifyIORef' clock (\t -> (t + 1, t))) path
+                mapM_ (submitMemberEvent kels) (chEvents alice)
+                let (genesis, alice1) = genesisOf alice
+                    (second, _) = appOf (chPrefix alice) (digest genesis) (String "1") alice1
+                forM_ [genesis, second, genesis] $ \action -> do
+                    began <- readIORef clock
+                    (_, said) <- deliverAction kels action
+                    ended <- readIORef clock
+                    (at <$> (said >>= holds), ended) `shouldBe` (Just began, began + 1)
+                closeMemberKels kels
         it "never goes back, whatever the clock does" $
             withDb $ \path -> do
                 alice <- generate genMember
@@ -283,6 +306,11 @@ spec = describe "what a server says, signed" $ do
                   ]
                     `shouldBe` [False, False]
                 closeMemberKels kels
+                -- nor from one run to the next
+                reopened <- openTestKels noApp (readIORef clock) path
+                (_, four) <- sayNow reopened g
+                (at <$> (four >>= holds)) `shouldBe` Just (testTime + 60)
+                closeMemberKels reopened
 
 -- | A server that keeps to one history: what it says at some moments, and it.
 genHistory :: Gen ([Answer], [Text])

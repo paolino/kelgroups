@@ -691,6 +691,7 @@ removedSpec = do
                 withServerExeOn db $ \_ -> withConnection db dumpTables
             map keyless fresh
                 `shouldBe` [ ("group_since", [])
+                           , ("last_answer", [])
                            , ("member_kel_events", [])
                            , ("removed_history", [])
                            , ("server_key", [])
@@ -707,6 +708,7 @@ removedSpec = do
                 filter
                     ( ( `notElem`
                             [ "group_since"
+                            , "last_answer"
                             , "member_kel_events"
                             , "removed_history"
                             , "server_key"

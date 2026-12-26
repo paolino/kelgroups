@@ -10,7 +10,8 @@ The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
 store opens and closes itself; it creates only that table and
 neither reads nor drops any other table the file holds, but
-@group_since@, @waiting_since@, @removed_history@ and @server_key@: prefix, sequence
+@group_since@, @waiting_since@, @removed_history@, @server_key@ and
+@last_answer@: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
 rows of those KELs; the group chains, their groups and the state of
@@ -184,8 +185,9 @@ data MemberKels s = MemberKels
     , mksSigner :: ServerSigner
     -- ^ What it signs its answers with
     , mksSaidAt :: IORef Integer
-    {- ^ The time of the latest answer: one after it never has an earlier
-    time, whatever the clock does. Used under the lock
+    {- ^ The time of the latest answer, also from before a restart: one after
+    it never has an earlier time, whatever the clock does. Used under the
+    lock
     -}
     , mksState :: TVar (Hosted, Map Text s)
     -- ^ KELs, chains and application states, as committed
@@ -282,6 +284,12 @@ openMemberKelsWith firstKey waiting rules clock path =
             \( one INTEGER PRIMARY KEY CHECK (one = 1) \
             \, seed BLOB NOT NULL \
             \)"
+        execute_
+            conn
+            "CREATE TABLE IF NOT EXISTS last_answer \
+            \( one INTEGER PRIMARY KEY CHECK (one = 1) \
+            \, time INTEGER NOT NULL \
+            \)"
         signer <- keptSigner conn firstKey
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
@@ -321,7 +329,8 @@ openMemberKelsWith firstKey waiting rules clock path =
                 forM_ (Map.keys unknown) (arrived conn now)
         lock <- newMVar ()
         var <- newTVarIO state
-        said <- newIORef 0
+        answered <- query_ conn "SELECT time FROM last_answer"
+        said <- newIORef (maybe 0 fromOnly (listToMaybe answered))
         pure
             MemberKels
                 { mksConn = conn
@@ -573,16 +582,19 @@ deliverAction
                 Just answered ->
                     (Right answered,)
                         <$> if inGroup hosted answered
-                            then sayLast kels hosted (admittedGroup answered)
+                            then do
+                                now <- mksClock
+                                sayLast kels now hosted (admittedGroup answered)
                             else pure Nothing
                 Nothing -> do
+                    -- the time it is judged at is the time of the answer
                     now <- mksClock
                     case judged hosted apps now of
-                        Left r -> (Left r,) <$> sayRefused kels hosted se
+                        Left r -> (Left r,) <$> sayRefused kels now hosted se
                         Right (state, answered) -> do
                             commitWith addedAgain kels se state
                             said <-
-                                sayLast kels (fst state) (admittedGroup answered)
+                                sayLast kels now (fst state) (admittedGroup answered)
                             pure (Right answered, said)
       where
         -- Who has left learns nothing of the group by sending an old action
@@ -689,29 +701,32 @@ signed: nothing for one that is not here. Under the lock, so that no answer
 has a time at which the group already had more.
 -}
 sayNow :: MemberKels s -> Text -> IO (Hosted, Maybe Said)
-sayNow kels@MemberKels{mksLock, mksState} g =
+sayNow kels@MemberKels{mksLock, mksClock, mksState} g =
     withMVar mksLock $ \() -> do
         hosted <- fst <$> readTVarIO mksState
-        (hosted,) <$> sayLast kels hosted g
+        now <- mksClock
+        (hosted,) <$> sayLast kels now hosted g
 
 -- | Lean @Server.tells@. Called under the lock.
-sayLast :: MemberKels s -> Hosted -> Text -> IO (Maybe Said)
-sayLast kels Hosted{hostedChains} g =
+sayLast
+    :: MemberKels s -> Integer -> Hosted -> Text -> IO (Maybe Said)
+sayLast kels now Hosted{hostedChains} g =
     forM (Map.lookup g hostedChains) $ \chain ->
-        saying kels $
+        saying kels now $
             Last g (length (chainActions chain)) (head chain)
 
 {- | That an action is refused. The last action of the group is told only to
 who is in it. Called under the lock.
 -}
-sayRefused :: MemberKels s -> Hosted -> SignedEvent -> IO (Maybe Said)
-sayRefused kels Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
+sayRefused
+    :: MemberKels s -> Integer -> Hosted -> SignedEvent -> IO (Maybe Said)
+sayRefused kels now Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
     forM theirs $ \(a, kel) -> do
         let told = do
                 chain <- Map.lookup (gid a) hostedChains
                 guard (signer a `elem` members (groupRoster (chainGroup chain)))
                 pure (head chain)
-        saying kels $ Refused (actionDigest a) told (Kel.tip kel)
+        saying kels now $ Refused (actionDigest a) told (Kel.tip kel)
   where
     theirs = do
         a <- either (const Nothing) Just (decodeAction se)
@@ -723,12 +738,21 @@ sayRefused kels Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
                 (signatures se)
         pure (a, kel)
 
--- | Sign an answer with the time it is given at. Called under the lock.
-saying :: MemberKels s -> (Integer -> Answer) -> IO Said
-saying MemberKels{mksClock, mksSigner, mksSaidAt} answer = do
-    now <- max <$> mksClock <*> readIORef mksSaidAt
-    writeIORef mksSaidAt now
-    pure (say mksSigner (answer now))
+{- | Sign an answer decided at a time. When the clock was put back since the
+latest answer it has the time of that one, which is kept in the file before
+the answer is given: an honest server is never caught between two answers.
+Called under the lock.
+-}
+saying :: MemberKels s -> Integer -> (Integer -> Answer) -> IO Said
+saying MemberKels{mksConn, mksSigner, mksSaidAt} now answer = do
+    latest <- readIORef mksSaidAt
+    when (now > latest) $ do
+        execute
+            mksConn
+            "INSERT OR REPLACE INTO last_answer (one, time) VALUES (1, ?)"
+            (Only now)
+        writeIORef mksSaidAt now
+    pure (say mksSigner (answer (max now latest)))
 
 -- | The hosted KEL of a prefix.
 lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)
