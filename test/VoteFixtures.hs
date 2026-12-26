@@ -44,6 +44,7 @@ module VoteFixtures
     , genTraceFor
     , genRoster
     , genView
+    , genSilentView
     , genPolicy
     , genQuestion
     , genRawQuestion
@@ -262,6 +263,12 @@ genRoster = do
 
 genView :: Gen GroupView
 genView = (\(Roster ms as) -> presentView ms as) <$> genRoster
+
+-- | A view in which any of the members may have gone silent.
+genSilentView :: Gen GroupView
+genSilentView = do
+    Roster ms as <- genRoster
+    groupView ms as <$> sublistOf ms
 
 genPolicy :: Gen Policy
 genPolicy =

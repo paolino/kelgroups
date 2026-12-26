@@ -171,7 +171,7 @@ spec = describe "Vote properties" $ do
                     closeProposerQuestions k gs === refDepart k gs
 
             prop "verdictOf and the closure cause are the reference ones" $
-                forAll ((,,) <$> genPolicy <*> genView <*> genRawQuestion) $
+                forAll ((,,) <$> genPolicy <*> genSilentView <*> genRawQuestion) $
                     \(p, v, q) ->
                         let th = policyThreshold p
                             verdict = verdictOf th v q
@@ -188,7 +188,7 @@ spec = describe "Vote properties" $ do
 
             prop
                 "sweepStep closes exactly the questions whose verdict is not open"
-                $ forAll ((,,) <$> genPolicy <*> genView <*> genRawQuestion)
+                $ forAll ((,,) <$> genPolicy <*> genSilentView <*> genRawQuestion)
                 $ \(p, v, q) ->
                     let th = policyThreshold p
                     in  sweepStep th v ("q", q) === case refVerdict th v q of
