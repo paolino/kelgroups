@@ -529,7 +529,8 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
     (∃ to key, a.payload = .come to key ∧ g'.place = ⟨some to, key⟩) ∧
     g'.members = g.members ∧ g'.admins = g.admins ∧ g'.config = g.config ∧
     (∀ x ∈ g'.members, g'.here x = true ∧ g'.seen x = a.time) ∧
-    (∀ p ∈ g'.proposals, ∀ d, p.due = some d → a.time + g'.config.wait ≤ d) := by
+    (∀ p ∈ g'.proposals, ∀ d, p.due = some d → a.time + g'.config.wait ≤ d) ∧
+    (∀ p ∈ g'.proposals, p.mutation.isPlace = false) := by
   intro g g'
   have sound : Sound g := (inv_reachable C reach).sound a.gid
   unfold Group.arrivesWith at arrives
@@ -555,7 +556,8 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
       (acc := (cleanup (g.landed a.time ⟨some to, key⟩), [])) full]
   rw [judged] at after
   refine ⟨⟨to, key, come, by rw [after]; rfl⟩, by rw [after]; rfl,
-    by rw [after]; rfl, by rw [after]; rfl, fun x hx => ?_, fun p hp d hd => ?_⟩
+    by rw [after]; rfl, by rw [after]; rfl, fun x hx => ?_, fun p hp d hd => ?_,
+    fun p hp => ?_⟩
   · have member : g.members.contains x = true := by
       rw [after] at hx
       exact List.contains_iff_mem.mpr hx
@@ -578,6 +580,13 @@ theorem on_arrival {skew : Nat} {judge : Judge} {now : Nat} {s : State} {a : Act
       show a.time + g.config.wait ≤ d
       omega
     · cases hd
+  · rw [after] at hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq
+    obtain ⟨o, ho, rfl⟩ := List.mem_map.mp (List.mem_filter.mp hr).1
+    have kept : (!o.mutation.isPlace) = true := (List.mem_filter.mp ho).2
+    show o.mutation.isPlace = false
+    simpa using kept
 
 /-! ## Two places -/
 
