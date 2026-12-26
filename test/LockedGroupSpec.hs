@@ -15,24 +15,35 @@ module LockedGroupSpec (spec) where
 import Data.Aeson (Value (..), object, (.=))
 import Data.Bifunctor (second)
 import Data.ByteArray (convert)
+import Data.ByteArray.Encoding
+    ( Base (Base64URLUnpadded)
+    , convertToBase
+    )
 import Data.ByteString qualified as B
 import Data.Either (isRight)
 import Data.Foldable (for_)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromJust, isJust, listToMaybe)
+import Data.Maybe (fromJust, fromMaybe, isJust, listToMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import GroupFixtures (actWith, testKey)
 import KelGroups.Address (address)
 import KelGroups.App
 import KelGroups.Group hiding (Chain, head)
 import KelGroups.Group qualified as Group
 import KelGroups.Kel (currentKeys, replayKel, rotate)
-import KelGroups.Locked (GroupKey, Recipe (..), groupKey, recipe)
+import KelGroups.Locked
+    ( GroupKey
+    , Recipe (..)
+    , checkedName
+    , groupKey
+    , recipe
+    )
 import KelGroups.Reading
 import KelGroups.Replay (lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
@@ -533,6 +544,40 @@ spec = describe "a group that has a key" $ do
             , checkTag kels a before honest{keyRecipe = recipe{recipeNumber = 2}}
             ]
             (`shouldNotBe` tag)
+
+    it "takes in the recipe this program makes copies by" $ do
+        cast' <- generate cast
+        let w@Changed{..} = changed cast'
+            (a, _, _) = lastCheck cast' w good honest
+            bare = honest{keyCopies = [], keyBack = Nothing}
+            Recipe{recipeName, recipeNumber} = recipe
+            byIts = [recipeName, T.pack (show recipeNumber)]
+            -- the program's own, then what the change says
+            parts =
+                byIts
+                    <> byIts
+                    <> [ actionDigest a
+                       , gid a
+                       , fromMaybe "" (prev a)
+                       , ""
+                       , keyPrint honest
+                       , ""
+                       , ""
+                       ]
+        checkTag (hostedKels (server good)) a Nothing bare
+            `shouldBe` TE.decodeUtf8
+                ( convertToBase
+                    Base64URLUnpadded
+                    (checkedName (map TE.encodeUtf8 parts))
+                )
+
+    it "gives back no name that is not of this history" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{..} = changed cast'
+            foreign' = Set.singleton "a name from another history"
+        readChecked
+            <$> readsWith (keptBy bruno good <> foreign') bruno good
+            `shouldBe` Right (keptBy bruno good)
 
     it "holds its reader to the print of the key, kept check or not" $ do
         cast'@Cast{..} <- generate cast

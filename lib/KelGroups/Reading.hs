@@ -26,10 +26,15 @@ action that brought the key before, and for every copy the member and the two
 public keys that would be used. The copies are a fixed function of these and
 of the two keys of the group, and each of those two has its print in an action
 named among them. Where one of these differs, the name differs and the copies
-are made again. Only right checks are named, so a list that is missing, broken
-or of another history costs time and nothing else. Whoever can write the list
-can make a program take a wrong change for right: it has to be kept where the
-reader's secrets are safe, and never taken from anybody else.
+are made again. The action's digest stands for the action because the line of
+actions has been checked before a reading. A change of what the check demands
+needs a new recipe number, or a new label in the name (see "KelGroups.Locked").
+
+Only right checks are named, so a list that is missing, broken or of another
+history costs time and nothing else. A name holds no secret: whoever has the
+history, the server too, can work out the name of a wrong change, and with
+that name in the list a program takes the change for right. So the list is
+kept where the reader's secrets are safe, and never comes from anybody else.
 -}
 module KelGroups.Reading
     ( -- * An application

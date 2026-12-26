@@ -258,7 +258,11 @@ contentKey :: Place -> GroupKey -> Text -> ByteString
 contentKey p (GroupKey k) who =
     derive "kelgroups content 1" [k, placed p, TE.encodeUtf8 who]
 
--- | The name of a check, by all that it read.
+{- | The name of a check, by all that it read. A name outlives the program
+that made it: whoever changes what a change of key must be to be right,
+without a new recipe number, changes the label here, or old names would stand
+for the old check.
+-}
 checkedName :: [ByteString] -> ByteString
 checkedName = derive "kelgroups checked change 1"
 
