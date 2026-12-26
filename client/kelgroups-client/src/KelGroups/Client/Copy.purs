@@ -80,7 +80,7 @@ genesisOf :: GroupId -> Array (Array SignedEvent) -> Maybe Digest
 genesisOf g = Array.findMap founding <<< Array.concat
   where
   founding se = case decodeAction se of
-    Right { gid, digest, payload: Genesis _ } | gid == g -> Just digest
+    Right { gid, digest, payload: Genesis _ _ } | gid == g -> Just digest
     _ -> Nothing
 
 -- | What the server said to a copy it did not start: its class, and what

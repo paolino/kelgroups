@@ -9,6 +9,10 @@
 -- | KELs of a group are read as the group shows them. When the index says
 -- | that the group moved to another server, the history has to say so too.
 -- |
+-- | The index carries what the server signs of the group. It never refuses a
+-- | sync, the history is proved without it: `syncHeard` gives its worth
+-- | beside the view, for whoever keeps the server's answers.
+-- |
 -- | A KEL fetched for an index entry must validate as that prefix, and the
 -- | index must name each prefix once; otherwise the sync is refused, so no
 -- | answer can stand in for a held or another fetched KEL.
@@ -28,6 +32,7 @@ module KelGroups.Client.Sync
   , Submission(..)
   , taken
   , sync
+  , syncHeard
   , submit
   , act
   ) where
@@ -55,11 +60,13 @@ import KelGroups.Client.Group
   , GroupView
   , Payload
   , Signer
+  , Word
   , closedFor
   , decodeAction
   , replayGroup
   , signAction
   , viewRecord
+  , wordOf
   )
 import KelGroups.Client.Kel
   ( Digest
@@ -74,6 +81,7 @@ import KelGroups.Client.Kel
   , kelTip
   , validateKel
   )
+import KelGroups.Client.Said (Said, saidIn)
 import Keri.Event (eventDigest, eventPrefix, eventSequenceNumber)
 import Keri.Kel (SignedEvent)
 
@@ -90,12 +98,13 @@ type Transport =
   , postAction :: String -> Aff Response
   }
 
--- | What a submission came to.
+-- | What a submission came to. `said` is what the server signed of it, as it
+-- | came: keep it, it counts when it holds with the key the group accepts.
 data Submission
   -- | the action is taken
-  = Admitted { group :: GroupId, head :: String, prefix :: Prefix, sn :: Int }
+  = Admitted { group :: GroupId, head :: String, prefix :: Prefix, sn :: Int, said :: Maybe Said }
   -- | it is not in the signer's history; this came back
-  | Refused { status :: Int, error :: String }
+  | Refused { status :: Int, error :: String, said :: Maybe Said }
   -- | it is not in the signer's history; nothing came back
   | Unanswered
   -- | the history could not be read: ask `taken` later
@@ -114,11 +123,20 @@ type Index =
   { head :: String
   , kels :: Array { prefix :: Prefix, tip :: String }
   , movedTo :: Maybe String
+  , said :: Maybe Said
   }
 
 -- | Sync a group: from scratch, or refreshing a previous view.
 sync :: Transport -> GroupId -> Maybe GroupView -> Aff (Either SyncRefusal GroupView)
-sync t g previous = do
+sync t g previous = map (map _.view) (syncHeard t g previous)
+
+-- | The same, with what the server's signed answer is worth beside it.
+syncHeard
+  :: Transport
+  -> GroupId
+  -> Maybe GroupView
+  -> Aff (Either SyncRefusal { view :: GroupView, word :: Word })
+syncHeard t g previous = do
   r <- fetch (t.getIndex g)
   case r >>= parseIndex of
     Left refusal -> pure (Left refusal)
@@ -127,11 +145,12 @@ sync t g previous = do
       pure do
         kels <- Array.catMaybes <$> sequenceEither fetched
         view <- replayGroup g index.head (Map.union (Map.fromFoldable kels) known)
-        case index.movedTo of
+        shown <- case index.movedTo of
           Nothing -> pure view
           Just to -> note
             (Transport { status: 200, detail: "index: moved to " <> to <> ", which its history does not say" })
             (closedFor to view)
+        pure { view: shown, word: wordOf shown index.said }
   where
   known = case previous of
     Just v -> (viewRecord v).kels
@@ -187,7 +206,7 @@ parseIndex body = lmapIndex do
   let prefixes = map _.prefix kels
   unless (Array.length (Array.nub prefixes) == Array.length prefixes)
     $ Left "a prefix listed twice"
-  pure { head, kels, movedTo: Object.lookup "movedTo" o >>= toString }
+  pure { head, kels, movedTo: Object.lookup "movedTo" o >>= toString, said: saidIn json }
   where
   entry j = do
     e <- note "kels entry" (toObject j)
@@ -231,6 +250,7 @@ submit t se = go 3
       , head: digest
       , prefix
       , sn: eventSequenceNumber se.event
+      , said: Nothing
       }
     Right false -> otherwise_
     Left why -> Unknown { digest, why }
@@ -246,12 +266,20 @@ admission digest { status, body } = do
   unless (head == digest) Nothing
   prefix <- Object.lookup "prefix" o >>= toString
   sn <- Object.lookup "sn" o >>= toNumber >>= Int.fromNumber
-  pure (Admitted { group, head, prefix, sn })
+  pure (Admitted { group, head, prefix, sn, said: said body })
 
 -- | What any other answer says, for the person to read.
 refused :: Response -> Submission
 refused { status, body } = Refused
-  { status, error: fromMaybe "" (objectOf body >>= Object.lookup "error" >>= toString) }
+  { status
+  , error: fromMaybe "" (objectOf body >>= Object.lookup "error" >>= toString)
+  , said: said body
+  }
+
+said :: String -> Maybe Said
+said body = case jsonParser body of
+  Right json -> saidIn json
+  Left _ -> Nothing
 
 objectOf :: String -> Maybe (Object.Object Json)
 objectOf body = case jsonParser body of

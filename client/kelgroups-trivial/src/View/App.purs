@@ -24,6 +24,7 @@ import KelGroups.Client.Group (GroupView, viewRecord, Mutation(..), Payload(..),
 import KelGroups.Client.Jwk (parseJwkJson)
 import KelGroups.Client.Kel (SyncRefusal(..))
 import KelGroups.Client.Reader (Reader, newReader)
+import KelGroups.Client.ServerKey (serverKeyText)
 import KelGroups.Client.Sync (sync)
 
 data Status
@@ -136,7 +137,7 @@ view gv =
 
 payload :: Payload -> String
 payload = case _ of
-  Genesis _ -> "genesis"
+  Genesis _ k -> "genesis, on the server with the key " <> serverKeyText k
   Add x -> "add " <> x
   Propose m -> "propose " <> mutation m
   Approve i -> "approve " <> i
@@ -151,7 +152,8 @@ mutation = case _ of
   Revoke x -> "revoke " <> x
   Elect x -> "elect " <> x
   Configure _ -> "new settings"
-  MoveTo a -> "move to " <> addressText a
+  MoveTo a k -> "move to " <> addressText a <> ", with the key " <> serverKeyText k
+  Accept k -> "accept the server's key " <> serverKeyText k
 
 refusal :: SyncRefusal -> String
 refusal = case _ of

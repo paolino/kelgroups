@@ -30,6 +30,8 @@ module Test.Fixtures
   , withEvent
   , lastEvent
   , testTime
+  , testKey
+  , otherKey
   , genesisAnchor
   , genesisAnchorAt
   , genesisWith
@@ -298,18 +300,25 @@ testTime = BigInt.fromInt 1000
 
 -- | A genesis at 'testTime' with the scenario settings.
 genesisAnchor :: Json
-genesisAnchor = genesisAnchorAt testTime
+genesisAnchor = genesisAnchorAt testKey testTime
 
--- | `{"payload": {"config": c, "t": "genesis"}, "time": t}`, the group
+-- | The key of the server the scenarios are on, and that of another.
+testKey :: String
+testKey = "DOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs"
+
+otherKey :: String
+otherKey = "DBOY9ixtGkV8UbpqS189vS9p_KkyFiGNyJl-QWvRfZPK"
+
+-- | `{"payload": {"config": c, "server": k, "t": "genesis"}, "time": t}`, the group
 -- | remembering a signer for longer than any scenario runs.
-genesisAnchorAt :: BigInt -> Json
-genesisAnchorAt = genesisWith (configJ 1000000000.0 600.0)
+genesisAnchorAt :: String -> BigInt -> Json
+genesisAnchorAt key = genesisWith (configJ 1000000000.0 600.0) key
 
 -- | A genesis with these settings.
-genesisWith :: Json -> BigInt -> Json
-genesisWith config time = obj
+genesisWith :: Json -> String -> BigInt -> Json
+genesisWith config key time = obj
   [ Tuple "payload"
-      (obj [ Tuple "config" config, Tuple "t" (fromString "genesis") ])
+      (obj [ Tuple "config" config, Tuple "server" (fromString key), Tuple "t" (fromString "genesis") ])
   , Tuple "time" (fromNumber (BigInt.toNumber time))
   ]
 
