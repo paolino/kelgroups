@@ -17,6 +17,8 @@ import KelGroups.Sovereign.Theorems
 import KelGroups.Sovereign.Example
 import KelGroups.Sovereign.Place
 import KelGroups.Sovereign.PlaceExample
+import KelGroups.Sovereign.Answers
+import KelGroups.Sovereign.AnswersExample
 import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.Keeping
 import KelGroups.Sovereign.Reading

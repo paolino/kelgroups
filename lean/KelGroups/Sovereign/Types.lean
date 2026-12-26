@@ -20,6 +20,16 @@ abbrev Ident := SAID
 /-- Where a server is reached. -/
 abbrev Address := Nat
 
+/-- The public key a server signs its answers with. -/
+abbrev ServerKey := Nat
+
+/-- Where a group is: the last address its admins moved it to, none if they
+    never did, and the key of the server they accept. -/
+structure Site where
+  address : Option Address
+  key : ServerKey
+  deriving DecidableEq, Repr
+
 /-- A group identifier: the identifier of its founder. -/
 abbrev GroupId := SAID
 
@@ -69,8 +79,11 @@ inductive Mutation where
   | configure (c : Config)
   /-- Members make `x` an admin while no admin is present. -/
   | elect (x : Ident)
-  /-- The group goes on on the server at this address, and nowhere else. -/
-  | move (to : Address)
+  /-- The group goes on on the server at this address, and nowhere else. That
+      server signs its answers with this key. -/
+  | move (to : Address) (key : ServerKey)
+  /-- The server the group is on signs its answers with this key from now on. -/
+  | accept (key : ServerKey)
   deriving DecidableEq, Repr
 
 /-- Whether the members, not the admins, vote on the change. -/
@@ -80,7 +93,8 @@ def Mutation.isElect : Mutation → Bool
 
 /-- Group action payload. Opaque to the core except the membership vocabulary. -/
 inductive Payload where
-  | genesis (c : Config)
+  /-- Create a group, on the server that signs with this key. -/
+  | genesis (c : Config) (server : ServerKey)
   | add (x : Ident)
   /-- Open a proposal; its id is the digest of this action. -/
   | propose (m : Mutation)
@@ -95,7 +109,7 @@ inductive Payload where
 
 /-- Whether the payload creates a group. -/
 def Payload.isGenesis : Payload → Bool
-  | .genesis _ => true
+  | .genesis _ _ => true
   | _ => false
 
 /-- A group action: an interaction event in the signer's own KEL. `p` links

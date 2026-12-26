@@ -44,10 +44,10 @@ def serves (w : Server) : Bool := w.serves C 1 alice
 
 /-! ### Decided by all: at once -/
 
-def hosted : Server := ask (ask .empty (.host icpA)) (.host icpB)
-def founded : Server := does hosted 0 alice (.genesis ⟨3, 2, .atLeast 1 2, 1⟩)
+def hosted : Server := ask (ask (.empty 100) (.host icpA)) (.host icpB)
+def founded : Server := does hosted 0 alice (.genesis ⟨3, 2, .atLeast 1 2, 1⟩ 100)
 def two : Server := does founded 0 alice (.add bob)
-def asked : Server := does two 1 alice (.propose (.move there))
+def asked : Server := does two 1 alice (.propose (.move there 200))
 def moved : Server := does asked 1 alice (.approve (opened asked))
 
 #guard serves asked && takes asked 1 bob (.app 7)
@@ -68,37 +68,57 @@ def ops (w : Server) : List Op :=
 def startAt (w : Server) (here : Address) (copy : List Op) (recover : Bool) : Option Server :=
   w.start C 1 yes 9 here alice copy recover
 
-def arrived : Option Server := startAt .empty there (ops moved) false
+def arrived : Option Server := startAt (.empty 200) there (ops moved) false
 
 #guard (arrived.map fun w => (serves w, headOf w.state alice == headOf moved.state alice))
   == some (true, true)
 -- The same group: Bob goes on there.
 #guard arrived.any fun w => takes w 9 bob (.app 7)
 -- Only at the address the admins chose, unless it is a recovery.
-#guard (startAt .empty elsewhere (ops moved) false).isNone
-#guard (startAt .empty elsewhere (ops moved) true).isSome
+#guard (startAt (.empty 300) elsewhere (ops moved) false).isNone
+#guard (startAt (.empty 300) elsewhere (ops moved) true).isSome
+-- Nor on a server with another key than the one the admins accepted with it.
+#guard (startAt (.empty 201) there (ops moved) false).isNone
+#guard (startAt (.empty 201) there (ops moved) true).map
+  (fun w => (accepted C 1 w.state alice, w.key)) == some (200, 201)
 -- Before the vote there is nothing to continue.
-#guard (startAt .empty there (ops asked) false).isNone
+#guard (startAt (.empty 200) there (ops asked) false).isNone
 -- An action missing, a member's history missing, the wrong order, another payload.
-#guard (startAt .empty there ((ops moved).eraseIdx 4) true).isNone
-#guard (startAt .empty there ((ops moved).eraseIdx 1) true).isNone
-#guard (startAt .empty there (ops moved).reverse true).isNone
-#guard (startAt .empty there ((ops asked) ++
+#guard (startAt (.empty 200) there ((ops moved).eraseIdx 4) true).isNone
+#guard (startAt (.empty 200) there ((ops moved).eraseIdx 1) true).isNone
+#guard (startAt (.empty 200) there (ops moved).reverse true).isNone
+#guard (startAt (.empty 200) there ((ops asked) ++
   [.admit 1 { signs asked 1 alice (.approve (opened asked)) with payload := .leave }]) true).isNone
 -- A copy that ends earlier is a valid history: nothing in it says that it is old.
-#guard (startAt .empty there (ops two) true).isSome
+#guard (startAt (.empty 200) there (ops two) true).isSome
 -- Not over a group that is here, nor a second time.
 #guard (startAt two there (ops moved) true).isNone
 #guard arrived.any fun w => (startAt w there (ops moved) true).isNone
 -- Somebody who hosted Bob's identity there first, with another key, stops nobody.
-#guard (startAt (ask (ask .empty (.host icpB)) (.rotate ⟨bob, tipOf hosted.state bob, 21⟩))
+#guard (startAt (ask (ask (.empty 200) (.host icpB)) (.rotate ⟨bob, tipOf hosted.state bob, 21⟩))
   there (ops moved) false).isSome
+
+/-! ### The key of the server -/
+
+-- A group is created only with the key of the server it is on.
+#guard recorded (does hosted 0 alice (.genesis ⟨3, 2, .atLeast 1 2, 1⟩ 101)) == 0
+#guard accepted C 1 founded.state alice == 100
+-- A new key counts once the admins have accepted it, and the group stays here.
+def rekeyed : Server :=
+  let w := does two 1 alice (.propose (.accept 101))
+  does w 1 alice (.approve (opened w))
+#guard accepted C 1 rekeyed.state alice == 101 && serves rekeyed
+#guard takes rekeyed 1 bob (.app 7)
+-- Not the one it has, and a member who is no admin cannot propose it.
+#guard !takes founded 0 alice (.propose (.accept 100))
+#guard !takes two 1 bob (.propose (.accept 101))
+#guard moved.key == 100 && accepted C 1 moved.state alice == 200
 
 /-! ### Back again -/
 
 def back : Option Server := do
   let w ← arrived
-  let w := does w 9 alice (.propose (.move elsewhere))
+  let w := does w 9 alice (.propose (.move elsewhere 100))
   let w := does w 9 alice (.approve (opened w))
   startAt moved elsewhere (ops w) false
 
@@ -112,7 +132,7 @@ def pair : Server :=
   does w 0 alice (.approve (opened w))
 /-- Bob has been silent since 0; Alice decides alone at 5, for the 8. -/
 def waiting : Server :=
-  let w := does pair 5 alice (.propose (.move there))
+  let w := does pair 5 alice (.propose (.move there 200))
   does w 5 alice (.approve (opened w))
 
 #guard (group C 1 (pair.state.chain alice)).admins == [bob, alice]
@@ -126,7 +146,7 @@ def waiting : Server :=
 #guard !serves (does waiting 8 bob .present)
 #guard !takes (does waiting 8 bob .present) 8 alice .present
 -- Waiting is not enough for the other server.
-#guard (startAt .empty there (ops waiting) false).isNone
-#guard (startAt .empty there (ops (does waiting 8 alice .present)) false).isSome
+#guard (startAt (.empty 200) there (ops waiting) false).isNone
+#guard (startAt (.empty 200) there (ops (does waiting 8 alice .present)) false).isSome
 
 end KelGroups.Sovereign.Moving

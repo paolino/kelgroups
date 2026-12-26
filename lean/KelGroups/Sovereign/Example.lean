@@ -34,10 +34,11 @@ def encMutation : Mutation → Nat
   | .revoke x => encList [2, x]
   | .configure c => encList [3, encConfig c]
   | .elect x => encList [4, x]
-  | .move a => encList [5, a]
+  | .move a k => encList [5, a, k]
+  | .accept k => encList [6, k]
 
 def encPayload : Payload → Nat
-  | .genesis c => encList [0, encConfig c]
+  | .genesis c k => encList [0, encConfig c, k]
   | .add x => encList [1, x]
   | .propose m => encList [2, encMutation m]
   | .approve i => encList [3, i]
@@ -117,7 +118,7 @@ theorem encMutation_inj {m m' : Mutation} (h : encMutation m = encMutation m') :
 theorem encPayload_inj {p p' : Payload} (h : encPayload p = encPayload p') : p = p' := by
   cases p <;> cases p' <;>
     first | rfl | (simp only [encPayload] at h; have := encList_inj _ _ h; simp_all)
-  · exact encConfig_inj this
+  · exact encConfig_inj this.1
   · exact encMutation_inj this
 
 theorem encEvent_inj (e e' : Event) (h : encEvent e = encEvent e') : e = e' := by
@@ -221,7 +222,7 @@ def stepAt (s : State) (a : Action) : State := step C 1 yes s (.admit a.time a)
 def s1 : State := step C 1 yes (step C 1 yes State.empty (.host icpA)) (.host icpB)
 
 def gen0 : Action :=
-  ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, none, 0, alice⟩
+  ⟨alice, 0, tipOf s1 alice, .genesis ⟨3, 2, .atLeast 1 2, 1⟩ 100, none, 0, alice⟩
 def gen : Action := { gen0 with gid := alice }
 def g : GroupId := gen.gid
 def s2 : State := stepAt s1 gen
@@ -272,7 +273,7 @@ def hostAt (s : State) (e : Inception) : State := step C 1 yes s (.host e)
 def s6 : State := hostAt (hostAt s4 ⟨carol, some 9, none, 30⟩) ⟨dave, none, none, 40⟩
 def adds (x : Ident) : Action := ⟨alice, g, tipOf s6 alice, .add x, headOf s6 g, 2, alice⟩
 def founds (x : Ident) (gid : GroupId) : Action :=
-  ⟨x, gid, tipOf s6 x, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, none, 2, x⟩
+  ⟨x, gid, tipOf s6 x, .genesis ⟨3, 2, .atLeast 1 2, 1⟩ 100, none, 2, x⟩
 
 -- Alice can add neither, nor somebody the server never heard of.
 #guard (admitAt s6 (adds carol)).isNone
@@ -288,7 +289,7 @@ def founds (x : Ident) (gid : GroupId) : Action :=
 -- not even with an action that goes on from his last one, alone or after the group's.
 def s7 : State := stepAt s6 (founds dave dave)
 def again (prev : Option Digest) : Action :=
-  ⟨dave, dave, tipOf s7 dave, .genesis ⟨3, 2, .atLeast 1 2, 1⟩, prev, 2, dave⟩
+  ⟨dave, dave, tipOf s7 dave, .genesis ⟨3, 2, .atLeast 1 2, 1⟩ 100, prev, 2, dave⟩
 #guard (s7.chain dave).length == 1
 #guard (admitAt s7 (again none)).isNone
 #guard (admitAt s7 (again (headOf s7 dave))).isNone
@@ -319,7 +320,7 @@ def hank : Ident := 8
 def cfg (silence wait : Nat) : Config := ⟨silence, wait, .moreThan 1 2, 1⟩
 
 def act (t : Nat) (s : Ident) (pl : Payload) : Action := ⟨s, 0, 0, pl, none, t, s⟩
-def create (t : Nat) (s : Ident) (c : Config) := act t s (.genesis c)
+def create (t : Nat) (s : Ident) (c : Config) := act t s (.genesis c 100)
 def add (t : Nat) (s x : Ident) := act t s (.add x)
 def propose (t : Nat) (s : Ident) (id : Nat) (m : Mutation) : Action :=
   { act t s (.propose m) with p := id }

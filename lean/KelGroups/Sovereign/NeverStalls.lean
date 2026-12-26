@@ -199,7 +199,8 @@ def Effect (g : Group) : Mutation → Prop
   | .revoke x => x ∉ g.admins
   | .configure c => g.config = c
   | .elect x => x ∈ g.admins
-  | .move a => g.place = some a
+  | .move a k => g.place = ⟨some a, k⟩
+  | .accept k => g.place.key = k
 
 theorem effect_congr {g g' : Group} (hm : g'.members = g.members)
     (ha : g'.admins = g.admins) (hc : g'.config = g.config) (hp : g'.place = g.place)
@@ -228,7 +229,8 @@ theorem effect_enact {g : Group} {t : Nat} {p : Proposal}
   | grant x => exact List.mem_cons_self
   | revoke x => simp [Effect, cleanup, Mutation.apply]
   | configure c => rfl
-  | move a => rfl
+  | move a k => rfl
+  | accept k => rfl
   | elect x => exact List.mem_cons_self
 
 /-- Enacting a proposal that would not remove `m` leaves `m` a member. -/
@@ -247,7 +249,8 @@ theorem enact_member {g : Group} {t : Nat} {p : Proposal} {m : Ident}
     | grant x => exact hm
     | revoke x => exact hm
     | configure c => exact hm
-    | move a => exact hm
+    | move a k => exact hm
+    | accept k => exact hm
     | elect x => exact hm
   · exact hm
 
@@ -289,7 +292,8 @@ theorem enact_seen (g : Group) (t : Nat) (p : Proposal) (x : Ident) :
     | remove y => exact .inl rfl
     | revoke y => exact .inl rfl
     | configure c => exact .inl rfl
-    | move a => exact .inl rfl
+    | move a k => exact .inl rfl
+    | accept k => exact .inl rfl
   · exact .inl rfl
 
 theorem enactFull_seen {t H : Nat} (ht : t ≤ H) :
@@ -379,7 +383,8 @@ theorem apply_present_le {g : Group} (nd : g.members.Nodup) (t : Nat) (m : Mutat
   | grant x => exact length_filter_upd nd
   | revoke x => exact Nat.le_succ _
   | configure c => exact Nat.le_succ _
-  | move a => exact Nat.le_succ _
+  | move a k => exact Nat.le_succ _
+  | accept k => exact Nat.le_succ _
   | elect x => exact length_filter_upd nd
 
 theorem enact_pending {g : Group} {t : Nat} {p : Proposal} (s : Sound g)
@@ -1045,7 +1050,8 @@ theorem end_wait {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => rw [hmu] at h1; exact h1
       | revoke y => rw [hmu] at h1; exact h1
       | configure c => rw [hmu] at h1; exact h1
-      | move a => rw [hmu] at h1; exact h1
+      | move a k => rw [hmu] at h1; exact h1
+      | accept k => rw [hmu] at h1; exact h1
     exact w.alone x hxg was
 
 /-- Signing often enough, `m` carries a wait to its end. -/
@@ -1339,7 +1345,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => simp only [p₁, hmu] at h1; exact h1
       | revoke y => simp only [p₁, hmu] at h1; exact h1
       | configure cf => simp only [p₁, hmu] at h1; exact h1
-      | move a => simp only [p₁, hmu] at h1; exact h1
+      | move a k => simp only [p₁, hmu] at h1; exact h1
+      | accept k => simp only [p₁, hmu] at h1; exact h1
     have still_here : r.here m = true := by
       rw [← hr, enact_valid (p := p₁) valid₂]
       have base : ∀ h : Group, h.here m = true → h.seen m = t →
@@ -1361,7 +1368,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
       | remove y => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
       | revoke y => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
       | configure cf => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
-      | move a => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
+      | move a k => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
+      | accept k => simp only [p₁, hmu]; exact base _ here₂ e₂m.2.2.2.2
     refine ⟨sound₂, rmember, fun x hx h' => ?_, still_here, seenr, rfl, rprops⟩
     have hxg : x ∈ g.members := by
       have := later.members x hx
@@ -1394,7 +1402,8 @@ theorem enact_alone {skew : Nat} {judge : Judge} {s : State} (hi : Inv C skew s)
             · simp [Group.withSay, e]
           | grant x => rfl
           | configure c => rfl
-          | move a => rfl
+          | move a k => rfl
+          | accept k => rfl
           | elect x => rfl
         simp [p₁, this, say, counted, majority]
       · have none := noAdmins he

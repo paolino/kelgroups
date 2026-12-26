@@ -44,13 +44,13 @@ structure Group where
   proposals : List Proposal
   /-- Time of the last recorded action. -/
   last : Nat
-  /-- The last address its admins moved it to; none if they never did. -/
-  place : Option Address
+  /-- Where its admins have it, and the server's key they accept. -/
+  place : Site
 
 /-- The state before a genesis. Its parameters are placeholders: no action but
     a genesis is admitted on it, and a genesis brings its own. -/
 def Group.none : Group :=
-  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0, 0⟩, [], 0, Option.none⟩
+  ⟨[], [], fun _ => 0, fun _ => false, ⟨0, 0, .atLeast 0 0, 0⟩, [], 0, ⟨Option.none, 0⟩⟩
 
 /-- Members and admins of a group. -/
 def Group.roster (g : Group) : Roster := ⟨g.members, g.admins⟩
@@ -163,7 +163,8 @@ def Mutation.apply (g : Group) (t : Nat) : Mutation → Group
   | .revoke x => { g with admins := g.admins.filter (· != x) }
   | .configure c => { g with config := c }
   | .elect x => { g.see x t with admins := x :: g.admins }
-  | .move a => { g with place := some a }
+  | .move a k => { g with place := ⟨some a, k⟩ }
+  | .accept k => { g with place := { g.place with key := k } }
 
 /-- What an enacted change is to the application. -/
 def Mutation.change : Mutation → Change
@@ -172,7 +173,8 @@ def Mutation.change : Mutation → Change
   | .revoke x => .revoked x
   | .configure _ => .configured
   | .elect x => .granted x
-  | .move _ => .configured
+  | .move _ _ => .configured
+  | .accept _ => .configured
 
 /-- Whether the change makes sense on `g`: checked when it is proposed and
     again when it takes effect. -/
@@ -185,7 +187,8 @@ def Mutation.validAt (g : Group) (m : Mutation) : Bool :=
     | .elect x =>
       g.members.contains x && !g.admins.contains x && g.here x &&
         g.presentAdmins.isEmpty
-    | .move a => g.place != some a) &&
+    | .move a _ => g.place.address != some a
+    | .accept k => g.place.key != k) &&
   guardOk (m.apply g 0).roster
 
 /-- New parameters must be valid. Checked once, when proposed. -/
@@ -334,8 +337,9 @@ def judge (skew : Nat) (g : Group) (t : Nat) : Group × List Happening :=
     gets. -/
 def direct (id : Digest) (g : Group) (a : Action) : Group :=
   match a.payload with
-  | .genesis c =>
-    { g with members := [a.signer], admins := [a.signer], config := c }
+  | .genesis c k =>
+    { g with members := [a.signer], admins := [a.signer], config := c,
+             place := ⟨Option.none, k⟩ }
   | .add x => { g.see x a.time with members := x :: g.members }
   | .leave =>
     { g with members := g.members.filter (· != a.signer),
@@ -351,7 +355,7 @@ def direct (id : Digest) (g : Group) (a : Action) : Group :=
 /-- What the direct effect is to the application. -/
 def directHappening (g g' : Group) (a : Action) : List Happening :=
   match a.payload with
-  | .genesis _ => [happening a.time (.added a.signer) g g']
+  | .genesis _ _ => [happening a.time (.added a.signer) g g']
   | .add x => [happening a.time (.added x) g g']
   | .leave => [happening a.time (.removed a.signer) g g']
   | _ => []
@@ -394,7 +398,7 @@ def replay (idOf : Action → Digest) (skew : Nat) (chain : List Action) : Group
     signer and the rules on time are `groupOk`'s. -/
 def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) : Bool :=
   match a.payload with
-  | .genesis c => c.valid skew
+  | .genesis c _ => c.valid skew
   | .add x => g.admins.contains a.signer && !g.members.contains x && ours x
   | .propose m =>
     (m.isElect || g.admins.contains a.signer) && m.configOk skew && m.validAt g
