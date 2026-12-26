@@ -13,7 +13,7 @@ server it leaves or the one it goes to.
 | A member of a moved group | go on | this server names the new address; there, the same identity, group and history | the group was not started at the new address yet |
 | A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, was altered, or does not end up at that address |
 | An admin | leave a server that does not help | give another server a copy and sign that the group comes there; once more than half of all the admins have signed it, the group is there | the server waits, and takes nothing else |
-| Someone running a server | bring back a group whose server is gone | give your server the last copy somebody has; the admins say it comes there | the group is already being served here |
+| Someone running a server | bring back a group whose server is gone | give your server the last copy somebody has; the admins say it comes there | the group is already being served here, or already has signatures to come here |
 
 ## How it goes
 
@@ -61,11 +61,14 @@ after it. So a server given a copy does one of two things:
 - **Otherwise it waits.** It keeps the copy and serves the group only when more
   than half of all the admins have signed that the group comes here.
 
-| The copy | The new server |
+What counts is where the history puts the group, however it got there: by a
+vote to move, or because enough admins had already signed that it comes.
+
+| Where the history in the copy puts the group | The new server |
 |---|---|
-| reaches a vote for this address, with this server's key | serves the group at once |
-| reaches a vote for another address, or with another key | waits for the admins |
-| reaches no vote | waits for the admins |
+| at this address, with this server's key | serves the group at once |
+| at another address, or here with another key | waits for the admins |
+| nowhere: the group never moved | waits for the admins |
 
 Nobody starts a group somewhere on one person's word: neither a member nor
 whoever runs the server.
@@ -97,22 +100,52 @@ sequenceDiagram
 three two, with four three. Half is not enough, so one of two admins cannot take
 the group from the other.
 
-While it waits, the server records nothing of the group but those signatures and
-the members' changes of their own keys, which somebody may need before they can
-sign. Time does not run for the group: nobody goes silent and no wait ends
-because of a signature that the group comes.
+While it waits, the server takes of the group nothing but those signatures, or a
+longer copy given to it, and besides them the members' changes of their own
+keys, which somebody may need before they can sign. Time does not run for the
+group: nobody goes silent and no wait ends because of a signature that the group
+comes. Neither this nor what is said below about the arrival is about the
+application's money, which the group rules do not hold.
+
+### A longer copy
+
+The copy given first may not be the last one there was. **As long as no admin
+has signed**, a longer copy can be given to the waiting server, and it ends as if
+that one had been given first. **After the first signature no other copy is
+taken**: the server answers that this group already has signatures to come here,
+and nothing changes.
+
+So give the longest copy the admins have before anybody signs. What was done on
+the old server after that copy is done again on the new one. If the copy was the
+wrong one, the group is started from the right one at another address, and the
+signatures given for this one do not count there.
+
+Anna, Bruno and Elena are admins. A member gives a new server a copy taken
+before Anna removed Bruno and Elena, and finds the newer one afterwards:
+
+- if nobody has signed yet, they give the newer copy. Anna is its only admin, so
+  Anna's signature alone brings the group, and Bruno and Elena are not asked;
+- if Bruno has signed, the newer copy is refused. The member takes it to another
+  server or address, where Bruno's signature does not count.
+
+A change of key made at the waiting server stays when a longer copy is given.
+One case does not work: when that member also signed something on the old
+server, with the key they had there, after the first copy was taken. The longer
+copy is then refused, and has to go to a server that does not hold the group.
 
 When the group arrives:
 
 - the group is at the new address, with the new server's key; the open proposals
   about moving or about the server's key are dropped;
+- the other proposals keep their proposer, their change and the yes already
+  given;
 - every member counts as heard at that moment, so nobody is silent: a time with
   no server is nobody's silence;
-- the other open proposals stay, and none of them has a deadline: with everybody
-  heard, a proposal needs the same approvals as if nobody had ever been silent.
-  A wait begins again only when somebody is silent again. Nothing takes effect
-  because of the time spent waiting. An election of a new admin is cancelled, as
-  when a silent admin signs;
+- none of them has a deadline: with everybody heard, a proposal needs the same
+  approvals as if nobody had ever been silent. A wait begins again only when
+  somebody is silent again. Nothing takes effect because of the time spent
+  waiting. An election of a new admin is cancelled, as when a silent admin
+  signs;
 - members, admins and rules are what they were.
 
 An admin who is gone for good is silent again one silence period later, so the
