@@ -432,10 +432,10 @@ until it ends.
 |---|---|---|---|
 | What `prev` covers | the whole group head | a per-resource state | any two concurrent actions conflict; the one refused re-reads the head and signs again, so the group has one line of history |
 | How `prev` refers to an action | a digest only | a member, KEL position and digest triple | every member holds the full validated KEL set, so the lookup is local |
-| Forks and withheld events | written trust assumptions | a detection mechanism in the initial design | detection is left for later; comparing head digests must then need no change to the signed format |
+| Forks and withheld events | the server signs what it says, with a key the group accepts | only written trust assumptions | without it, "I sent it and it was not recorded" is one person's word; with it, a member shows the server's own signature |
 | Where membership lives | in the core | left to applications | the server admits, and replay counts, only actions from current members |
 | What silent admins block | decided by those present after a wait | a majority of all admins only | a group whose admins are gone must be able to carry on, and an admin who was only away must be able to object |
-| When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server signs nothing, so every outcome is replayed from member signatures and their times |
+| When time takes effect | when the next action is recorded | a server timer that writes outcomes | the server's signature is no evidence of what is in a group, so every outcome is replayed from member signatures and their times |
 | Moving to another server | voted by the admins, and signed in the history | copying the files out of band | without a vote in the history nobody can tell the group that moved from a copy somebody started, and both would go on; see [Moving a group](moving-a-group.md) |
 | Who judges what is locked | every member's program, and what is wrong counts for nothing | the server, or stopping at the first wrong action | the server cannot read it, and no member may be able to stop the others |
 | Copies of a group's key | made by a fixed recipe from the key alone | ordinary encryption with something random in each copy | every member can make all the copies again and see that each is right |
@@ -445,5 +445,7 @@ until it ends.
 
 These are not decided and nothing on this page should be read as deciding them.
 
-- **Fork and withholding detection**: how members compare head digests. Only the
-  constraint is decided, that doing so needs no format change.
+- **Comparing what the server said**: how members pass its signed answers to
+  each other.
+- **An action carried by another**: how one that a member has signed, and an
+  admin delivers later, finds its place after others have been signed.
