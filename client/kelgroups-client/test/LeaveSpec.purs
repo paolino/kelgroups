@@ -71,11 +71,15 @@ both = foldl
 
 -- | A server whose index says that it waits for the group there.
 waiting :: String -> Transport -> Transport
-waiting a t = t
+waiting = saying "waits"
+
+-- | A server whose index says this too.
+saying :: String -> String -> Transport -> Transport
+saying field a t = t
   { getIndex = \g -> do
       r <- t.getIndex g
       pure case jsonParser r.body of
-        Right j -> r { body = stringify (J.caseJsonObject j (fromObject <<< Object.insert "waits" (fromString a)) j) }
+        Right j -> r { body = stringify (J.caseJsonObject j (fromObject <<< Object.insert field (fromString a)) j) }
         Left _ -> r
   }
 
@@ -175,6 +179,16 @@ checks =
             , Tuple "waits" (map waitsOf held === Right (Just there))
             , Tuple "not an address" (if isLeft odd then Success else Failed "read")
             ]
+      , effectful "waits, and says where the group went" do
+          t <- liftEffect (randomSampleOne genTeam)
+          -- the group is there; the server it left waits for it again
+          let w = comes t.b there otherKey (comes t.a there otherKey (three t))
+          served <- fakeTransport <$> liftEffect (newFake w.group w.head (kels w))
+          both <- sync (waiting elsewhere (saying "movedTo" there served)) w.group Nothing
+          pure
+            [ Tuple "waits" (map waitsOf both === Right (Just elsewhere))
+            , Tuple "went" (map movedOf both === Right (Just there))
+            ]
       , effectful "start" do
           t <- liftEffect (randomSampleOne genTeam)
           case signerOf t.a t.world of
@@ -193,6 +207,7 @@ checks =
   ]
   where
   waitsOf v = addressText <$> (viewRecord v).waits
+  movedOf v = addressText <$> (viewRecord v).movedTo
   startedOf s = addressText <$> s.waits
 
 moveTo :: String -> Json
