@@ -12,8 +12,7 @@ server it leaves or the one it goes to.
 | An admin | move the group | propose the new address; when enough admins approve, the group closes here and goes on there | the address is not written as a server's name, or it is the one the admins last moved the group to |
 | A member of a moved group | go on | this server names the new address; there, the same identity, group and history | the group was not started at the new address yet |
 | A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, was altered, or does not end up at that address |
-| An admin | leave a server that does not help | give another server a copy and sign that the group comes there; once more than half of all the admins have signed it, the group is there | the server waits, and takes nothing else |
-| Someone running a server | bring back a group whose server is gone | give your server the last copy somebody has; the admins say it comes there | the group is already being served here, or already has signatures to come here |
+| Someone running a server | bring back a group whose server is gone | start it from the last copy somebody has, as a recovery | the group is already being served here |
 
 ## How it goes
 
@@ -45,24 +44,74 @@ nobody.
 **The key of the new server is in the vote.** A server signs what it answers, and the group
 says which key it accepts. Read the key at `https://<new address>/server`, or have it from
 whoever runs that server, and propose the move with it. If the server there has another key when
-the group arrives, the copy alone does not put the group there: the admins have to say it comes,
-with that server's key.
+the group arrives, it does not take the group. After a recovery the group still accepts the old
+server's key: an admin proposes the new one, and once it is accepted the answers of the new
+server count.
 
 A closed group stays readable where it was, for its members, for as long as that
 server runs.
 
-## Going on, or waiting
+## Going on, or starting again
 
 A copy proves that everything in it is true. It cannot prove that nothing came
-after it. So a server given a copy does one of two things:
+after it. So a server tells two requests apart:
 
-- **It goes on at once** when the history in the copy already puts the group at
-  this address, with this server's key: the admins wanted the group here.
-- **Otherwise it waits.** It keeps the copy and serves the group only when more
-  than half of all the admins have signed that the group comes here.
+- **Going on.** The history in the copy reaches a vote that moves the group to
+  this server's own address. The admins wanted the group here, and the server
+  they left has stopped. Any member can ask for it.
+- **Recovery.** Any other copy: the old server is gone, or it does not let the
+  group go. The other server may still be recording, and the two would then be two
+  groups with the same beginning. Whoever runs the new server has to ask for it,
+  and the members should agree between them first which copy is the latest.
 
-What counts is where the history puts the group, however it got there: by a
-vote to move, or because enough admins had already signed that it comes.
+| The copy | Its server | What it can be |
+|---|---|---|
+| reaches a vote for this address, with this server's key | closed the group | going on |
+| reaches a vote for another address | closed the group | a recovery |
+| reaches no vote | may still be recording | a recovery |
+
+## What a server checks
+
+- Every history of the copy follows the KERI rules, from its first event on.
+- Every action is performed again under the same rules, times included, and the
+  application judges its own data again.
+- All of it is stored, or nothing.
+- A group that is served here is never replaced.
+- A group that was here before goes on from what is recorded here: a copy that
+  tells it differently is refused.
+
+An identity that somebody put on the new server beforehand, with keys that are not
+those of the copy, does not stand in the way: the copy decides.
+
+## Limits
+
+- Somebody with an old copy who runs, or persuades whoever runs, the server at
+  the new address can recover the group there first. The start of the real one is
+  then refused until that is dropped. Agree with whoever runs the server before
+  the vote.
+- A server that refuses to let the group go cannot be made to close it. The group
+  can leave as a recovery, and its members have to know which of the two they use.
+- The address is a host name, with a port when it is not the usual one, in lower
+  case. Moving to a server that then changes its name needs another vote or a
+  recovery.
+- A server does not know its own name when the admins vote, so a group that was
+  never moved can be voted to the address it is already at. It closes there like
+  for any other address, and any member starts it again there from the copy.
+
+## Leaving a server that does not help
+
+**The rules for this are settled, and the program does not have them yet**:
+until it does, a group leaves such a server by the recovery described above.
+
+An admin whose server is gone, does not answer, or does not take the vote to
+move, gets the group to another server by what the admins themselves sign. No
+one person can do it.
+
+### Going on, or waiting
+
+A server given a copy does one of two things. What counts is where the history
+in the copy puts the group, however it got there: by a vote to move, or because
+enough admins had already signed that it comes.
 
 | Where the history in the copy puts the group | The new server |
 |---|---|
@@ -70,17 +119,13 @@ vote to move, or because enough admins had already signed that it comes.
 | at another address, or here with another key | waits for the admins |
 | nowhere: the group never moved | waits for the admins |
 
-Nobody starts a group somewhere on one person's word: neither a member nor
-whoever runs the server.
+### What the admins sign
 
-## Leaving a server that does not help
-
-The server is gone, or does not answer, or does not take the vote to move. A
-member hands a copy to another server, and the admins sign, each for themselves,
-**the group comes to this address, with a server of this key**. It is not a
-proposal and nobody votes on it. Only a server waiting for the group takes it: a
-server that serves the group refuses, and there the admins move it by their
-vote.
+A member hands a copy to another server, and the admins sign, each for
+themselves, **the group comes to this address, with a server of this key**. It
+is not a proposal and nobody votes on it. Only a server waiting for the group
+takes it: a server that serves the group refuses, and there the admins move it
+by their vote.
 
 ```mermaid
 sequenceDiagram
@@ -133,7 +178,7 @@ One case does not work: when that member also signed something on the old
 server, with the key they had there, after the first copy was taken. The longer
 copy is then refused, and has to go to a server that does not hold the group.
 
-When the group arrives:
+### When the group arrives
 
 - the group is at the new address, with the new server's key; the open proposals
   about moving or about the server's key are dropped;
@@ -151,20 +196,7 @@ When the group arrives:
 An admin who is gone for good is silent again one silence period later, so the
 group does not stop for them.
 
-## What a server checks
-
-- Every history of the copy follows the KERI rules, from its first event on.
-- Every action is performed again under the same rules, times included, and the
-  application judges its own data again.
-- All of it is stored, or nothing.
-- A group that is served here is never replaced.
-- A group that was here before goes on from what is recorded here: a copy that
-  tells it differently is refused.
-
-An identity that somebody put on the new server beforehand, with keys that are not
-those of the copy, does not stand in the way: the copy decides.
-
-## What no rule can prevent
+### What no rule can prevent
 
 A server that does not help cannot be made to close a group, and nobody outside
 it knows what it recorded last. So two things stay possible.
@@ -190,12 +222,3 @@ actions in the same place of it.
 
 In both cases, what a member has is their own copy. Agree between you which
 server you use.
-
-## Limits
-
-- The address is a host name, with a port when it is not the usual one, in lower
-  case. Moving to a server that then changes its name needs another vote, or the
-  admins saying that the group comes to the new name.
-- A server does not know its own name when the admins vote, so a group that was
-  never moved can be voted to the address it is already at. It closes there like
-  for any other address, and starts again there from the copy.
