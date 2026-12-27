@@ -17,3 +17,5 @@ jobs:
         with:
           cachix-auth-token: "${{ secrets.CACHIX_AUTH_TOKEN }}"
       - run: nix develop .#ci --quiet -c just ci
+      - name: Formatting changed nothing
+        run: git diff --exit-code -- '*.hs' '*.cabal'

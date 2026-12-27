@@ -8,7 +8,7 @@ test:
 
 # Format Haskell sources
 format:
-    fourmolu -i lib/**/*.hs server/**/*.hs test/*.hs app/*.hs
+    git ls-files '*.hs' | xargs fourmolu -i
 
 # Lint Haskell sources
 lint:
