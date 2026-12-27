@@ -80,9 +80,9 @@ import Data.Aeson (eitherDecodeStrict)
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Either (partitionEithers)
 import Data.Function (on)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.Either (partitionEithers)
 import Data.List (groupBy, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
