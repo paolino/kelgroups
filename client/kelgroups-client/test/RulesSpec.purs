@@ -7,6 +7,7 @@ module Test.RulesSpec (checks) where
 import Prelude hiding (add)
 
 import Data.Argonaut.Core (fromString)
+import Data.Array as Array
 import Data.Either (Either(..), fromRight)
 import Data.Foldable (foldM)
 import Data.Maybe (Maybe(..))
@@ -388,6 +389,21 @@ checks =
             pendingRemoval = run (founded (two month))
               [ propose 40 alice "5" (Remove bob), approve 40 alice "5" ]
             away = run lone [ propose 95 bob "5" (Elect bob) ]
+            -- two questions by different proposers: another admin's, asked
+            -- before they fell silent, approved and waiting; then her own
+            both = run (founded (three month))
+              [ add 0 alice dave
+              , propose 0 bob "8" (Remove dave)
+              , approve 40 alice "8"
+              , propose 40 alice "9" (Grant dave)
+              ]
+            waiting =
+              { id: "8"
+              , proposer: bob
+              , mutation: Remove dave
+              , approvals: [ alice ]
+              , due: Just (big 48)
+              }
           in
             [ Tuple "open with an approval" (approvalsOf asked === Right [ [ bob ] ])
             , Tuple "ended, though approved" (approvalsOf back === Right [])
@@ -409,6 +425,12 @@ checks =
                 (refusal away (withdraw 96 carol "5") === Just "notProposer")
             , Tuple "an election, by the member who made it"
                 (dues (run away [ withdraw 96 bob "5" ]) === Right [])
+            , Tuple "two questions are open"
+                (map (map _.id <<< _.proposals) both === Right [ "8", "9" ])
+            , Tuple "one of them approved and waiting"
+                (map (Array.take 1 <<< _.proposals) both === Right [ waiting ])
+            , Tuple "taking the other back leaves it as it was"
+                (map _.proposals (run both [ withdraw 41 alice "9" ]) === Right [ waiting ])
             ]
       ]
   , check "said/key"
