@@ -272,6 +272,7 @@ theorem direct_due {id : Digest} {g : Group} {a : Action} {q : Proposal}
     obtain ⟨p, hm, rfl⟩ := List.mem_map.mp h
     refine .inr ⟨p, hm, ?_⟩
     split <;> exact ⟨rfl, rfl, rfl⟩
+  case withdraw i => exact old (List.mem_filter.mp h).1
   all_goals exact old h
 
 /-- After an action is judged, a proposal has a deadline exactly when a
@@ -453,6 +454,7 @@ theorem direct_old {id : Digest} {g : Group} {a : Action} {q : Proposal}
     obtain ⟨p, hm, rfl⟩ := List.mem_map.mp h
     refine .inr ⟨p, hm, ?_⟩
     split <;> exact ⟨rfl, rfl⟩
+  case withdraw i => exact old (List.mem_filter.mp h).1
   all_goals exact old h
 
 /-- Two proposals of a list whose ids are distinct, with the same id, are one. -/

@@ -395,6 +395,7 @@ groupRefusalStatus = \case
     NoSuchProposal -> status404
     AlreadyApproved -> status409
     OwnProposal -> status403
+    NotProposer -> status403
     AdminPresent -> status409
     CandidateSilent -> status409
     AlreadyThere -> status409
@@ -439,6 +440,7 @@ groupRefusalName = \case
     NoSuchProposal -> "noSuchProposal"
     AlreadyApproved -> "alreadyApproved"
     OwnProposal -> "ownProposal"
+    NotProposer -> "notProposer"
     AdminPresent -> "adminPresent"
     CandidateSilent -> "candidateSilent"
     AlreadyThere -> "alreadyThere"

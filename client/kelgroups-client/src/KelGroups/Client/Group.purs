@@ -384,6 +384,9 @@ parsePayload json = do
     "approve" -> do
       exactKeys "approve payload" [ "t", "proposal" ] o
       Approve <$> (field o "proposal" >>= string "proposal")
+    "withdraw" -> do
+      exactKeys "withdraw payload" [ "t", "proposal" ] o
+      Withdraw <$> (field o "proposal" >>= string "proposal")
     "leave" -> Leave <$ exactKeys "leave payload" [ "t" ] o
     "present" -> Present <$ exactKeys "present payload" [ "t" ] o
     "app" -> do
@@ -497,6 +500,7 @@ payloadJson = case _ of
   Add x -> obj [ Tuple "member" (fromString x), tag "add" ]
   Propose m -> obj [ Tuple "mutation" (mutationJson m), tag "propose" ]
   Approve i -> obj [ Tuple "proposal" (fromString i), tag "approve" ]
+  Withdraw i -> obj [ Tuple "proposal" (fromString i), tag "withdraw" ]
   Leave -> obj [ tag "leave" ]
   Present -> obj [ tag "present" ]
   App d -> obj [ Tuple "data" d, tag "app" ]

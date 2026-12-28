@@ -19,6 +19,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures (otherKey, testKey)
+import KelGroups.Address (Address, address)
 import KelGroups.App
     ( AppRefusal (..)
     , AppRules (..)
@@ -88,6 +89,9 @@ propose t s i m = Move i s t (Propose m)
 
 approve :: Integer -> Text -> Text -> Move
 approve t s i = act t s (Approve i)
+
+withdraw :: Integer -> Text -> Text -> Move
+withdraw t s i = act t s (Withdraw i)
 
 sign, leave :: Integer -> Text -> Move
 sign t s = act t s Present
@@ -211,6 +215,7 @@ spec :: Spec
 spec = describe "a group that never stalls" $ do
     scenarios
     concernedSpec
+    takeBackSpec
     applicationSpec
     wireSpec
     properties
@@ -987,6 +992,97 @@ applicationSpec = describe "the application" $ do
         r <- judged (leave 1 bob)
         r `shouldBe` Right [Left (Removed bob)]
 
+there :: Address
+there = either (error . show) id (address "there.example")
+
+takeBackSpec :: Spec
+takeBackSpec = describe "the proposer takes a proposal back" $ do
+    let team = founded 1 (five month)
+        open =
+            run
+                1
+                team
+                [ propose 1 alice "9" (Remove erin)
+                , approve 1 bob "9"
+                ]
+        back = run 1 open [withdraw 2 alice "9"]
+        rest g =
+            (groupRoster g, config g, place g, acceptedKey g)
+    it "ends it, also after others approved it" $ do
+        approvalsOf open `shouldBe` Right [[bob]]
+        approvalsOf back `shouldBe` Right []
+    it "changes nothing else" $
+        fmap rest back `shouldBe` fmap rest open
+    it "is refused to another admin and to a member" $ do
+        refusal 1 open (withdraw 2 bob "9")
+            `shouldBe` Just NotProposer
+        refusal
+            1
+            (run 1 open [add 1 alice frank])
+            (withdraw 2 frank "9")
+            `shouldBe` Just NotProposer
+    it "is refused for a proposal that is not open" $ do
+        refusal 1 open (withdraw 2 alice "8")
+            `shouldBe` Just NoSuchProposal
+        refusal 1 back (withdraw 3 alice "9")
+            `shouldBe` Just NoSuchProposal
+    it "leaves nothing to approve" $
+        refusal 1 back (approve 3 carol "9")
+            `shouldBe` Just NoSuchProposal
+    it "lets the same be proposed again, with no approvals" $
+        approvalsOf
+            (run 1 back [propose 3 alice "10" (Remove erin)])
+            `shouldBe` Right [[]]
+    it "takes back every kind of change"
+        $ forM_
+            [ Grant frank
+            , Revoke bob
+            , Remove bob
+            , Configure (cfg 60 8)
+            , MoveTo there otherKey
+            , Accept otherKey
+            ]
+        $ \m -> do
+            let asked =
+                    run
+                        1
+                        team
+                        [ add 0 alice frank
+                        , propose 1 alice "9" m
+                        ]
+            dues (run 1 asked [withdraw 2 alice "9"])
+                `shouldBe` Right []
+    it "takes back an election, by the member who made it" $ do
+        let lone =
+                founded
+                    1
+                    [ create 0 alice month
+                    , add 0 alice bob
+                    , add 0 alice carol
+                    ]
+            away = run 1 lone [propose 95 bob "5" (Elect bob)]
+        refusal 1 away (withdraw 96 carol "5")
+            `shouldBe` Just NotProposer
+        dues (run 1 away [withdraw 96 bob "5"]) `shouldBe` Right []
+    describe "a decision that is waiting" $ do
+        let pendingRemoval =
+                run
+                    1
+                    (founded 1 (two month))
+                    [ propose 40 alice "5" (Remove bob)
+                    , approve 40 alice "5"
+                    ]
+        it "can be taken back before its wait is over" $ do
+            dues pendingRemoval `shouldBe` Right [Just 48]
+            membersOf
+                (run 1 pendingRemoval [withdraw 47 alice "5", sign 60 alice])
+                `shouldBe` Right [bob, alice]
+        it "has taken effect once its wait is over" $ do
+            refusal 1 pendingRemoval (withdraw 48 alice "5")
+                `shouldBe` Just NoSuchProposal
+            membersOf (run 1 pendingRemoval [sign 48 alice])
+                `shouldBe` Right [alice]
+
 wireSpec :: Spec
 wireSpec = describe "payloads on the wire" $ do
     prop "decode what they encode" $
@@ -1031,6 +1127,7 @@ genPayload =
         , Add <$> elements people
         , Propose <$> genMutation people
         , Approve <$> elements ["1", "2"]
+        , Withdraw <$> elements ["1", "2"]
         , pure Leave
         , pure Present
         , pure (App "data")
@@ -1070,6 +1167,7 @@ genAnything g = do
             [ Add <$> elements people
             , Propose <$> genMutation people
             , Approve <$> elements ("0" : map proposalId (proposals g))
+            , Withdraw <$> elements ("0" : map proposalId (proposals g))
             , pure Leave
             , pure Present
             ]
@@ -1102,6 +1200,7 @@ genSensible g
         , (4, by as Add others)
         , (4, [(x, Present) | x <- ms])
         , (1, [(x, Leave) | x <- removable])
+        , (1, [(proposer q, Withdraw (proposalId q)) | q <- proposals g])
         , (1, [(x, Propose (Configure (config g))) | x <- as])
         ]
     by signers payload targets =
@@ -1389,6 +1488,46 @@ properties = modifyMaxSuccess (const 2000) $ do
                                         (presentAdmins g)
                                 | (x, q) <- waitingOnThem
                                 ]
+    prop "only its proposer takes an open proposal back, and only that" $
+        checkCoverage $
+            forAll (genHistoryUntil (not . null . proposals)) $
+                \History{reached = g} ->
+                    not (null (proposals g)) ==>
+                        forAll (elements (proposals g)) $
+                            \Proposal{proposalId = i, proposer = by, approvals} ->
+                                let now = lastTime g
+                                    takes x =
+                                        offer skew1 now g (withdraw now x i)
+                                    ids = map proposalId . proposals
+                                in  cover
+                                        10
+                                        (not (null approvals))
+                                        "approved by somebody"
+                                        $ conjoin
+                                            [ conjoin
+                                                [ counterexample (show x) $
+                                                    either
+                                                        (=== NotProposer)
+                                                        (const (property False))
+                                                        (takes x)
+                                                | x <- members (groupRoster g)
+                                                , x /= by
+                                                ]
+                                            , case takes by of
+                                                Left r ->
+                                                    counterexample (show r) False
+                                                Right Stepped{stepGroup = g'} ->
+                                                    conjoin
+                                                        [ property $
+                                                            i `notElem` ids g'
+                                                        , property $
+                                                            all (`elem` ids g) (ids g')
+                                                        , groupRoster g'
+                                                            === groupRoster g
+                                                        , config g' === config g
+                                                        , place g' === place g
+                                                        ]
+                                            ]
     prop "says who may approve as the rules admit and count it" $
         forAll genReachable $ \g ->
             conjoin

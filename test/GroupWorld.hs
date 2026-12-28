@@ -91,7 +91,7 @@ import KelGroups.Group
     ( GroupRefusal (..)
     , Hosted (..)
     , Mutation (..)
-    , Payload (Propose)
+    , Payload (Propose, Withdraw)
     , Proposal (..)
     , Roster (..)
     , chainGroup
@@ -120,6 +120,8 @@ data Intent
     | IRevoke Text
     | ILeave
     | IApprove Text
+    | -- | Take back the proposal with this id
+      IWithdraw Text
     | -- | Move the group to this address
       IMoveTo Address
     | IApp Value
@@ -136,6 +138,7 @@ intentPayload = \case
     IMoveTo a -> encodePayload (Propose (MoveTo a testKey))
     ILeave -> leavePayload
     IApprove i -> approvePayload i
+    IWithdraw i -> encodePayload (Withdraw i)
     IApp d -> appPayload d
 
 -- | The member an intent names, if any.
@@ -405,6 +408,7 @@ r2 s i (ms, as) = case i of
     IMoveTo _ -> (ms, as)
     ILeave -> (Set.delete s ms, Set.delete s as)
     IApprove _ -> (ms, as)
+    IWithdraw _ -> (ms, as)
     IApp _ -> (ms, as)
 
 {- | D4 for a non-genesis action of a hosted signer, correctly signed
@@ -449,6 +453,9 @@ d4 home g s i r@(ms, as) open = firstFail ((Set.member s ms, NotAMember) : rest)
                 , admin
                 , (s /= openBy q || Set.toList as == [s], OwnProposal)
                 ]
+        IWithdraw p -> case find ((== p) . openId) open of
+            Nothing -> [(False, NoSuchProposal)]
+            Just q -> [(s == openBy q, NotProposer)]
         ILeave -> [survives ILeave]
         IApp _ -> []
     guardSets (ms', as') = Set.null ms' || not (Set.null as')
@@ -484,6 +491,7 @@ oracle actionId s i (r, open) = settle (lapsed (direct, opened))
             [ if openId q == p then q{openYes = openYes q <> [s]} else q
             | q <- open
             ]
+        IWithdraw p -> filter ((/= p) . openId) open
         _ -> open
     lapsed (r'@(_, as), qs) =
         ( r'
@@ -603,6 +611,7 @@ genRun n w
                     elements
                         ( [IAdd y, IRemove x, IGrant x, IRevoke x, ILeave, IApp d]
                             <> [IApprove (openId q) | q <- openOf g w, _ <- [1 :: Int .. 4]]
+                            <> [IWithdraw (openId q) | q <- openOf g w]
                         )
                 pure $ acted g s i (sign g s i w)
         (Step w op w' :) <$> genRun (n - 1) w'

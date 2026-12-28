@@ -466,6 +466,7 @@ coverRun steps =
                     , TargetNotAdmin
                     , LastAdmin
                     , OwnProposal
+                    , NotProposer
                     ]
                ]
         )
@@ -479,6 +480,7 @@ coverRun steps =
         , ("leave", \case ILeave -> True; _ -> False)
         , ("app", \case IApp _ -> True; _ -> False)
         , ("approve", \case IApprove _ -> True; _ -> False)
+        , ("withdraw", \case IWithdraw _ -> True; _ -> False)
         ]
     admittedOf f Step{stOp} = case stOp of
         ActOp{opIntent, opResult = Right ()} -> f opIntent

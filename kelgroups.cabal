@@ -13,6 +13,7 @@ license:            Apache-2.0
 extra-source-files:
   test/vectors/copies.json
   test/vectors/ml-kem-768.json
+  test/vectors/refusals.json
 
 license-file:       LICENSE
 copyright:          (c) 2026 Paolo Veronelli

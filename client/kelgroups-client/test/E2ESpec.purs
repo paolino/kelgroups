@@ -12,6 +12,8 @@ import Prelude
 import Data.Argonaut.Core (fromString)
 import KelGroups.Client.Exact (parseExact)
 import Data.Array as Array
+import Data.Set as Set
+import JS.BigInt as BigInt
 import Data.Either (Either(..), isRight)
 import Data.Foldable (for_)
 import Data.Map as Map
@@ -19,7 +21,7 @@ import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.String (Pattern(..), contains, stripPrefix)
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..), fst)
-import Effect.Aff (Aff, throwError)
+import Effect.Aff (Aff, Milliseconds(..), delay, throwError)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref as Ref
@@ -28,7 +30,7 @@ import KelGroups.Client.Address (address, addressText)
 import KelGroups.Client.Api (askServerKey, httpTransport, systemClock)
 import KelGroups.Client.Copy (downloadCopy, readCopy, startCopy)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
+import KelGroups.Client.Group (GroupView, Mutation(..), Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
 import KelGroups.Client.Said (Answer(..), holds)
 import KelGroups.Client.ServerKey (serverKey, serverKeyText)
@@ -37,7 +39,7 @@ import Keri.Event (Event(..), eventDigest)
 import Keri.Kel (SignedEvent)
 import Test.Check (check, effectful)
 import Test.ExactSpec (appData, beyond, genesisText, serverOrder)
-import Test.Fixtures (genKeys, incept, inceptAs, interactText, joining)
+import Test.Fixtures (addP, approveP, configJ, digestOf, genKeys, genesisWith, grantM, incept, inceptAs, interact, interactText, joining, proposeP, removeM)
 import Test.PurposeSpec as Purpose
 import Keri.Crypto.Digest (computeSaid)
 import Test.GroupSpec (matches)
@@ -591,6 +593,99 @@ checks base =
             , Tuple "the word is taken" (map isAdmitted said === Right true)
             , Tuple "served" (waitsOf served === Nothing)
             , Tuple "and here" (map addressText (viewRecord served).state.place === Just here)
+            ]
+      ]
+  , check "take-back/e2e"
+      "the proposer alone takes a proposal back, and the server and the client read it the same"
+      [ effectful "proposed, refused to another, taken back, read" do
+          t <- serverTeam base
+          ha <- asReader base t.a t.world
+          hb <- asReader base t.b t.world
+          sa <- signer t.a t.world
+          sb <- signer t.b t.world
+          v0 <- sync ha t.world.group Nothing >>= viewOf
+          asked <- act systemClock ha sa v0 (Propose (Grant t.b)) >>= case _ of
+            Right (Admitted a) -> pure a.head
+            _ -> fail "the proposal was not admitted"
+          v1 <- sync ha t.world.group (Just v0) >>= viewOf
+          vb <- sync hb t.world.group Nothing >>= viewOf
+          now <- liftEffect systemClock
+          other <- case signAction sb now vb (Withdraw asked) of
+            Right se -> postTo base "/actions" se
+            Left _ -> fail "not signed"
+          taken <- act systemClock ha sa v1 (Withdraw asked)
+          v2 <- sync ha t.world.group (Just v1) >>= viewOf
+          anew <- sync hb t.world.group Nothing
+          let openIn v = Array.length (viewRecord v).state.proposals
+          pure
+            [ Tuple "open" (openIn v1 === 1)
+            , Tuple "refused to another" (says "notProposer" other === true)
+            , Tuple "taken back" (map isAdmitted taken === Right true)
+            , Tuple "gone" (openIn v2 === 0)
+            , Tuple "the same read from the start" (bothViews (Right v2) anew)
+            ]
+      , effectful "of two questions, the other one stays as it was" do
+          now <- liftEffect systemClock
+          key <- keyOf base
+          a <- liftEffect (randomSampleOne (incept <$> genKeys <*> genKeys))
+          b <- liftEffect (randomSampleOne (joining a.prefix <$> genKeys <*> genKeys))
+          c <- liftEffect (randomSampleOne (joining a.prefix <$> genKeys <*> genKeys))
+          d <- liftEffect (randomSampleOne (joining a.prefix <$> genKeys <*> genKeys))
+          for_ [ a, b, c, d ] \p -> case Array.head p.events of
+            Just icp -> postTo base "/kel" icp >>= admitted "inception"
+            Nothing -> throwError (error "no inception")
+          let
+            -- the oldest time the server takes, with room to send the setup
+            then_ = now - BigInt.fromInt 285
+            Tuple founding a' =
+              interact [ genesisWith (configJ 301.0 301.0) key then_ ] a
+            unsent =
+              { ids: Map.fromFoldable (map (\p -> Tuple p.prefix p) [ a', b, c, d ])
+              , group: a.prefix
+              , time: then_
+              , head: digestOf founding
+              , log: []
+              , members: Set.singleton a.prefix
+              , admins: Set.singleton a.prefix
+              }
+            step s payload w = W.sign w.head s payload w
+            added = Array.foldl (\w x -> step a.prefix (addP x) w) unsent
+              [ b.prefix, c.prefix, d.prefix ]
+            -- three admins, so that one approval is no majority of them all
+            first = step a.prefix (proposeP (grantM b.prefix)) added
+            one = step a.prefix (approveP first.head) first
+            next = step a.prefix (proposeP (grantM d.prefix)) one
+            granted = step b.prefix (approveP next.head) next
+            asked = step b.prefix (proposeP (removeM c.prefix)) granted
+            theirs = asked.head
+          postTo base "/actions" founding >>= admitted "genesis"
+          _ <- serverSigned base unsent asked
+          -- the other admins fall silent 301 seconds after their last
+          -- signature
+          sent <- liftEffect systemClock
+          let left = then_ + BigInt.fromInt 303 - sent
+          delay (Milliseconds (1000.0 * max 0.0 (BigInt.toNumber left)))
+          later <- liftEffect systemClock
+          let
+            waiting = step a.prefix (approveP theirs) (asked { time = later })
+            second = step a.prefix (proposeP (grantM c.prefix)) waiting
+            mine = second.head
+          http <- asReader base a.prefix second
+          sa <- signer a.prefix second
+          _ <- serverSigned base asked second
+          before <- sync http a.prefix Nothing >>= viewOf
+          taken <- act systemClock http sa before (Withdraw mine)
+          after <- sync http a.prefix (Just before) >>= viewOf
+          let
+            proposals v = (viewRecord v).state.proposals
+            kept = Array.filter (\p -> p.id == theirs) (proposals before)
+          pure
+            [ Tuple "two are open" (map _.id (proposals before) === [ theirs, mine ])
+            , Tuple "one approved, by the other admin"
+                (map _.approvals kept === [ [ a.prefix ] ])
+            , Tuple "and waiting" (map (isJust <<< _.due) kept === [ true ])
+            , Tuple "taken back" (map isAdmitted taken === Right true)
+            , Tuple "the other as it was" (proposals after === kept)
             ]
       ]
   , check "said/e2e"

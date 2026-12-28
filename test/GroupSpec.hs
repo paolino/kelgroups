@@ -20,9 +20,18 @@ module GroupSpec
     ) where
 
 import Control.Monad (foldM)
-import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson
+    ( Value (..)
+    , eitherDecodeFileStrict
+    , object
+    , withObject
+    , (.:)
+    , (.=)
+    )
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
+import Data.Aeson.Types (Parser, parseEither)
+import Data.Foldable (for_)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -42,6 +51,7 @@ import GroupFixtures
     , genesisPayload
     , groupOf
     , memberPayload
+    , testKey
     , testTime
     )
 import KelGroups.Group
@@ -53,11 +63,13 @@ import KelGroups.Group
     , roster
     )
 import KelGroups.Group qualified as Group
-import KelGroups.Kel (KelRefusal (..), kelEvents, replayKel)
+import KelGroups.Kel (KelRefusal (..), host, kelEvents, replayKel)
+import KelGroups.Kel.Codec (decodeSignedEvent)
 import Keri.Event
     ( EventType (..)
     , InteractionData (..)
     , eventDigest
+    , eventPrefix
     , eventSequenceNumber
     )
 import Keri.Kel (SignedEvent (..))
@@ -70,7 +82,7 @@ import MemberKelFixtures
     , signAll
     )
 import MemberKelFixtures qualified as F
-import Test.Hspec (Spec, describe)
+import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
     ( Gen
@@ -190,6 +202,10 @@ setKey k v = \case
 spec :: Spec
 spec = describe "KelGroups.Group (admission rule)" $
     modifyMaxSuccess (const 25) $ do
+        it
+            "on the same signed bytes as the browser, membership is refused \
+            \before the time"
+            refusalOrder
         prop
             "INV-39-GENESIS: a genesis by a hosted signer is admitted; \
             \group id = its signer; head = its d; roster = the signer as sole member \
@@ -418,3 +434,68 @@ spec = describe "KelGroups.Group (admission rule)" $
                                , refusedWith (KelRefused (UnexpectedEventKind Icp)) (admitNow h fresh)
                                , admitted (admitNow h (fst (actWith [app] scMember)))
                                ]
+
+{- | The signed history of @test/vectors/refusals.json@ and each action it
+refuses, at the server and in a replay. The browser library reads the same
+file and must give the same first refusal.
+-}
+refusalOrder :: IO ()
+refusalOrder = do
+    Refusals{inceptions, history, cases} <-
+        eitherDecodeFileStrict "test/vectors/refusals.json"
+            >>= either fail pure . (>>= parseEither vectors)
+    kels <- traverse (ok . host) inceptions
+    let start =
+            Hosted
+                ( Map.fromList
+                    [(eventPrefix (event se), k) | (se, k) <- zip inceptions kels]
+                )
+                mempty
+                mempty
+                mempty
+                mempty
+        -- at or after every time the file signs
+        clock = testTime + 10
+        submit h se =
+            Group.admittedState <$> Group.admit testKey clock h se
+    after <- ok (foldM submit start history)
+    actions <- traverse (ok . Group.decodeAction) history
+    (g, rest) <- case actions of
+        g : rest -> pure (g, rest)
+        [] -> fail "no history"
+    length cases `shouldBe` 3
+    for_ cases $ \(label, refused, se) -> do
+        expected <- case refused of
+            "notAMember" -> pure NotAMember
+            "timeBeforeLast" -> pure TimeBeforeLast
+            other -> fail ("unknown refusal " <> other)
+        (label, submit after se) `shouldBe` (label, Left expected)
+        bad <- ok (Group.decodeAction se)
+        let replayed =
+                Group.chainFrom
+                    (`Map.lookup` hostedKels after)
+                    g
+                    (rest <> [bad])
+        (label, either (Just . snd) (const Nothing) replayed)
+            `shouldBe` (label, Just expected)
+  where
+    ok :: (Show e) => Either e a -> IO a
+    ok = either (fail . show) pure
+    vectors = withObject "refusals" $ \o -> do
+        inceptions <- o .: "inceptions" >>= traverse signedEvent
+        history <- o .: "history" >>= traverse signedEvent
+        cases <- o .: "cases" >>= traverse refusal
+        pure Refusals{inceptions, history, cases}
+    refusal = withObject "case" $ \o ->
+        (,,)
+            <$> (o .: "label" :: Parser String)
+            <*> (o .: "refused" :: Parser String)
+            <*> (o .: "action" >>= signedEvent)
+    signedEvent = either fail pure . decodeSignedEvent
+
+-- | What the refusal vectors hold.
+data Refusals = Refusals
+    { inceptions :: [SignedEvent]
+    , history :: [SignedEvent]
+    , cases :: [(String, String, SignedEvent)]
+    }

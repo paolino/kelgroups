@@ -7,6 +7,7 @@ module Test.RulesSpec (checks) where
 import Prelude hiding (add)
 
 import Data.Argonaut.Core (fromString)
+import Data.Array as Array
 import Data.Either (Either(..), fromRight)
 import Data.Foldable (foldM)
 import Data.Maybe (Maybe(..))
@@ -80,6 +81,9 @@ approve t s i = move t s (Approve i)
 
 sign :: Int -> String -> Move
 sign t s = move t s Present
+
+withdraw :: Int -> String -> String -> Move
+withdraw t s i = move t s (Withdraw i)
 
 offer :: State -> Move -> Either String State
 offer = admit (big 1) (const (Just "g")) "g"
@@ -374,6 +378,60 @@ checks =
                 , Tuple "their presence is no approval" (dues present === Right [ Nothing ])
                 ]
           )
+      ]
+  , check "take-back/proposer"
+      "the proposer alone takes an open proposal back, and only that goes"
+      [ examples
+          let
+            team = founded (five month)
+            asked = run team [ propose 1 alice "9" (Remove erin), approve 1 bob "9" ]
+            back = run asked [ withdraw 2 alice "9" ]
+            pendingRemoval = run (founded (two month))
+              [ propose 40 alice "5" (Remove bob), approve 40 alice "5" ]
+            away = run lone [ propose 95 bob "5" (Elect bob) ]
+            -- two questions by different proposers: another admin's, asked
+            -- before they fell silent, approved and waiting; then her own
+            both = run (founded (three month))
+              [ add 0 alice dave
+              , propose 0 bob "8" (Remove dave)
+              , approve 40 alice "8"
+              , propose 40 alice "9" (Grant dave)
+              ]
+            waiting =
+              { id: "8"
+              , proposer: bob
+              , mutation: Remove dave
+              , approvals: [ alice ]
+              , due: Just (big 48)
+              }
+          in
+            [ Tuple "open with an approval" (approvalsOf asked === Right [ [ bob ] ])
+            , Tuple "ended, though approved" (approvalsOf back === Right [])
+            , Tuple "members unchanged" (membersOf back === membersOf asked)
+            , Tuple "admins unchanged" (adminsOf back === adminsOf asked)
+            , Tuple "settings unchanged" (configOf back === configOf asked)
+            , Tuple "not by another admin" (refusal asked (withdraw 2 bob "9") === Just "notProposer")
+            , Tuple "not one that is not open" (refusal asked (withdraw 2 alice "8") === Just "noSuchProposal")
+            , Tuple "nothing left to approve" (refusal back (approve 3 carol "9") === Just "noSuchProposal")
+            , Tuple "proposed again, with no approvals"
+                (approvalsOf (run back [ propose 3 alice "10" (Remove erin) ]) === Right [ [] ])
+            , Tuple "a waiting decision, before its wait is over"
+                ( membersOf (run pendingRemoval [ withdraw 47 alice "5", sign 60 alice ])
+                    === who [ bob, alice ]
+                )
+            , Tuple "not once its wait is over"
+                (refusal pendingRemoval (withdraw 48 alice "5") === Just "noSuchProposal")
+            , Tuple "an election, not by another member"
+                (refusal away (withdraw 96 carol "5") === Just "notProposer")
+            , Tuple "an election, by the member who made it"
+                (dues (run away [ withdraw 96 bob "5" ]) === Right [])
+            , Tuple "two questions are open"
+                (map (map _.id <<< _.proposals) both === Right [ "8", "9" ])
+            , Tuple "one of them approved and waiting"
+                (map (Array.take 1 <<< _.proposals) both === Right [ waiting ])
+            , Tuple "taking the other back leaves it as it was"
+                (map _.proposals (run both [ withdraw 41 alice "9" ]) === Right [ waiting ])
+            ]
       ]
   , check "said/key"
       "the group accepts the key of its first action, then the one it votes, or the one it moves to"

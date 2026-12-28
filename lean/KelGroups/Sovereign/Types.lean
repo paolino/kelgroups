@@ -105,6 +105,9 @@ inductive Payload where
   | propose (m : Mutation)
   /-- Approve the open proposal with this id. -/
   | approve (id : Digest)
+  /-- Take back the open proposal with this id: its proposer's alone to
+      sign. -/
+  | withdraw (id : Digest)
   | leave
   /-- Sign of presence; changes nothing else. -/
   | present

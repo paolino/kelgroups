@@ -16,6 +16,7 @@ import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Keeping
 import KelGroups.Sovereign.Fly
+import KelGroups.Sovereign.TakeBack
 
 namespace KelGroups.Sovereign
 
@@ -431,5 +432,23 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 
 /-- info: 'KelGroups.Sovereign.signatures_stay_until_it_arrives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms signatures_stay_until_it_arrives
+
+/-- info: 'KelGroups.Sovereign.taken_back_by_its_proposer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms taken_back_by_its_proposer
+
+/-- info: 'KelGroups.Sovereign.taking_back_takes_only_that' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms taking_back_takes_only_that
+
+/-- info: 'KelGroups.Sovereign.taken_back_for_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms taken_back_for_good
+
+/-- info: 'KelGroups.Sovereign.proposer_can_take_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms proposer_can_take_back
+
+/-- info: 'KelGroups.Sovereign.open_proposals_standing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms open_proposals_standing
+
+/-- info: 'KelGroups.Sovereign.advance_leaves_nothing_due' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms advance_leaves_nothing_due
 
 end KelGroups.Sovereign

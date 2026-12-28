@@ -55,4 +55,19 @@ export const copiesImpl = () =>
     copy: bytes(c.copy),
   }));
 
+// A signed history and the actions it refuses, each event in its wire form.
+export const refusalsImpl = () => {
+  const file = read("refusals.json");
+  const wire = (e) => JSON.stringify(e);
+  return {
+    group: file.group,
+    events: [...file.inceptions, ...file.history].map(wire),
+    cases: file.cases.map((c) => ({
+      label: c.label,
+      refused: c.refused,
+      action: wire(c.action),
+    })),
+  };
+};
+
 export const base64Url = (b) => Buffer.from(b).toString("base64url");

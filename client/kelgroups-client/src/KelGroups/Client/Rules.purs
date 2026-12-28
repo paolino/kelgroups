@@ -105,6 +105,9 @@ data Payload
   | Add Prefix
   | Propose Mutation
   | Approve Digest
+  -- | Take back the open proposal with this id: its proposer's alone to
+  -- | sign.
+  | Withdraw Digest
   | Leave
   | Present
   | App Json
@@ -121,6 +124,7 @@ instance showPayload :: Show Payload where
     Add x -> "Add " <> x
     Propose m -> "Propose (" <> show m <> ")"
     Approve i -> "Approve " <> i
+    Withdraw i -> "Withdraw " <> i
     Leave -> "Leave"
     Present -> "Present"
     App _ -> "App"
@@ -438,6 +442,7 @@ direct m s = case m.payload of
     { proposals = Array.snoc s.proposals
         { id: m.id, proposer: m.signer, mutation, approvals: [], due: Nothing }
     }
+  Withdraw i -> s { proposals = Array.filter (\p -> p.id /= i) s.proposals }
   Approve i -> s
     { proposals = map
         ( \p ->
@@ -527,6 +532,10 @@ membershipOk skew ours s m = case m.payload of
       Configure c -> unless (configValid skew c) $ Left "invalidConfig"
       _ -> pure unit
     validAt s q
+  -- open, and the signer's own: approvals already given do not matter
+  Withdraw i -> case Array.find (\p -> p.id == i) s.proposals of
+    Nothing -> Left "noSuchProposal"
+    Just p -> unless (m.signer == p.proposer) $ Left "notProposer"
   Approve i -> do
     let found = Array.find (\p -> p.id == i) s.proposals
     when (isNothing found) $ Left "noSuchProposal"
@@ -551,8 +560,8 @@ membershipOk skew ours s m = case m.payload of
 
 -- | Lean `groupOk` as a replay checks it, in the server's order: a
 -- | genesis is signed by the founder whose identifier the group has; the
--- | time does not go back, the signer is a member once what was due has
--- | happened (or the move is a genesis), and `membershipOk` holds with the
+-- | signer is a member once what was due has happened (or the move is a
+-- | genesis), the time does not go back, and `membershipOk` holds with the
 -- | signer present. `home` is the group each identity was made for, none
 -- | when its KEL is not among the validated ones. Gives the group after
 -- | the step, or the server's refusal class.
@@ -565,13 +574,14 @@ admit
   -> Either String State
 admit skew home group s m = do
   when (genesis && home m.signer /= Just group) $ Left "notAFounder"
-  unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
   -- a coming leaves time where it was
   let
     settled = case m.payload of
       Come _ _ -> s
       _ -> advance m.time s
+  -- membership comes before the time: the first refusal is the server's
   unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
+  unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
   membershipOk skew ours (see m.signer m.time settled) m
   pure (step skew s m)
   where

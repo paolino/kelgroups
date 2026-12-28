@@ -290,6 +290,7 @@ identity founds one group, the same on every server.
 | `{"t": "add", "member": x}` | `x` is a member |
 | `{"t": "propose", "mutation": m}` | a proposal is open; its id is this action's digest |
 | `{"t": "approve", "proposal": id}` | the signer approves it |
+| `{"t": "withdraw", "proposal": id}` | the open proposal is gone; only its proposer may sign this |
 | `{"t": "leave"}` | the signer is neither member nor admin |
 | `{"t": "present"}` | nothing but the signer being present |
 | `{"t": "app", "data": d}` | judged by the application |

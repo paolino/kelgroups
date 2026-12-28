@@ -352,6 +352,7 @@ def direct (id : Digest) (g : Group) (a : Action) : Group :=
   | .approve i =>
     { g with proposals := g.proposals.map fun p =>
         if p.id == i then { p with approvals := p.approvals ++ [a.signer] } else p }
+  | .withdraw i => { g with proposals := g.proposals.filter (·.id != i) }
   | .present => g
   | .app _ => g
   | .come _ _ => g
@@ -480,6 +481,11 @@ def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) :
       else
         g.admins.contains a.signer &&
           (a.signer != p.proposer || g.presentAdmins == [a.signer])
+  -- open, and the signer's own: approvals already given do not matter
+  | .withdraw i =>
+    match g.proposals.find? (·.id == i) with
+    | Option.none => false
+    | some p => a.signer == p.proposer
   | .leave => guardOk (direct 0 g a).roster
   | .present => true
   | .app _ => true

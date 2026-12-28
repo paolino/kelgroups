@@ -865,6 +865,17 @@ theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Actio
         configs := fun q hq c hc => by
           obtain ⟨p, hpm, he, _⟩ := grown q hq
           exact s.configs p hpm c (he ▸ hc) }
+  | withdraw i =>
+    have kept : ∀ q ∈ (cleanup g).proposals.filter (·.id != i), q ∈ (cleanup g).proposals :=
+      fun q hq => (List.mem_filter.mp hq).1
+    exact
+      { admins_members := s.admins_members
+        guard := s.guard
+        members_nodup := s.members_nodup
+        admins_nodup := s.admins_nodup
+        approvals_here := fun q hq x hx => s.approvals_here q (kept q hq) x hx
+        timed := s.timed
+        configs := fun q hq c hc => s.configs q (kept q hq) c hc }
   | present => exact s
   | app d => exact s
   | come to key => exact s
@@ -922,6 +933,7 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
   | leave => simp only [hp] at hd; exact .inl (old (List.mem_filter.mp hd).1)
   | propose m => simp only [hp] at hd; exact .inl (old hd)
   | approve i => simp only [hp] at hd; exact .inl (old hd)
+  | withdraw i => simp only [hp] at hd; exact .inl (old hd)
   | present => simp only [hp] at hd; exact .inl (old hd)
   | app d => simp only [hp] at hd; exact .inl (old hd)
   | come to key => simp only [hp] at hd; exact .inl (old hd)
@@ -947,6 +959,8 @@ theorem step_ids (idOf : Action → Digest) (skew : Nat) (g : Group) (a : Action
             = p.id := fun p => by split <;> rfl
       simp only [List.map_map, Function.comp_def, same]
       exact List.sublist_append_left _ _
+    case withdraw i =>
+      exact (List.filter_sublist.map _).trans (List.sublist_append_left _ _)
     all_goals exact List.sublist_append_left _ _
   have judged : ((g.step idOf skew a).group.proposals.map Proposal.id).Sublist
       ((direct (idOf a) (g.ready a) a).proposals.map Proposal.id) := by
@@ -990,6 +1004,9 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
   | present => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | app n => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | come to key => simp only [hp] at hd; exact .inl (hp ▸ same hd)
+  | withdraw i =>
+    simp only [hp] at hd
+    exact .inl (hp ▸ same (List.mem_filter.mp hd).1)
   | propose m =>
     simp only [hp] at hd
     rcases List.mem_append.mp hd with hd | hd
