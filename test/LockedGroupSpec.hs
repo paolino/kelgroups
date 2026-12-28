@@ -102,7 +102,7 @@ wordsSaid =
                 Added x -> (ws, sort (x : ms))
                 Removed x -> (ws, filter (/= x) ms)
                 _ -> (ws, ms)
-            , appJudge = \_ _ _ d (ws, ms) -> case d of
+            , appJudge = \_ _ _ _ d (ws, ms) -> case d of
                 String w
                     | w /= "no" && not (once && w `elem` ws) ->
                         Right (ws <> [w], ms)
@@ -773,7 +773,7 @@ spec = describe "a group that has a key" $ do
                 wordsSaid
                     { version = const (Just (loose (fromJust (version wordsSaid 1))))
                     }
-            loose r = r{appJudge = \_ _ _ _ s -> Right s}
+            loose r = r{appJudge = \_ _ _ _ _ s -> Right s}
             forced prog w =
                 ok $ do
                     r <- either (Left . Unread) Right (reads' bruno w)
@@ -808,6 +808,65 @@ spec = describe "a group that has a key" $ do
         -- an honest program does not sign it
         either Just (const Nothing) (writes bruno Present (Just "no") on)
             `shouldBe` Just (Refused (AppRefusal "notAWord" "It is not taken."))
+
+    it "tells the application the time, to the writer and to every reader" $ do
+        Cast{..} <- generate cast
+        let closes = 1100
+            -- words are taken up to an instant
+            dated =
+                wordsSaid
+                    { version = fmap untilThen . version wordsSaid
+                    }
+            untilThen r =
+                r
+                    { appJudge = \t th view who d s ->
+                        if t > closes
+                            then Left closed
+                            else appJudge r t th view who d s
+                    }
+            closed = AppRefusal "closed" "Too late."
+            writeWith prog word t w = do
+                r <-
+                    either (Left . Unread) Right $
+                        readChain
+                            prog
+                            (reader bruno w)
+                            (hostedKels (server w))
+                            Set.empty
+                            (chainOf w)
+                write
+                    prog
+                    (reader bruno w)
+                    (hostedKels (server w))
+                    (chainOf w)
+                    r
+                    (new w)
+                    (Move "" bruno t Present)
+                    (Just (String word))
+            -- a program that asks no time puts a late word in the history
+            put word t w =
+                ok $
+                    signs
+                        bruno
+                        Present
+                        (ok (writeWith wordsSaid word t w))
+                        w{clock = t}
+            two = does anna (Add bruno) world
+            on = put "out" (closes + 1) (put "in" closes two)
+            read' =
+                readChain
+                    dated
+                    (reader anna on)
+                    (hostedKels (server on))
+                    Set.empty
+                    (chainOf on)
+        either Just (const Nothing) (writeWith dated "in" closes two)
+            `shouldBe` Nothing
+        either Just (const Nothing) (writeWith dated "out" (closes + 1) two)
+            `shouldBe` Just (Refused closed)
+        fmap (fst . readState) read' `shouldBe` Right ["in"]
+        drop 2 . map (\(_, _, s) -> s) . readShown <$> read'
+            `shouldBe` Right [Counted, NotValid (RulesRefused closed)]
 
     it "changes the rules by a vote, from that point on" $ do
         Cast{..} <- generate cast

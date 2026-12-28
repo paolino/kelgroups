@@ -54,8 +54,18 @@ data AppRules s = AppRules
     { appStart :: s
     , appChange :: Happening -> s -> s
     , appJudge
-        :: Threshold -> GroupView -> Text -> Value -> s -> Either AppRefusal s
-    -- ^ The view has the signer present
+        :: Integer
+        -> Threshold
+        -> GroupView
+        -> Text
+        -> Value
+        -> s
+        -> Either AppRefusal s
+    {- ^ The data of an action: first the time it was signed at, in
+    seconds, the one the group was run forward to, so the same when it is
+    submitted and whenever the history is read again. The view has the
+    signer present
+    -}
     }
 
 -- | An application that keeps nothing and accepts any data.
@@ -64,5 +74,5 @@ noApp =
     AppRules
         { appStart = ()
         , appChange = \_ s -> s
-        , appJudge = \_ _ _ _ s -> Right s
+        , appJudge = \_ _ _ _ _ s -> Right s
         }

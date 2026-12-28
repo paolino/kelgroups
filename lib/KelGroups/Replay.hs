@@ -68,13 +68,13 @@ applyStep
     :: AppRules s -> Move -> Stepped -> s -> Either AppRefusal s
 applyStep
     rules
-    Move{mover, moved}
+    Move{mover, moveTime, moved}
     Stepped{passed, stepView, stepThreshold, caused}
     s0 = do
         let s1 = told rules passed s0
         s2 <- case moved of
             App d ->
-                appJudge rules stepThreshold stepView mover d s1
+                appJudge rules moveTime stepThreshold stepView mover d s1
             _ -> pure s1
         pure (told rules caused s2)
 

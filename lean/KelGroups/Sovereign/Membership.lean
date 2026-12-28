@@ -495,7 +495,7 @@ def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) :
       g.place != ⟨some to, key⟩
 
 /-- The application's judge of its own data, given the group's chain and the
-    action. -/
+    action, and with the action the time it was signed at. -/
 abbrev Judge := List Action → Action → Bool
 
 /-- Ask the application about its own data, and about nothing else. -/

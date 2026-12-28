@@ -959,7 +959,7 @@ recording =
     AppRules
         { appStart = []
         , appChange = \h s -> s <> [Left (change h)]
-        , appJudge = \_ view who d s ->
+        , appJudge = \_ _ view who d s ->
             if d == "13" || not (View.isAdmin who view || who == bob)
                 then Left (AppRefusal "unlucky" "thirteen")
                 else Right (s <> [Right who])

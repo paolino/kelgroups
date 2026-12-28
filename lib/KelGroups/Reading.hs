@@ -436,7 +436,13 @@ readChain program me kels known chain = do
             digest = actionDigest a
         rules <- rulesOf digest (stepRules stepped)
         let s1 = told rules (passed stepped) s
-            judged = appJudge rules (stepThreshold stepped) (stepView stepped) (mover m)
+            judged =
+                appJudge
+                    rules
+                    (moveTime m)
+                    (stepThreshold stepped)
+                    (stepView stepped)
+                    (mover m)
         (s2, given, sign) <- case (chainLocked chain, content (locking a)) of
             (Nothing, _) -> case applied m of
                 Nothing -> pure (s1, Nothing, Plain)
@@ -490,7 +496,7 @@ nothingInClear =
     AppRules
         { appStart = ()
         , appChange = \_ _ -> ()
-        , appJudge = \_ _ _ _ _ ->
+        , appJudge = \_ _ _ _ _ _ ->
             Left
                 ( AppRefusal
                     "inClear"
@@ -582,6 +588,7 @@ write program me kels chain Reading{..} Fresh{..} m given = do
             either (Left . Refused) (const (Right ())) $
                 appJudge
                     rules
+                    (moveTime m)
                     (stepThreshold stepped)
                     (stepView stepped)
                     (mover m)
