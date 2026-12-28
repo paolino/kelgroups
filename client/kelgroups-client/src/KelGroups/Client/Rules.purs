@@ -105,6 +105,9 @@ data Payload
   | Add Prefix
   | Propose Mutation
   | Approve Digest
+  -- | Take back the open proposal with this id: its proposer's alone to
+  -- | sign.
+  | Withdraw Digest
   | Leave
   | Present
   | App Json
@@ -121,6 +124,7 @@ instance showPayload :: Show Payload where
     Add x -> "Add " <> x
     Propose m -> "Propose (" <> show m <> ")"
     Approve i -> "Approve " <> i
+    Withdraw i -> "Withdraw " <> i
     Leave -> "Leave"
     Present -> "Present"
     App _ -> "App"
@@ -438,6 +442,7 @@ direct m s = case m.payload of
     { proposals = Array.snoc s.proposals
         { id: m.id, proposer: m.signer, mutation, approvals: [], due: Nothing }
     }
+  Withdraw i -> s { proposals = Array.filter (\p -> p.id /= i) s.proposals }
   Approve i -> s
     { proposals = map
         ( \p ->
@@ -527,6 +532,10 @@ membershipOk skew ours s m = case m.payload of
       Configure c -> unless (configValid skew c) $ Left "invalidConfig"
       _ -> pure unit
     validAt s q
+  -- open, and the signer's own: approvals already given do not matter
+  Withdraw i -> case Array.find (\p -> p.id == i) s.proposals of
+    Nothing -> Left "noSuchProposal"
+    Just p -> unless (m.signer == p.proposer) $ Left "notProposer"
   Approve i -> do
     let found = Array.find (\p -> p.id == i) s.proposals
     when (isNothing found) $ Left "noSuchProposal"

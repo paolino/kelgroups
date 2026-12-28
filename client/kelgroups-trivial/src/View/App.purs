@@ -149,6 +149,7 @@ payload = case _ of
   Add x -> "add " <> x
   Propose m -> "propose " <> mutation m
   Approve i -> "approve " <> i
+  Withdraw i -> "take back " <> i
   Leave -> "leave"
   Present -> "present"
   App _ -> "app"

@@ -28,7 +28,7 @@ import KelGroups.Client.Address (address, addressText)
 import KelGroups.Client.Api (askServerKey, httpTransport, systemClock)
 import KelGroups.Client.Copy (downloadCopy, readCopy, startCopy)
 import KelGroups.Client.Reader (fetchHttp, newReader, newReaderOver)
-import KelGroups.Client.Group (GroupView, Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
+import KelGroups.Client.Group (GroupView, Mutation(..), Payload(..), Roster(..), Signer, Word(..), replayGroup, signAction, viewRecord)
 import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, encodeSignedEvent, kelSn, kelTip, validateKel)
 import KelGroups.Client.Said (Answer(..), holds)
 import KelGroups.Client.ServerKey (serverKey, serverKeyText)
@@ -591,6 +591,36 @@ checks base =
             , Tuple "the word is taken" (map isAdmitted said === Right true)
             , Tuple "served" (waitsOf served === Nothing)
             , Tuple "and here" (map addressText (viewRecord served).state.place === Just here)
+            ]
+      ]
+  , check "take-back/e2e"
+      "the proposer alone takes a proposal back, and the server and the client read it the same"
+      [ effectful "proposed, refused to another, taken back, read" do
+          t <- serverTeam base
+          ha <- asReader base t.a t.world
+          hb <- asReader base t.b t.world
+          sa <- signer t.a t.world
+          sb <- signer t.b t.world
+          v0 <- sync ha t.world.group Nothing >>= viewOf
+          asked <- act systemClock ha sa v0 (Propose (Grant t.b)) >>= case _ of
+            Right (Admitted a) -> pure a.head
+            _ -> fail "the proposal was not admitted"
+          v1 <- sync ha t.world.group (Just v0) >>= viewOf
+          vb <- sync hb t.world.group Nothing >>= viewOf
+          now <- liftEffect systemClock
+          other <- case signAction sb now vb (Withdraw asked) of
+            Right se -> postTo base "/actions" se
+            Left _ -> fail "not signed"
+          taken <- act systemClock ha sa v1 (Withdraw asked)
+          v2 <- sync ha t.world.group (Just v1) >>= viewOf
+          anew <- sync hb t.world.group Nothing
+          let openIn v = Array.length (viewRecord v).state.proposals
+          pure
+            [ Tuple "open" (openIn v1 === 1)
+            , Tuple "refused to another" (says "notProposer" other === true)
+            , Tuple "taken back" (map isAdmitted taken === Right true)
+            , Tuple "gone" (openIn v2 === 0)
+            , Tuple "the same read from the start" (bothViews (Right v2) anew)
             ]
       ]
   , check "said/e2e"
