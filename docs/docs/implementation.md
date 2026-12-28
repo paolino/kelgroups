@@ -468,10 +468,12 @@ view in which the signer is present. `noApp` accepts everything.
 
 The first argument of `appJudge` is the time the action was signed at, in seconds: the one the
 group is run forward to. It is in the history, so the answer is the same when the action is
-submitted and whenever the history is read again. It is the signer's time, within what the server
-accepts: not before the group's last action, not after the server's clock, and at most 300 seconds
-behind it. So when nothing has been recorded since an instant, somebody who signs up to 300 seconds
-after it can date the action before it.
+submitted and whenever the history is read again.
+
+It is the signer's time. The server takes a whole second `t` when it is not before the previous
+action's time, not before `now - 300` and not after `now`, its own clock. So an application that
+takes an action only when `t < D` can still be given one until the server's clock reads `D + 299`,
+and only if the action before it is also dated before `D`.
 
 ### Group index
 
