@@ -42,6 +42,7 @@ def encPayload : Payload → Nat
   | .add x => encList [1, x]
   | .propose m => encList [2, encMutation m]
   | .approve i => encList [3, i]
+  | .withdraw i => encList [8, i]
   | .leave => encList [4]
   | .present => encList [5]
   | .app d => encList [6, d]
