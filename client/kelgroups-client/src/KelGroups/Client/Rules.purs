@@ -560,8 +560,8 @@ membershipOk skew ours s m = case m.payload of
 
 -- | Lean `groupOk` as a replay checks it, in the server's order: a
 -- | genesis is signed by the founder whose identifier the group has; the
--- | time does not go back, the signer is a member once what was due has
--- | happened (or the move is a genesis), and `membershipOk` holds with the
+-- | signer is a member once what was due has happened (or the move is a
+-- | genesis), the time does not go back, and `membershipOk` holds with the
 -- | signer present. `home` is the group each identity was made for, none
 -- | when its KEL is not among the validated ones. Gives the group after
 -- | the step, or the server's refusal class.
@@ -574,13 +574,14 @@ admit
   -> Either String State
 admit skew home group s m = do
   when (genesis && home m.signer /= Just group) $ Left "notAFounder"
-  unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
   -- a coming leaves time where it was
   let
     settled = case m.payload of
       Come _ _ -> s
       _ -> advance m.time s
+  -- membership comes before the time: the first refusal is the server's
   unless (genesis || Array.elem m.signer (members settled)) $ Left "notAMember"
+  unless (s.lastTime <= m.time) $ Left "timeBeforeLast"
   membershipOk skew ours (see m.signer m.time settled) m
   pure (step skew s m)
   where

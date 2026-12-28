@@ -16,7 +16,10 @@ import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Effect.Aff (Aff)
+import Effect.Aff (Aff, throwError)
+import Effect.Class (liftEffect)
+import Effect.Exception (error)
+import KelGroups.Client.Exact (parseExact)
 import KelGroups.Client.Group
   ( GroupView
   , viewRecord
@@ -25,10 +28,10 @@ import KelGroups.Client.Group
   , replayGroup
   , signAction
   )
-import KelGroups.Client.Kel (SyncRefusal(..), kelTip, validateKel)
-import Keri.Event (Event(..))
+import KelGroups.Client.Kel (SyncRefusal(..), decodeSignedEvent, kelTip, validateKel)
+import Keri.Event (Event(..), eventDigest, eventPrefix)
 import Keri.Kel (SignedEvent)
-import Test.Check (check, property)
+import Test.Check (check, effectful, property)
 import Test.Fixtures
   ( configJ
   , digestOf
@@ -44,6 +47,7 @@ import Test.Fixtures
 import Keri.Crypto.Digest (computeSaid)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen, chooseInt, elements, shuffle, vectorOf)
+import Test.Vectors (refusals)
 import Test.World
   ( Intent(..)
   , Team
@@ -68,6 +72,31 @@ replay
 replay w ks h = do
   vs <- traverse (\(Tuple p es) -> Tuple p <$> validateKel es) ks
   replayGroup w.group h (Map.fromFoldable vs)
+
+-- | An event from its wire form.
+wire :: String -> Aff SignedEvent
+wire text = case parseExact text >>= decodeSignedEvent of
+  Right se -> pure se
+  Left r -> throwError (error ("vector not decoded: " <> r))
+
+-- | The refusal of the group's replay with this action at its head.
+refusedAs
+  :: String
+  -> Array SignedEvent
+  -> { label :: String, refused :: String, action :: String }
+  -> Aff (Tuple String Result)
+refusedAs g history c = do
+  action <- wire c.action
+  let
+    by p = Array.filter (\se -> prefixOf se == p) (history <> [ action ])
+    ks = map (\p -> Tuple p (by p)) (Array.nub (map prefixOf history))
+    digest = eventDigest action.event
+    replayed = do
+      vs <- traverse (\(Tuple p es) -> Tuple p <$> validateKel es) ks
+      replayGroup g digest (Map.fromFoldable vs)
+  pure (Tuple c.label (replayed # refusedWith (RuleViolation { digest, class: c.refused })))
+  where
+  prefixOf se = eventPrefix se.event
 
 -- | Head, chain, members and admins.
 type Seen =
@@ -295,6 +324,13 @@ checks =
             , Tuple "member whose tip is not the head" (signedFollowed t.world t.b (App (fromString "b")) (IApp (fromString "b")))
             , Tuple "admin after a rotation" (signedFollowed rotated t.a (App (fromString "r")) (IApp (fromString "r")))
             ]
+      ]
+  , check "refusal-order/unit"
+      "on the same signed bytes the browser gives the server's first refusal"
+      [ effectful "a signer who has left and a time before the last one" do
+          v <- liftEffect refusals
+          events <- traverse wire v.events
+          traverse (refusedAs v.group events) v.cases
       ]
   , check "INV-61-ONE-GROUP/unit"
       "only an identity made for a group is added to it, and only a founder's founds one"

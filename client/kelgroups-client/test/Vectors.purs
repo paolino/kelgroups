@@ -7,6 +7,8 @@ module Test.Vectors
   , keyChecks
   , mlKem
   , copies
+  , Refusals
+  , refusals
   , base64Url
   ) where
 
@@ -31,6 +33,15 @@ type CopyCase =
 -- | A published key that is one or is not.
 type KeyCheck = { ek :: Uint8Array, valid :: Boolean }
 
+-- | A signed history of a group, and actions on its head that are refused,
+-- | each for one reason first. Events are in their wire form.
+type Refusals =
+  { group :: String
+  , events :: Array String
+  , cases :: Array { label :: String, refused :: String, action :: String }
+  }
+
+foreign import refusalsImpl :: Effect Refusals
 foreign import keyChecksImpl :: Effect (Array KeyCheck)
 foreign import mlKemImpl :: Effect (Array MlKemCase)
 foreign import copiesImpl :: Effect (Array CopyCase)
@@ -44,3 +55,6 @@ mlKem = mlKemImpl
 
 copies :: Effect (Array CopyCase)
 copies = copiesImpl
+
+refusals :: Effect Refusals
+refusals = refusalsImpl
