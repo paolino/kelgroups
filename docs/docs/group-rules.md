@@ -18,6 +18,7 @@ left takes nothing more from its members.
 | An admin | take the group to another server | propose its address, then other admins approve | the group is already there; see [Moving a group](moving-a-group.md) |
 | An admin, among three or more | remove a fellow admin who does not agree | propose it, then the others approve; the one concerned has no say | their approval is recorded and not counted |
 | A member whose admins are all silent | get an admin again | propose electing a present member, then members approve | an admin is present, so there is no election |
+| Whoever made a proposal | end it before it takes effect, also when others have approved it | [take it back](#taking-a-proposal-back) | somebody else made it, or it is not open any more |
 | An admin who was away | be counted before a decision is made without you | sign before its deadline; it is cancelled if that costs it its majority | after the deadline it has happened |
 | Any member | leave | sign a leave | you are the last admin and others remain, or a move of the group has come due |
 
@@ -148,11 +149,30 @@ stateDiagram-v2
     Waiting --> Done : majority of all admins
     Open --> Dropped : proposer loses standing
     Waiting --> Dropped : proposer loses standing
+    state "Taken back" as TakenBack
+    Open --> TakenBack : proposer takes it back
+    Waiting --> TakenBack : proposer takes it back
     Done --> [*]
     Dropped --> [*]
+    TakenBack --> [*]
 ```
 
-A proposal is open, waiting on a deadline, done or dropped.
+A proposal is open, waiting on a deadline, done, dropped or taken back.
+
+### Taking a proposal back
+
+Whoever made a proposal can take it back while it is open or waiting. Nobody
+else can, admin or not, and approvals already given do not matter. It holds for
+every kind of proposal, elections and moves included.
+
+The proposal ends there and nothing else changes. Taking it back is an action
+like any other, so its signer is present again and every other proposal is
+judged again. The same change proposed again is another proposal with no
+approvals, and an approval of the one taken back is refused. The action stays in
+the group's history, signed by whoever took it back.
+
+A waiting decision whose deadline has passed has happened, also when no action
+has recorded it yet: it is not there to take back.
 
 A move that is done closes the group on the server it leaves. From the moment a
 waiting move comes due that server takes only a sign of presence, which records

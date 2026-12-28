@@ -27,8 +27,8 @@ server sees who is a member and who signed when, not what was written
   ([who reads what](https://paolino.github.io/kelgroups/security-design/#who-reads-what))
 - **Group actions** — `POST /actions` admits a signed interaction carrying
   one group anchor with the time it was signed: genesis, add, propose,
-  approve, leave, sign of presence, application data, or an admin's word that
-  the group comes to this server
+  approve, take back, leave, sign of presence, application data, or an admin's
+  word that the group comes to this server
 - **Voted changes** — removing a member, the admin role, the settings, the
   server's key and moving the group are
   decided by majority; a majority of those present decides after a wait. Among
