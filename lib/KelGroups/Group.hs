@@ -35,6 +35,7 @@ is one of
 > {"t": "add", "member": <prefix>}
 > {"t": "propose", "mutation": <mutation>}
 > {"t": "approve", "proposal": <digest>}
+> {"t": "withdraw", "proposal": <digest>}
 > {"t": "leave"}
 > {"t": "present"}
 > {"t": "app", "data": <any>}
@@ -296,6 +297,10 @@ data Payload
       Propose Mutation
     | -- | Approve the open proposal with this id
       Approve Text
+    | {- | Take back the open proposal with this id: its proposer's alone to
+      sign
+      -}
+      Withdraw Text
     | -- | The signer leaves the group
       Leave
     | -- | A sign of presence, nothing else
@@ -521,6 +526,9 @@ parsePayload = withObject "payload" $ \o -> do
         "approve" -> do
             exactKeys "approve payload" ["t", "proposal"] o
             Approve <$> o .: "proposal"
+        "withdraw" -> do
+            exactKeys "withdraw payload" ["t", "proposal"] o
+            Withdraw <$> o .: "proposal"
         "leave" -> Leave <$ exactKeys "leave payload" ["t"] o
         "present" -> Present <$ exactKeys "present payload" ["t"] o
         "app" -> do
@@ -597,6 +605,7 @@ encodePayload = \case
     Add x -> tagged "add" ["member" .= x]
     Propose m -> tagged "propose" ["mutation" .= mutation' m]
     Approve i -> tagged "approve" ["proposal" .= i]
+    Withdraw i -> tagged "withdraw" ["proposal" .= i]
     Leave -> tagged "leave" []
     Present -> tagged "present" []
     App d -> tagged "app" ["data" .= d]
@@ -1123,6 +1132,8 @@ direct Move{moveId, mover, moveTime, moved} g = case moved of
                 | q <- proposals g
                 ]
             }
+    Withdraw i ->
+        g{proposals = filter ((/= i) . proposalId) (proposals g)}
     Present -> g
     App _ -> g
     Come{} -> g
@@ -1299,6 +1310,12 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
             else byAdmin
         when (mover == proposer q && voters /= [mover]) $
             Left OwnProposal
+    -- open, and the signer's own: approvals already given do not matter
+    Withdraw i -> do
+        q <-
+            maybe (Left NoSuchProposal) Right $
+                find ((== i) . proposalId) (proposals g)
+        unless (mover == proposer q) $ Left NotProposer
     Leave ->
         unless (guardOk (groupRoster (direct m g))) $
             Left LastAdmin
@@ -1475,6 +1492,8 @@ data GroupRefusal
       AlreadyApproved
     | -- | A proposer approving while other voters are present
       OwnProposal
+    | -- | Taking back a proposal somebody else made
+      NotProposer
     | -- | An election while an admin is present
       AdminPresent
     | -- | An election of a silent member
