@@ -458,13 +458,22 @@ key it had, until its admins accept the new one by a vote.
 data AppRules s = AppRules
     { appStart :: s
     , appChange :: Happening -> s -> s
-    , appJudge :: Threshold -> GroupView -> Text -> Value -> s -> Either AppRefusal s
+    , appJudge :: Integer -> Threshold -> GroupView -> Text -> Value -> s -> Either AppRefusal s
     }
 ```
 
 `appChange` is told every change to the members in order, with the group before and after and
 the vote threshold then in force; it cannot refuse one. `appJudge` judges the signer's data on a
 view in which the signer is present. `noApp` accepts everything.
+
+The first argument of `appJudge` is the time the action was signed at, in seconds: the one the
+group is run forward to. It is in the history, so the answer is the same when the action is
+submitted and whenever the history is read again.
+
+It is the signer's time. The server takes a whole second `t` when it is not before the previous
+action's time, not before `now - 300` and not after `now`, its own clock. So an application that
+takes an action only when `t < D` can still be given one until the server's clock reads `D + 299`,
+and only if the action before it is also dated before `D`.
 
 ### Group index
 

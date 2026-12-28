@@ -90,7 +90,7 @@ rules =
     AppRules
         { appStart = []
         , appChange = \h s -> s <> [described (change h)]
-        , appJudge = \_ _ who d s ->
+        , appJudge = \_ _ _ who d s ->
             if d == String "no"
                 then Left (AppRefusal "unwelcome" "no is no")
                 else Right (s <> ["data from " <> who])
@@ -256,10 +256,50 @@ spec = describe "server rules" $ do
             _ <- founded b cast
             let strict =
                     rules
-                        { appJudge = \_ _ _ _ _ ->
+                        { appJudge = \_ _ _ _ _ _ ->
                             Left (AppRefusal "never" "never")
                         }
             opened strict b >>= (`shouldFailWith` "never")
+
+    it
+        "tells the application the time the action was signed at, the same \
+        \at submission and when the history is read again"
+        $ withBench
+        $ \b cast -> do
+            (gid, hd, cast') <- founded b cast
+            let closes = 1100
+                -- data is taken up to an instant
+                dated =
+                    rules
+                        { appJudge = \t th view who d s ->
+                            if t > closes
+                                then Left (AppRefusal "closed" "too late")
+                                else appJudge rules t th view who d s
+                        }
+                order t at chain =
+                    signing t (Just (gid, at)) (App "order") chain
+                submit kels = admitAction kels
+                stateOf kels = fmap snd <$> lookupApplication kels gid
+            live <- openTestKels dated (readIORef (bClock b)) (bPath b)
+            -- the server's clock is past the instant for both
+            writeIORef (bClock b) 1200
+            refused <- submit live (fst (order (closes + 1) hd (alice cast')))
+            either Just (const Nothing) refused
+                `shouldBe` Just
+                    (ApplicationRefused (AppRefusal "closed" "too late"))
+            let (onTime, a') = order closes hd (alice cast')
+            taken <- submit live onTime >>= either (fail . show) pure
+            said <- stateOf live
+            closeMemberKels live
+            again <- openTestKels dated (pure 1000000) (bPath b)
+            stateOf again >>= (`shouldBe` said)
+            closeMemberKels again
+            -- the late one, taken by a server that asks no time
+            lenient <- openTestKels rules (readIORef (bClock b)) (bPath b)
+            let (late, _) = order (closes + 1) (admittedHead taken) a'
+            _ <- submit lenient late >>= either (fail . show) pure
+            closeMemberKels lenient
+            opened dated b >>= (`shouldFailWith` "closed")
 
     it "refuses to open on actions recorded without a time" $
         withBench $ \b cast -> do
