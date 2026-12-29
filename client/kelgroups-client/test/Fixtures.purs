@@ -10,6 +10,7 @@
 module Test.Fixtures
   ( Keys
   , Ident
+  , genPair
   , genKeys
   , genKeysN
   , pubKey

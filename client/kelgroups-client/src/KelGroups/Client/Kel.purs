@@ -58,6 +58,7 @@ module KelGroups.Client.Kel
   , eventText
   , interaction
   , canonical
+  , ownedKey
   , signaturesMeet
   , newerKindReason
   ) where
@@ -84,6 +85,7 @@ import Data.String.CodeUnits (toCharArray)
 import Data.Traversable (sequence, traverse)
 import Data.Tuple (Tuple(..))
 import FFI.Blake3 as Blake3
+import FFI.KeyBytes as KeyBytes
 import FFI.TextEncoder (byteLength, encodeUtf8)
 import FFI.TweetNaCl as NaCl
 import Foreign.Object (Object)
@@ -585,8 +587,8 @@ saidOk e = computeSaid (eventText (placeholder e)) == eventDigest e
     Receipt d -> Receipt d { digest = saidPlaceholder }
 
 -- | Every signature is a canonical Ed25519 signature at a distinct
--- | index of a canonical Ed25519 key and verifies over the message, and
--- | there are at least `threshold` of them.
+-- | index of an Ed25519 key that only its owner signs for and verifies over
+-- | the message, and there are at least `threshold` of them.
 signaturesMeet
   :: Array String -> Int -> String -> Array { index :: Int, signature :: String } -> Boolean
 signaturesMeet keys threshold msg sigs =
@@ -597,7 +599,7 @@ signaturesMeet keys threshold msg sigs =
   bytes = encodeUtf8 msg
   valid { index, signature } = case Array.index keys index of
     Nothing -> false
-    Just key -> case canonical Ed25519PubKey key, canonical Ed25519Sig signature of
+    Just key -> case ownedKey key, theOneSignature signature of
       Just k, Just s -> NaCl.verify bytes s k
       _, _ -> false
 
@@ -617,6 +619,41 @@ signaturesHold keys threshold msg sigs =
     Just key ->
       ofNewerKind key
         || signaturesMeet [ key ] 1 msg [ { index: 0, signature } ]
+
+-- | The raw bytes of an Ed25519 key, when nobody signs for it without its
+-- | secret. For the eight points of small order anybody can. A point written
+-- | in another way than its own, with a number not below the field's, is
+-- | refused too. As `ownedKey` of the server.
+ownedKey :: String -> Maybe Uint8Array
+ownedKey t = do
+  raw <- canonical Ed25519PubKey t
+  let y = numberOf (KeyBytes.toArray raw)
+  if y < field && not (Array.elem y small) then Just raw else Nothing
+  where
+  -- The first digit has the side of the point besides: the points of small
+  -- order are there with both
+  numberOf bytes = case Array.uncons (Array.reverse bytes) of
+    Just { head, tail } -> Array.cons (head `mod` 128) tail
+    Nothing -> []
+  field = [ 127 ] <> Array.replicate 30 255 <> [ 237 ]
+  small =
+    [ Array.replicate 32 0
+    , Array.replicate 31 0 <> [ 1 ]
+    , [ 127 ] <> Array.replicate 30 255 <> [ 236 ]
+    , [ 122, 3, 172, 146, 119, 253, 199, 78, 198, 204, 57, 44, 250, 83, 32, 42, 15, 103, 16, 13, 118, 11, 60, 186, 79, 216, 77, 61, 112, 106, 23, 199 ]
+    , [ 5, 252, 83, 109, 136, 2, 56, 177, 57, 51, 198, 211, 5, 172, 223, 213, 240, 152, 239, 242, 137, 244, 195, 69, 176, 39, 178, 194, 143, 149, 232, 38 ]
+    ]
+
+-- | The raw bytes of an Ed25519 signature. Its second half is a number below
+-- | the order of the group: with the order added it would verify as well, and
+-- | anybody could make a second signature from the first.
+theOneSignature :: String -> Maybe Uint8Array
+theOneSignature t = do
+  raw <- canonical Ed25519Sig t
+  if Array.reverse (Array.drop 32 (KeyBytes.toArray raw)) < order then Just raw else Nothing
+  where
+  order = [ 16 ] <> Array.replicate 15 0
+    <> [ 20, 222, 249, 222, 162, 247, 156, 214, 88, 18, 99, 26, 92, 245, 211, 237 ]
 
 -- | The raw bytes of a primitive of this code in canonical CESR.
 canonical :: DerivationCode -> String -> Maybe Uint8Array
