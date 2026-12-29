@@ -124,6 +124,7 @@ module KelGroups.Group
     , Admitted (..)
     , GroupRefusal (..)
     , admit
+    , asksForRules
     , retried
     , movedAway
     , whereItWent
@@ -1514,6 +1515,8 @@ data GroupRefusal
       KeyOfAnotherServer
     | -- | An older version of the application's rules
       OlderRules
+    | -- | A version of the application's rules that is not here
+      RulesNotHere Natural
     | -- | Something locked, or a key, in a group that has no key
       NotLocked
     | {- | Something for the application that everybody can read, in a
@@ -1591,6 +1594,27 @@ admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits, hostedL
             , admittedMove = moveOf a
             , admittedStep = stepped
             }
+
+{- | The version of the application's rules that an action asks for: by founding
+the group with it, by proposing it, or by approving who did (Lean
+@Versions.offers@). In force where nobody has it, it would leave the group
+unreadable for good, so a server does not take it and no program signs it.
+-}
+asksForRules :: Group -> Payload -> Maybe Natural
+asksForRules g = \case
+    Genesis c _ -> Just (rulesVersion c)
+    Propose m -> wanted m
+    Approve i ->
+        listToMaybe
+            ( mapMaybe
+                (wanted . mutation)
+                (filter ((== i) . proposalId) (proposals g))
+            )
+    _ -> Nothing
+  where
+    wanted = \case
+        Configure c -> Just (rulesVersion c)
+        _ -> Nothing
 
 {- | Lean @groupOk@: the group conditions of admission for a move, and
 the step it then takes. At the server's clock the time must be

@@ -40,6 +40,7 @@ import KelGroups.Group
     ( Admission (..)
     , Config (..)
     , GroupRefusal (..)
+    , Mutation (..)
     , Payload (..)
     , ThresholdRule (..)
     , actionAnchor
@@ -54,6 +55,7 @@ import KelGroups.Kel.Store
     , lookupApplication
     , lookupMemberKel
     , submitMemberEvent
+    , withRules
     )
 import KelGroups.Replay
     ( ReplayError (..)
@@ -207,6 +209,34 @@ spec = describe "server rules" $ do
             after <- stored
             after `shouldBe` before
             refusal b (at 1700) >>= (`shouldBe` Nothing)
+
+    it
+        "takes nothing that asks for rules the server has not, storing nothing"
+        $ withBench
+        $ \b0 cast -> do
+            let b = b0{bKels = withRules (<= 2) (bKels b0)}
+                newer n = Propose (Configure config{rulesVersion = n})
+            (gid, hd, cast') <- founded b cast
+            before <- withConnection (bPath b) dumpTables
+            let asks n = fst $ signing 1000 (Just (gid, hd)) (newer n) (alice cast')
+                kept = filter ((/= "last_answer") . fst)
+            refusal b (asks 3) >>= (`shouldBe` Just (RulesNotHere 3))
+            after <- withConnection (bPath b) dumpTables
+            kept after `shouldBe` kept before
+            -- a server that had them took the question: this one takes no yes to it
+            let (asked, a) = signing 1000 (Just (gid, hd)) (newer 3) (alice cast')
+                asked' = eventDigest (event asked)
+            _ <- admitOk b0 asked
+            refusal b (fst $ signing 1000 (Just (gid, asked')) (Approve asked') a)
+                >>= (`shouldBe` Just (RulesNotHere 3))
+            -- and goes on beside it, also to the rules it has
+            let (known, a') = signing 1000 (Just (gid, asked')) (newer 2) a
+                known' = eventDigest (event known)
+            _ <- admitOk b known
+            refusal
+                b
+                (fst $ signing 1000 (Just (gid, known')) (Approve known') a')
+                >>= (`shouldBe` Nothing)
 
     it "answers an application refusal with its class, storing nothing" $
         withBench $ \b cast -> do

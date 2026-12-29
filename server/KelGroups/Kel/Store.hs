@@ -51,6 +51,7 @@ module KelGroups.Kel.Store
     , Waiting (..)
     , publicWaiting
     , closeMemberKels
+    , withRules
     , submitMemberEvent
     , lookupMemberKel
     , admitAction
@@ -81,6 +82,7 @@ import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Either (partitionEithers)
+import Data.Foldable (for_)
 import Data.Function (on)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (groupBy, sortOn)
@@ -120,15 +122,18 @@ import KelGroups.Group
     , GroupIndex
     , GroupRefusal (..)
     , Hosted (..)
+    , Move (..)
     , Payload (..)
     , Roster (..)
     , actionDigest
     , admit
     , advance
+    , asksForRules
     , chainActions
     , chainGroup
     , chainPeople
     , decodeAction
+    , emptyGroup
     , groupIndex
     , head
     , movedAway
@@ -172,6 +177,7 @@ import Keri.Event
     )
 import Keri.Event.Serialize (serializeEvent)
 import Keri.Kel (SignedEvent (..))
+import Numeric.Natural (Natural)
 import Prelude hiding (head)
 
 {- | The hosted member KELs, the group chains derived from them and the
@@ -183,6 +189,8 @@ data MemberKels s = MemberKels
     -- ^ Serializes submissions and admissions: decide, insert, publish
     , mksWaiting :: Waiting
     , mksRules :: AppRules s
+    , mksHas :: Natural -> Bool
+    -- ^ The versions of the application's rules that are here
     , mksClock :: IO Integer
     -- ^ The current time in seconds
     , mksSigner :: ServerSigner
@@ -358,11 +366,20 @@ openMemberKelsWith firstKey waiting rules clock path =
                 , mksLock = lock
                 , mksWaiting = waiting
                 , mksRules = rules
+                , mksHas = const True
                 , mksClock = clock
                 , mksSigner = signer
                 , mksSaidAt = said
                 , mksState = var
                 }
+
+{- | The same, for an application that has these versions of its rules and no
+other. An action that asks for one it has not is refused, as 'RulesNotHere': a
+group brought to rules that nobody has could not be read any more, nor brought
+back. What a file or a copy holds already is not judged by it.
+-}
+withRules :: (Natural -> Bool) -> MemberKels s -> MemberKels s
+withRules has kels = kels{mksHas = has}
 
 -- | The server's key as the file holds it, or a first one, kept there.
 keptSigner :: Connection -> IO ServerSigner -> IO ServerSigner
@@ -600,7 +617,7 @@ deliverAction
     -> SignedEvent
     -> IO (Either GroupRefusal Admission, Maybe Said)
 deliverAction
-    kels@MemberKels{mksLock, mksRules, mksClock, mksState}
+    kels@MemberKels{mksLock, mksRules, mksHas, mksClock, mksState}
     se =
         withMVar mksLock $ \() -> do
             (hosted, apps) <- readTVarIO mksState
@@ -655,7 +672,10 @@ deliverAction
                 } <-
                 admit (ownKey kels) now hosted se
             let g = admittedGroup admission
-                before =
+                standing = maybe emptyGroup chainGroup (Map.lookup g (hostedChains hosted))
+            for_ (asksForRules standing (moved admittedMove)) $ \asked ->
+                unless (mksHas asked) $ Left (RulesNotHere asked)
+            let before =
                     Map.findWithDefault (appStart mksRules) g apps
             after <-
                 first ApplicationRefused $

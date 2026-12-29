@@ -59,7 +59,7 @@ module KelGroups.Reading
     , Unwritten (..)
     ) where
 
-import Control.Monad (foldM, guard)
+import Control.Monad (foldM, guard, when)
 import Data.Aeson
     ( Value
     , decodeStrict
@@ -79,7 +79,7 @@ import Data.ByteArray.Encoding
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as LB
-import Data.Foldable (find)
+import Data.Foldable (find, for_)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -106,6 +106,7 @@ import KelGroups.Group
     , Stepped (..)
     , actionDigest
     , advance
+    , asksForRules
     , chainActions
     , chainId
     , chainLocked
@@ -537,6 +538,10 @@ data Unwritten
     = Unread Stopped
     | -- | The application would refuse it: it would count for nothing
       Refused AppRefusal
+    | {- | It asks for a version of the rules that this program has not: in
+      force, the group could not be read with it any more
+      -}
+      AsksForRules Natural
     | {- | Of a member the history is missing, or with the key of somebody new
       nothing can be locked
       -}
@@ -581,6 +586,8 @@ write program me kels chain Reading{..} Fresh{..} m given = do
             (Left (Unread (TooOld (stepRules stepped) (head chain))))
             Right
             (version program (stepRules stepped))
+    for_ (asksForRules readGroup (moved m)) $ \asked ->
+        when (isNothing (version program asked)) $ Left (AsksForRules asked)
     let s1 = told rules (passed stepped) readState
     case given of
         Nothing -> pure ()

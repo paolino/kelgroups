@@ -406,6 +406,7 @@ groupRefusalStatus = \case
     AlreadySaid -> status409
     KeyOfAnotherServer -> status409
     OlderRules -> status409
+    RulesNotHere _ -> status409
     NotLocked -> status422
     InClear -> status422
     KeyNeeded -> status409
@@ -451,6 +452,7 @@ groupRefusalName = \case
     AlreadySaid -> "alreadySaid"
     KeyOfAnotherServer -> "keyOfAnotherServer"
     OlderRules -> "olderRules"
+    RulesNotHere _ -> "rulesNotHere"
     NotLocked -> "notLocked"
     InClear -> "inClear"
     KeyNeeded -> "keyNeeded"
@@ -466,6 +468,7 @@ groupRefusalDetail = \case
     MovedAway a -> addressText a
     WaitingFor a -> addressText a
     KelRefused r -> kelRefusalDetail r
+    RulesNotHere v -> T.pack (show v)
     other -> T.pack (show other)
 
 -- | HTTP status of a refusal (data model D4).

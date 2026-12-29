@@ -99,7 +99,9 @@ history and counts for nothing. Every member's program finds this by itself, and
 
 **The application's rules have a version.** It is one of the group's settings, so a change of rules is voted like
 the others and holds from a precise action on. It never goes back. A program that has not
-that version yet stops and says so, instead of showing accounts that others do not have.
+that version yet stops and says so, instead of showing accounts that others do not have. So a version that nobody
+has would close a group for good: a server takes no action that asks for a version it has not, and no program
+signs one that asks for a version it has not (`withRules`, `asksForRules`).
 
 ## What is not claimed
 
@@ -142,6 +144,7 @@ Data for the application is never in the payload of such a group: an action that
 | the copies are not one for each reader, for the key they sign with | 409 | `keyNotForThem` |
 | the copies are made by a recipe this server does not know | 422 | `unknownRecipe` |
 | an older version of the application's rules is proposed | 409 | `olderRules` |
+| a version of the application's rules that the server has not is asked for, by founding the group with it, proposing it or approving it; the detail is the version | 409 | `rulesNotHere` |
 
 On replay, which cannot know when a member replaced their key, a copy may be for any key that was theirs.
 

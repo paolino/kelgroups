@@ -291,6 +291,10 @@ says :: Text -> Text -> World -> World
 says who word w =
     ok (signs who Present (ok (writes who Present (Just word) w)) w)
 
+-- | What somebody signs whose program has later rules than 'wordsSaid'.
+ahead :: Text -> Payload -> World -> World
+ahead who pl w = ok (signs who pl noLocking w)
+
 -- | A removal by the only admin.
 removes :: Text -> Text -> World -> World
 removes who x w = does who (Approve (Group.head (chainOf p))) p
@@ -871,15 +875,15 @@ spec = describe "a group that has a key" $ do
     it "changes the rules by a vote, from that point on" $ do
         Cast{..} <- generate cast
         let twice = says anna "one" . says anna "one" $ world
-            to n w =
-                let p = does anna (Propose (Configure settings{rulesVersion = n})) w
-                in  does anna (Approve (Group.head (chainOf p))) p
-            newer = to 2 twice
+            to by n w =
+                let p = by anna (Propose (Configure settings{rulesVersion = n})) w
+                in  by anna (Approve (Group.head (chainOf p))) p
+            newer = to does 2 twice
         hears anna newer `shouldBe` Right ["one", "one"]
         either Just (const Nothing) (writes anna Present (Just "one") newer)
             `shouldBe` Just (Refused (AppRefusal "notAWord" "It is not taken."))
         -- a program that has not the new version says so, and shows nothing
-        let third = to 3 newer
+        let third = to ahead 3 newer
             beyond = ok (signs anna Present noLocking third)
         hears anna third `shouldBe` Right ["one", "one"]
         hears anna beyond
@@ -893,11 +897,12 @@ spec = describe "a group that has a key" $ do
         fmap (fmap snd) (later third) `shouldBe` Right Nothing
         -- nor when it comes into force only by a wait
         let voted = does anna (Add bruno) world
-            granted = to' (Grant bruno) voted
-            to' m w =
-                let p = does anna (Propose m) w
-                in  does anna (Approve (Group.head (chainOf p))) p
-            slow = to' (Configure settings{rulesVersion = 3}) granted{clock = 6000}
+            granted = to' does (Grant bruno) voted
+            to' by m w =
+                let p = by anna (Propose m) w
+                in  by anna (Approve (Group.head (chainOf p))) p
+            slow =
+                to' ahead (Configure settings{rulesVersion = 3}) granted{clock = 6000}
         fmap (fmap snd) (readAt wordsSaid 7000 <$> reads' anna slow)
             `shouldBe` Right (Just ([], sort [anna, bruno]))
         fmap (fmap snd) (readAt wordsSaid 30000 <$> reads' anna slow)
@@ -907,6 +912,20 @@ spec = describe "a group that has a key" $ do
             (const Nothing)
             (signs anna (Propose (Configure settings)) noLocking newer)
             `shouldBe` Just OlderRules
+
+    it "signs nothing that asks for rules this program has not" $ do
+        Cast{..} <- generate cast
+        let asks n = Propose (Configure settings{rulesVersion = n})
+            proposed n = ahead anna (asks n) world
+            yes w = Approve (Group.head (chainOf w))
+            wrote p w = either Just (const Nothing) (writes anna p Nothing w)
+        wrote (asks 2) world `shouldBe` Nothing
+        wrote (asks 3) world `shouldBe` Just (AsksForRules 3)
+        wrote (yes (proposed 2)) (proposed 2) `shouldBe` Nothing
+        -- nor approves what another program proposed
+        wrote (yes (proposed 3)) (proposed 3) `shouldBe` Just (AsksForRules 3)
+        -- but says no to nobody else's question, and goes on beside it
+        wrote Present (proposed 3) `shouldBe` Nothing
 
     it "is the same after its server starts it again from what was signed" $ do
         Cast{..} <- generate cast
