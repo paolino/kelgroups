@@ -716,8 +716,9 @@ boundsSpec = describe "what a stranger can make the server keep" $ do
                     .&&. refused 401 "notProven" again
 
     prop
-        "a challenge that was used is never good again, not with a clock put back" $
-        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv ref -> do
+        "a challenge that was used is never good again, not with a clock put back"
+        $ forAll genMember
+        $ \c -> ioProperty $ withServerAt $ \srv ref -> do
             send srv (chEvents c)
             first <- challenge srv
             taken <- answering srv c first
