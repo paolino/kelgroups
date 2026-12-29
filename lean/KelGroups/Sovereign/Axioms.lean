@@ -452,6 +452,9 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.advance_leaves_nothing_due' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms advance_leaves_nothing_due
 
+/-- info: 'KelGroups.Sovereign.OwnRules.keyEvent_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.keyEvent_ok
+
 /-- info: 'KelGroups.Sovereign.OwnRules.follow_extends' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.follow_extends
 
@@ -512,11 +515,29 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.OwnRules.upd_grows' depends on axioms: [propext] -/
 #guard_msgs in #print axioms OwnRules.upd_grows
 
-/-- info: 'KelGroups.Sovereign.OwnRules.a_copy_is_judged_the_same' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.a_copy_is_judged_the_same
+/-- info: 'KelGroups.Sovereign.OwnRules.the_keys_of_a_copy_are_judged_the_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.the_keys_of_a_copy_are_judged_the_same
 
 /-- info: 'KelGroups.Sovereign.OwnRules.judged_by_the_newer' depends on axioms: [propext] -/
 #guard_msgs in #print axioms OwnRules.judged_by_the_newer
+
+/-- info: 'KelGroups.Sovereign.OwnRules.home_of_snoc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.home_of_snoc
+
+/-- info: 'KelGroups.Sovereign.OwnRules.lately_mono' depends on axioms: [propext] -/
+#guard_msgs in #print axioms OwnRules.lately_mono
+
+/-- info: 'KelGroups.Sovereign.OwnRules.serve_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.serve_ok
+
+/-- info: 'KelGroups.Sovereign.OwnRules.lately_served' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.lately_served
+
+/-- info: 'KelGroups.Sovereign.OwnRules.follow_snoc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.follow_snoc
+
+/-- info: 'KelGroups.Sovereign.OwnRules.nobody_is_locked_out' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.nobody_is_locked_out
 
 /-- info: 'KelGroups.Sovereign.OwnRules.follow_today' does not depend on any axioms -/
 #guard_msgs in #print axioms OwnRules.follow_today
@@ -527,17 +548,20 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.OwnRules.group_today' does not depend on any axioms -/
 #guard_msgs in #print axioms OwnRules.group_today
 
-/-- info: 'KelGroups.Sovereign.OwnRules.right_today' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.right_today
+/-- info: 'KelGroups.Sovereign.OwnRules.stays_now' depends on axioms: [propext] -/
+#guard_msgs in #print axioms OwnRules.stays_now
 
-/-- info: 'KelGroups.Sovereign.OwnRules.keys_today' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.keys_today
+/-- info: 'KelGroups.Sovereign.OwnRules.changes_right_today' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.changes_right_today
+
+/-- info: 'KelGroups.Sovereign.OwnRules.changes_as_today' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.changes_as_today
 
 /-- info: 'KelGroups.Sovereign.OwnRules.actions_as_today' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.actions_as_today
 
-/-- info: 'KelGroups.Sovereign.OwnRules.keys_as_today' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.keys_as_today
+/-- info: 'KelGroups.Sovereign.OwnRules.identities_as_today' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.identities_as_today
 
 /-- info: 'KelGroups.Sovereign.OwnRules.app_version_today' depends on axioms: [propext] -/
 #guard_msgs in #print axioms OwnRules.app_version_today
@@ -545,10 +569,10 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.OwnRules.tip_snoc' depends on axioms: [propext] -/
 #guard_msgs in #print axioms OwnRules.tip_snoc
 
-/-- info: 'KelGroups.Sovereign.OwnRules.recorded_is_taken' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.recorded_is_taken
+/-- info: 'KelGroups.Sovereign.OwnRules.keeping_takes' does not depend on any axioms -/
+#guard_msgs in #print axioms OwnRules.keeping_takes
 
-/-- info: 'KelGroups.Sovereign.OwnRules.no_change_stops_a_member' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'KelGroups.Sovereign.OwnRules.no_change_stops_a_member' depends on axioms: [propext] -/
 #guard_msgs in #print axioms OwnRules.no_change_stops_a_member
 
 /-- info: 'KelGroups.Sovereign.OwnRules.one_change' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -566,11 +590,14 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.OwnRules.Example.two_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.Example.two_keeps
 
+/-- info: 'KelGroups.Sovereign.OwnRules.Example.any_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.Example.any_checks
+
 /-- info: 'KelGroups.Sovereign.OwnRules.Example.one_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.Example.one_checks
 
-/-- info: 'KelGroups.Sovereign.OwnRules.Example.newer_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms OwnRules.Example.newer_checks
+/-- info: 'KelGroups.Sovereign.OwnRules.Example.two_takes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms OwnRules.Example.two_takes
 
 /-- info: 'KelGroups.Sovereign.OwnRules.Example.hard_does_not_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.Example.hard_does_not_keep

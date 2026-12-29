@@ -13,30 +13,37 @@ open Kinded
 /-- Whether a key is of the second kind. -/
 def isSecond (k : Option (Key Kind)) : Bool := k.any (·.kind == .second)
 
-/-- Today's rules. -/
-def one : Own :=
+def isFirst (k : Option (Key Kind)) : Bool := k.any (·.kind == .first)
+
+/-- Whether the key an event brings is of a kind. -/
+def brings (kind : Option (Key Kind) → Bool) : Event → Bool
+  | .icp i => kind ((reads i.body).map (·.key))
+  | .rot r => kind ((reads r.body).map (·.key))
+  | .ixn _ => true
+
+/-- Today's rules on the group, with keys of any kind. -/
+def any : Own :=
   { first C 1 yes with
     signed := fun kel a => S.eventOk kel (.ixn a) && tip C kel == some a.p
     takes := fun s now a => (first (S.at base s) 1 yes).takes s now a }
 
-/-- The same with actions signed only by keys of the second kind. A change to the key
+/-- The first version knows the first kind alone. -/
+def one : Own := { any with keyOk := fun kel e => any.keyOk kel e && brings isFirst e }
+
+/-- The second wants actions signed by keys of the second kind. A change to the key
     promised before is taken whatever its kind; a new identity starts with the
     second. -/
 def two : Own :=
-  { one with
-    keyOk := fun kel e => one.keyOk kel e &&
+  { any with
+    keyOk := fun kel e => any.keyOk kel e &&
       match e with
-      | .icp i => isSecond ((reads i.body).map (·.key))
+      | .icp _ => brings isSecond e
       | _ => true
-    signed := fun kel a => one.signed kel a && isSecond (S.keyOf kel) }
+    signed := fun kel a => any.signed kel a && isSecond (S.keyOf kel) }
 
 /-- The same again, but a change to a key of the first kind is refused. -/
 def hard : Own :=
-  { two with
-    keyOk := fun kel e => two.keyOk kel e &&
-      match e with
-      | .rot r => isSecond ((reads r.body).map (·.key))
-      | _ => true }
+  { two with keyOk := fun kel e => two.keyOk kel e && brings isSecond e }
 
 def older : Has := ⟨fun v => if v = 1 then some one else none, [1]⟩
 def newer : Has :=
@@ -102,8 +109,7 @@ def versionNow (s : State) : Option Nat :=
 #guard stop (serves newer together
   ([turns bob 210] ++ asks ++ [turns bob 220, says bob ⟨.second, 22⟩ .present])) == none
 -- Rules that refuse the change leave him out, before or after the vote; Alice goes on.
-#guard stop (serves harder together
-  (asks ++ [turns bob 210, turns bob 220, says bob ⟨.second, 22⟩ .present])) == some .notRight
+#guard stop (serves harder together (asks ++ [turns bob 210])) == some .notYet
 #guard stop (serves harder together
   ([turns bob 210] ++ asks ++ [turns bob 220, says bob ⟨.second, 22⟩ .present]))
   == some .notRight
@@ -111,8 +117,19 @@ def versionNow (s : State) : Option Nat :=
   (asks ++ [turns alice 110, says alice ⟨.second, 11⟩ .present])) == none
 -- He is back when she puts in force a version that takes it.
 #guard stop (serves harder together
-  (asks ++ [turns bob 210, turns bob 220, turns alice 110] ++ asksFor 3 ⟨.second, 11⟩
+  ([turns bob 210] ++ asks ++ [turns bob 220, turns alice 110] ++ asksFor 3 ⟨.second, 11⟩
     ++ [says bob ⟨.second, 22⟩ .present])) == none
+
+/-! ### Nobody can change key too early -/
+
+-- Alice has promised a key that the second version takes and the first does not know.
+-- Before the vote the change is not recorded, so she is not locked out: she votes with
+-- the key she has, and changes after.
+#guard stop (serves newer together [turns alice 110]) == some .notYet
+#guard stop (serves newer together
+  (asks ++ [turns alice 110, says alice ⟨.second, 11⟩ .present])) == none
+-- A server that has the first version alone does not know the key.
+#guard stop (serves older together [turns alice 110]) == some .unknown
 
 /-! ### The order things arrive in decides nothing -/
 
@@ -173,28 +190,24 @@ theorem newer_extends : Extends newer older where
     · next one_ => simpa [newer, one_] using h
     · cases h
   known := by intro v hv; simp_all [older, newer]
+  oldest := by intro v hv; simpa [older, newer] using hv
 
-/-- The second version keeps the promises, so in it everybody goes on. -/
+/-- The second version keeps the promises. -/
 theorem two_keeps : KeepsPromises S C two := by
   intro kel r ok tipped
   show ((S.eventOk kel (.rot r) && tip C kel == some r.p) && true) = true
   simp [ok, tipped]
 
-theorem one_checks : Checks S C one := by
+theorem any_checks : Checks S C any := by
   intro kel r ok
   have ok : (S.eventOk kel (.rot r) && tip C kel == some r.p) = true := ok
   simpa using ok
 
-theorem newer_checks : ∀ v o, newer.rules v = some o → Checks S C o := by
-  intro v o h
-  simp only [newer] at h
-  split at h
-  · cases h; exact one_checks
-  · split at h
-    · cases h
-      intro kel r ok
-      exact one_checks kel r (Bool.and_eq_true_iff.mp ok).1
-    · cases h
+theorem one_checks : Checks S C one := fun kel r ok =>
+  any_checks kel r (Bool.and_eq_true_iff.mp ok).1
+
+/-- So it takes every change the first one took, as `nobody_is_locked_out` asks. -/
+theorem two_takes : Takes one two := keeping_takes S C one_checks two_keeps
 
 /-- The harder one does not. -/
 theorem hard_does_not_keep : ¬ KeepsPromises S C hard := by
