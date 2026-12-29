@@ -68,6 +68,7 @@ import KelGroups.Access
     , ownName
     , redeemChallenge
     , sessionReader
+    , standingChallenge
     )
 import KelGroups.Address (address, addressText)
 import KelGroups.App (AppRefusal (..))
@@ -608,20 +609,32 @@ signIn
     :: Access -> MemberKels s -> Text -> Proof -> IO (Maybe Text)
 signIn access kels host Proof{proofReader, proofChallenge, proofSignature} =
     do
-        waiting <- redeemChallenge access proofChallenge
+        standing <- standingChallenge access proofChallenge
         hosted <- hostedNow kels
         case Map.lookup proofReader (hostedKels hosted) of
             Just kel
-                | waiting
+                | standing
                 , signedByCurrentKey
                     kel
                     (readProof host proofReader proofChallenge)
-                    proofSignature ->
-                    Just
-                        <$> openSession
-                            access
-                            (Reader proofReader (currentKeys kel))
+                    proofSignature -> do
+                    first <- redeemChallenge access proofChallenge
+                    if first
+                        then
+                            Just
+                                <$> openSession
+                                    access
+                                    Reader
+                                        { readerPrefix = proofReader
+                                        , readerKeys = currentKeys kel
+                                        , readerMember = isMember hosted kel
+                                        }
+                        else pure Nothing
             _ -> pure Nothing
+  where
+    isMember hosted kel = case Map.lookup (Kel.kelHome kel) (hostedChains hosted) of
+        Just chain -> proofReader `elem` members (groupRoster (chainGroup chain))
+        Nothing -> False
 
 -- --------------------------------------------------------
 -- Reading: GET /kel/<prefix>, GET /groups/<gid> and its histories

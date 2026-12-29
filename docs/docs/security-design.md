@@ -401,7 +401,8 @@ kelgroups read
 | The host name is the one in the address the reader opened, with its port | a server cannot take a challenge from another server and have the answer open that one; two services on one name are two services |
 | The server accepts only the names it was told are its own (`wrongServerName` otherwise) | a proof made for another server opens nothing here |
 | One current key signs, whatever threshold the identity needs for its events | reading changes nothing |
-| A challenge is used up by the first attempt, and expires after one minute | a proof cannot be used twice |
+| A challenge is used up by the first proof that is good, and expires after one minute | a proof cannot be used twice |
+| A challenge states its own end, under a code only this server can make, and the server keeps none that is waiting | however many a stranger asks for, nobody else's is lost |
 | A session is a random value kept in the server's memory, sent as `Authorization: Bearer`, never a cookie | no other site can make your browser send it, and restarting the server ends every session |
 | A session ends after one hour, however much it is used | |
 | Every read checks again that the keys are those of the sign-in and that the reader is still a member, against the same state it answers from | a removal or a key replacement ends the reading at once |
@@ -411,10 +412,13 @@ Anything wrong with a proof gets one answer, `notProven`. A session that is
 unknown, over, or made with keys since replaced gets `notSignedIn`: sign in
 again.
 
-**Limits.** The server keeps at most 1024 waiting challenges and 4096 sessions,
-16 of one identity, and drops the oldest to make room. Somebody flooding it
-cannot make it keep more, but can make others sign in again, and while the flood
-lasts can push out a challenge before it is answered.
+**Limits.** The server keeps at most 4096 sessions of members of its groups and
+1024 of everybody else, 16 of one identity, and drops the oldest to make room.
+Strangers can only push out strangers. Whoever can add members to a group can
+add enough of them to make the others sign in again; on a server where anybody
+can create a group, that is anybody. Who is added to a group after signing in
+counts as a stranger until they sign in again. A challenge holds for the server
+that made it until it starts again.
 
 Anybody can make identities, and a server keeps them before anybody adds them to
 a group. It keeps at most 200 events of identities that wait to be added to one
