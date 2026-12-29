@@ -702,8 +702,9 @@ signInSpec = describe "signing in" $ do
 boundsSpec :: Spec
 boundsSpec = describe "what a stranger can make the server keep" $ do
     prop
-        "a challenge is answered however many others were asked for since" $
-        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv _ -> do
+        "a challenge is answered however many others were asked for since"
+        $ forAll genMember
+        $ \c -> ioProperty $ withServerAt $ \srv _ -> do
             send srv (chEvents c)
             first <- challenge srv
             others <- mapM (const (challenge srv)) [1 .. 1100 :: Int]
@@ -712,6 +713,23 @@ boundsSpec = describe "what a stranger can make the server keep" $ do
             pure $
                 length (nub (first : others)) === 1101
                     .&&. status taken === 200
+                    .&&. refused 401 "notProven" again
+
+    prop
+        "a challenge that was used is never good again, not with a clock put back" $
+        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv ref -> do
+            send srv (chEvents c)
+            first <- challenge srv
+            taken <- answering srv c first
+            writeIORef ref (testTime + 60)
+            second <- challenge srv
+            -- it drops those that are over
+            other <- answering srv c second
+            writeIORef ref (testTime + 58)
+            again <- answering srv c first
+            pure $
+                status taken === 200
+                    .&&. status other === 200
                     .&&. refused 401 "notProven" again
 
     prop "a challenge that was not made here opens nothing" $

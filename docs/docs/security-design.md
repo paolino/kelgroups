@@ -415,8 +415,10 @@ again.
 **Limits.** The server keeps at most 4096 sessions of members of its groups and
 1024 of everybody else, 16 of one identity, and drops the oldest to make room.
 Strangers can only push out strangers. Whoever can add members to a group can
-add enough of them to make the others sign in again. A challenge holds for the
-server that made it until it starts again.
+add enough of them to make the others sign in again; on a server where anybody
+can create a group, that is anybody. Who is added to a group after signing in
+counts as a stranger until they sign in again. A challenge holds for the server
+that made it until it starts again.
 
 Anybody can make identities, and a server keeps them before anybody adds them to
 a group. It keeps at most 200 events of identities that wait to be added to one

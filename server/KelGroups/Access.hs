@@ -110,6 +110,10 @@ data Kept = Kept
     {- ^ challenges that opened a session: their first bytes are their end,
     so they are in the order in which they are over
     -}
+    , latest :: Integer
+    {- ^ the latest time at which one was used: a clock that is put back
+    makes none good again that was dropped as over
+    -}
     , sessions :: Map Text (Held Reader)
     }
 
@@ -129,7 +133,7 @@ clock gives the time in seconds.
 -}
 newAccess :: Limits -> (Text -> Bool) -> IO Integer -> IO Access
 newAccess limits names clock = do
-    kept <- newIORef (Kept 0 Set.empty Map.empty)
+    kept <- newIORef (Kept 0 Set.empty 0 Map.empty)
     secret <- getRandomBytes 32
     pure Access{limits, names, clock, secret, kept}
 
@@ -166,9 +170,18 @@ redeemChallenge access@Access{clock, kept} c =
         Just raw -> do
             now <- clock
             atomicModifyIORef' kept $ \k ->
-                -- those of this very second go too: they are over
-                let standing = snd (Set.split (endBytes (now + 1)) (used k))
-                in  (k{used = Set.insert raw standing}, not (Set.member raw (used k)))
+                -- What is dropped as over and what is refused as over go by
+                -- one time, so nothing dropped is ever taken again. Those
+                -- that end in this very second are over
+                let at = max now (latest k)
+                    standing = snd (Set.split (endBytes (at + 1)) (used k))
+                    good = BS.take 5 raw > endBytes at && not (Set.member raw standing)
+                in  ( k
+                        { used = if good then Set.insert raw standing else standing
+                        , latest = at
+                        }
+                    , good
+                    )
 
 -- | The bytes of a challenge that this server made and that is in time.
 madeHere :: Access -> Text -> IO (Maybe ByteString)
