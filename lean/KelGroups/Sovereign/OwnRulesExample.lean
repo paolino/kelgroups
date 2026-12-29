@@ -15,17 +15,20 @@ def isSecond (k : Option (Key Kind)) : Bool := k.any (·.kind == .second)
 
 /-- Today's rules. -/
 def one : Own :=
-  { first C 1 yes with takes := fun s now a => (first (S.at base s) 1 yes).takes s now a }
+  { first C 1 yes with
+    signed := fun kel a => S.eventOk kel (.ixn a) && tip C kel == some a.p
+    takes := fun s now a => (first (S.at base s) 1 yes).takes s now a }
 
-/-- The same with actions signed only by keys of the second kind. The key promised
-    before is taken whatever its kind; a new identity starts with the second. -/
+/-- The same with actions signed only by keys of the second kind. A change to the key
+    promised before is taken whatever its kind; a new identity starts with the
+    second. -/
 def two : Own :=
   { one with
     keyOk := fun kel e => one.keyOk kel e &&
       match e with
       | .icp i => isSecond ((reads i.body).map (·.key))
       | _ => true
-    takes := fun s now a => one.takes s now a && isSecond (S.keyOf (s.kel a.signer)) }
+    signed := fun kel a => one.signed kel a && isSecond (S.keyOf kel) }
 
 /-- The same again, but a change to a key of the first kind is refused. -/
 def hard : Own :=
@@ -38,8 +41,10 @@ def hard : Own :=
 def older : Has := ⟨fun v => if v = 1 then some one else none, [1]⟩
 def newer : Has :=
   ⟨fun v => if v = 1 then some one else if v = 2 then some two else none, [1, 2]⟩
+/-- The second version refuses what the third takes again. -/
 def harder : Has :=
-  ⟨fun v => if v = 1 then some one else if v = 2 then some hard else none, [1, 2]⟩
+  ⟨fun v => if v = 1 then some one else if v = 2 then some hard
+    else if v = 3 then some two else none, [1, 2, 3]⟩
 
 /-- What a server that has these versions does with one operation after another;
     the first it does not take ends it. -/
@@ -58,10 +63,12 @@ def stop : Except Stop State → Option Stop
 
 def settings (v : Nat) : Config := ⟨3, 2, .atLeast 1 2, v⟩
 
-/-- What Alice signs to propose the second version, once Bob is in. -/
-def asks : List (State → Op) :=
-  [ says alice ⟨.first, 10⟩ (.propose (.configure (settings 2))),
-    fun s => says alice ⟨.first, 10⟩ (.approve ((head C (s.chain alice)).getD 0)) s ]
+/-- What Alice signs, with this key, to put a version in force. -/
+def asksFor (v : Nat) (k : Key Kind) : List (State → Op) :=
+  [ says alice k (.propose (.configure (settings v))),
+    fun s => says alice k (.approve ((head C (s.chain alice)).getD 0)) s ]
+
+def asks : List (State → Op) := asksFor 2 ⟨.first, 10⟩
 
 def adopted (has : Has) : Except Stop State := serves has together asks
 
@@ -80,7 +87,6 @@ def versionNow (s : State) : Option Nat :=
 #guard (adopted newer).toOption.map (fun s =>
   (shown Config.rules newer (s.chain alice) 5).isSome) == some true
 #guard stop (serves older together (asks ++ [says bob ⟨.first, 20⟩ .present])) == some .newer
-#guard stop (serves older together (asks ++ [turns alice 110])) == some .newer
 #guard stop (serves newer together (asks ++ [says bob ⟨.first, 20⟩ .present])) == some .notRight
 
 -- Alice has promised a key of the second kind: one change and she goes on.
@@ -92,13 +98,52 @@ def versionNow (s : State) : Option Nat :=
   (asks ++ [turns bob 210, says bob ⟨.first, 21⟩ .present])) == some .notRight
 #guard stop (serves newer together
   (asks ++ [turns bob 210, turns bob 220, says bob ⟨.second, 22⟩ .present])) == none
--- Rules that refuse the change leave him out for ever; Alice goes on.
-#guard stop (serves harder together (asks ++ [turns bob 210])) == some .notRight
+-- It is the same when he made the change before the vote.
+#guard stop (serves newer together
+  ([turns bob 210] ++ asks ++ [turns bob 220, says bob ⟨.second, 22⟩ .present])) == none
+-- Rules that refuse the change leave him out, before or after the vote; Alice goes on.
+#guard stop (serves harder together
+  (asks ++ [turns bob 210, turns bob 220, says bob ⟨.second, 22⟩ .present])) == some .notRight
+#guard stop (serves harder together
+  ([turns bob 210] ++ asks ++ [turns bob 220, says bob ⟨.second, 22⟩ .present]))
+  == some .notRight
 #guard stop (serves harder together
   (asks ++ [turns alice 110, says alice ⟨.second, 11⟩ .present])) == none
+-- He is back when she puts in force a version that takes it.
+#guard stop (serves harder together
+  (asks ++ [turns bob 210, turns bob 220, turns alice 110] ++ asksFor 3 ⟨.second, 11⟩
+    ++ [says bob ⟨.second, 22⟩ .present])) == none
 
--- A newcomer comes with the second kind, or not at all.
-#guard stop (serves newer together (asks ++ [fun _ => .host (inceptionOf 4)])) == none
+/-! ### The order things arrive in decides nothing -/
+
+/-- Alice alone, with nobody else's identity on the server. -/
+def alone : List (State → Op) :=
+  [fun _ => .host (inceptionOf alice), says alice ⟨.first, 10⟩ (.genesis (settings 1) 100)]
+
+def comes (x : Ident) (_ : State) : Op := .host (inceptionOf x)
+
+-- Bob's first key is of the first kind. Added by the first version he is in, and
+-- stays in after the vote, though he had signed nothing yet.
+#guard stop (serves newer State.empty (alone ++ [comes bob,
+  says alice ⟨.first, 10⟩ (.add bob)] ++ asks
+    ++ [turns bob 210, turns bob 220, says bob ⟨.second, 22⟩ .present])) == none
+-- Added after the vote he is not taken, whether his identity came before it or after.
+#guard stop (serves newer State.empty (alone ++ [comes bob] ++ asks
+  ++ [turns alice 110, says alice ⟨.second, 11⟩ (.add bob)])) == some .notRight
+#guard stop (serves newer State.empty (alone ++ asks ++ [comes bob]
+  ++ [turns alice 110, says alice ⟨.second, 11⟩ (.add bob)])) == some .notRight
+-- Who starts with the second kind is.
+#guard stop (serves newer State.empty (alone ++ [fun _ => .host (inceptionOf 4)] ++ asks
+  ++ [turns alice 110, says alice ⟨.second, 11⟩ (.add 4)])) == none
+-- The copy of a group that went through the vote is right by the histories alone,
+-- for who has the version, and for nobody else.
+#guard (serves newer together (asks ++ [turns bob 210, turns bob 220])).toOption.map
+  (fun s => (judged Config.rules newer s.kel Group.none (s.chain alice),
+    judged Config.rules older s.kel Group.none (s.chain alice))) == some (true, true)
+#guard (serves newer together (asks ++ [turns alice 110,
+  says alice ⟨.second, 11⟩ .present])).toOption.map
+  (fun s => (judged Config.rules newer s.kel Group.none (s.chain alice),
+    judged Config.rules older s.kel Group.none (s.chain alice))) == some (true, false)
 
 /-! ### A group founded with the newest rules -/
 
@@ -109,6 +154,14 @@ def versionNow (s : State) : Option Nat :=
   == some .notRight
 #guard stop (serves older hosted [says alice ⟨.first, 10⟩ (.genesis (settings 2) 100)])
   == some .newer
+
+-- A group is founded once, whatever version is named, and a key that no version here
+-- takes is said to be unknown, not false.
+#guard stop (serves newer together [says alice ⟨.first, 10⟩ (.genesis (settings 9) 100)])
+  == some .notRight
+#guard stop (serves newer hosted [says alice ⟨.first, 10⟩ (.genesis (settings 9) 100)])
+  == some .newer
+#guard stop (serves newer hosted [comes 3]) == some .unknown
 
 /-! ### The theorems on these versions -/
 
@@ -126,6 +179,22 @@ theorem two_keeps : KeepsPromises S C two := by
   intro kel r ok tipped
   show ((S.eventOk kel (.rot r) && tip C kel == some r.p) && true) = true
   simp [ok, tipped]
+
+theorem one_checks : Checks S C one := by
+  intro kel r ok
+  have ok : (S.eventOk kel (.rot r) && tip C kel == some r.p) = true := ok
+  simpa using ok
+
+theorem newer_checks : ∀ v o, newer.rules v = some o → Checks S C o := by
+  intro v o h
+  simp only [newer] at h
+  split at h
+  · cases h; exact one_checks
+  · split at h
+    · cases h
+      intro kel r ok
+      exact one_checks kel r (Bool.and_eq_true_iff.mp ok).1
+    · cases h
 
 /-- The harder one does not. -/
 theorem hard_does_not_keep : ¬ KeepsPromises S C hard := by
