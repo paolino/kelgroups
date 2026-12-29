@@ -44,6 +44,7 @@ module KelGroups.Reading
     , checkTag
     , Reader (..)
     , Reading (..)
+    , Countersigned (..)
     , Held (..)
     , Shown (..)
     , Why (..)
@@ -83,7 +84,7 @@ import Data.Foldable (find, for_)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -180,7 +181,30 @@ data Reading s = Reading
     -- ^ Whether the last change of key was right
     , readChecked :: Set Text
     -- ^ The names of the checks of changes of key that came out right
+    , readCountersigned :: Maybe Countersigned
+    {- ^ Who has signed for the keys this reader was let in with; nothing for
+    a founder and in a group with no key
+    -}
     }
+
+{- | The admins who have signed for the keys a newcomer was handed (Lean
+@Countersigned@). Nobody signs anything apart for it: what an admin does next
+is locked with the key that admin has and says what accounts they saw, so if it
+opens and agrees for the newcomer too, that admin signed for both. The newcomer
+is held back in nothing by this: it is for them to know.
+-}
+data Countersigned = Countersigned
+    { letInBy :: Text
+    , signedBy :: [Text]
+    -- ^ Admins when they signed, each once, the first one first
+    , notSignedBy :: [Text]
+    -- ^ The other admins there are, without the reader
+    , enoughSigned :: Bool
+    {- ^ More had signed than had not, now or at any time since the reader
+    came: what is written later changes nothing of it
+    -}
+    }
+    deriving stock (Eq, Show)
 
 -- | Why a program cannot say what the state is.
 data Stopped
@@ -400,8 +424,8 @@ readChain
     -> Either Stopped (Reading s)
 readChain program me kels known chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
-    (group, state, shown) <-
-        foldM (one keys) (emptyGroup, start program, []) actions
+    (group, state, shown, countersigned) <-
+        foldM (one keys) (emptyGroup, start program, [], Nothing) actions
     pure
         Reading
             { readGroup = group
@@ -410,6 +434,7 @@ readChain program me kels known chain = do
             , readShown = reverse shown
             , lastGood = good
             , readChecked = checked
+            , readCountersigned = countersigned <* chainLocked chain
             }
   where
     actions = chainActions chain
@@ -431,7 +456,7 @@ readChain program me kels known chain = do
                 actions
     rulesOf at n =
         maybe (Left (TooOld n at)) Right (version program n)
-    one keys (g, s, shown) a = do
+    one keys (g, s, shown, countersigned) a = do
         let m = moveOf a
             stepped = step clockSkew g m
             digest = actionDigest a
@@ -463,6 +488,12 @@ readChain program me kels known chain = do
             ( stepGroup stepped
             , told rules (caused stepped) s2
             , (a, given, sign) : shown
+            , countersign
+                (readerId me)
+                (admins (groupRoster (stepGroup stepped)))
+                a
+                sign
+                countersigned
             )
       where
         inside digest judged s1 box = do
@@ -479,6 +510,40 @@ readChain program me kels known chain = do
                     Just d ->
                         first (\r -> (what, RulesRefused r)) $
                             (,what,Counted) <$> judged d s1
+
+{- | Who has signed for a newcomer's keys, one action later, given the admins
+there are after it (Lean @signed@, @missing@ and @enough@).
+-}
+countersign
+    :: Text
+    -> [Text]
+    -> Action
+    -> Shown
+    -> Maybe Countersigned
+    -> Maybe Countersigned
+countersign me now a sign before = more <$> since
+  where
+    since
+        | payload a == Add me = Just (Countersigned (signer a) [] [] False)
+        | otherwise = before
+    more c@Countersigned{signedBy, enoughSigned} =
+        c
+            { signedBy = signed
+            , notSignedBy = missing
+            , enoughSigned = enoughSigned || length missing < length signed
+            }
+      where
+        signed
+            | agrees
+            , signer a `elem` now
+            , signer a `notElem` (me : signedBy) =
+                signedBy <> [signer a]
+            | otherwise = signedBy
+        missing = filter (`notElem` (me : signed)) now
+    -- It opened, and its signer saw the state that is read here
+    agrees = case sign of
+        NotValid _ -> False
+        _ -> isJust (content (locking a))
 
 {- | The group and the state at a later time with no new action. The rules are
 those in force; Nothing if the program has not their version.

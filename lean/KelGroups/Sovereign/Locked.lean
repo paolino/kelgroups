@@ -270,17 +270,14 @@ theorem mine_of_accepts {before : Option Held} {e : Entry} {c : Change} {h h' : 
   simp only [mine, hc, Option.bind_some]
   exact (Option.filter_eq_some_iff.mp ha).1
 
-/-- One right change of key with a copy for somebody, by anybody, and from then
-    on they have the keys of those who were there from the beginning, whatever
-    they were told before. -/
-theorem one_right_change {as bs : Nat → Holder} {e : Entry} {early : List Entry} {k : Key}
+/-- One right change of key with a copy for somebody, and they find every key of
+    those who were there from the beginning. -/
+theorem one_right_change_finds {as bs : Nat → Holder} {e : Entry} {early : List Entry} {k : Key}
     {older : List Held} (hk : trail L as (e :: early) = (early.length, k) :: older) :
     ∀ {since : List Entry}, Present as (since ++ e :: early) →
       Since bs early.length (since ++ [e]) →
-      judged L (gathered L bs (since ++ e :: early)) (since ++ e :: early)
-        = trail L as (since ++ e :: early) := by
+      ∀ x ∈ trail L as (since ++ e :: early), x ∈ gathered L bs (since ++ e :: early) := by
   intro since hp hb
-  refine judged_same L hp ?_
   induction since with
   | nil =>
     intro x hx
@@ -320,6 +317,17 @@ theorem one_right_change {as bs : Nat → Holder} {e : Entry} {early : List Entr
         exact List.mem_append_left _ (List.mem_cons_self ..)
       · exact List.mem_append_right _ (rest x hx)
     · exact List.mem_append_right _ (rest x hx)
+
+/-- One right change of key with a copy for somebody, by anybody, and from then
+    on they have the keys of those who were there from the beginning, whatever
+    they were told before. -/
+theorem one_right_change {as bs : Nat → Holder} {e : Entry} {early : List Entry} {k : Key}
+    {older : List Held} (hk : trail L as (e :: early) = (early.length, k) :: older)
+    {since : List Entry} (hp : Present as (since ++ e :: early))
+    (hb : Since bs early.length (since ++ [e])) :
+    judged L (gathered L bs (since ++ e :: early)) (since ++ e :: early)
+      = trail L as (since ++ e :: early) :=
+  judged_same L hp (one_right_change_finds L hk hp hb)
 
 /-! ## Who cannot read -/
 
