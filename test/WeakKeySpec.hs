@@ -37,15 +37,16 @@ spec = describe "KelGroups.Kel (who can sign for a key)" $ do
             (name, isRight (serverKey (keyText key))) `shouldBe` (name, False)
 
     it
-        "takes the one signature made with the key, and no second one made from it" $ do
-        pair <- Ed25519.generateKeyPair
-        let key = Ed25519.publicKeyBytes (Ed25519.publicKey pair)
-        serverKey (keyText key) `shouldSatisfy` isRight
-        for_ messages $ \m -> do
-            let good = Ed25519.sign pair m
-                second = BS.take 32 good <> little (number (BS.drop 32 good) + order)
-            (ours key m good, library key m good) `shouldBe` (True, True)
-            (ours key m second, library key m second) `shouldBe` (False, True)
+        "takes the one signature made with the key, and no second one made from it"
+        $ do
+            pair <- Ed25519.generateKeyPair
+            let key = Ed25519.publicKeyBytes (Ed25519.publicKey pair)
+            serverKey (keyText key) `shouldSatisfy` isRight
+            for_ messages $ \m -> do
+                let good = Ed25519.sign pair m
+                    second = BS.take 32 good <> little (number (BS.drop 32 good) + order)
+                (ours key m good, library key m good) `shouldBe` (True, True)
+                (ours key m second, library key m second) `shouldBe` (False, True)
 
 -- | A signature that needs no secret: the neutral point, and zero.
 nobodys :: ByteString
