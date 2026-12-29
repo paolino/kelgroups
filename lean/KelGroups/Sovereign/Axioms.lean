@@ -485,6 +485,9 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.OwnRules.kept_through_every_version' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.kept_through_every_version
 
+/-- info: 'KelGroups.Sovereign.OwnRules.metBy_member' depends on axioms: [propext] -/
+#guard_msgs in #print axioms OwnRules.metBy_member
+
 /-- info: 'KelGroups.Sovereign.OwnRules.never_back' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.never_back
 

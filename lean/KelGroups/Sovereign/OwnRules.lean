@@ -76,7 +76,8 @@ def Has.some (has : Has) (p : Own → Bool) : Bool :=
 inductive Stop where
   /-- The version in force is not among those one has. -/
   | newer
-  /-- A version one has takes this key, but not the one in force: after a vote. -/
+  /-- A version one has takes this key, but not the one in force: after a vote, or,
+      before the group is founded, by founding it with a first key of that kind. -/
   | notYet
   /-- No version one has takes this key: it is false, or of a kind they do not know. -/
   | unknown
@@ -375,18 +376,25 @@ theorem kept_through_every_version {has : Has} {P : Group → Prop}
     obtain ⟨own, ho, hr⟩ := Option.bind_eq_some_iff.mp hf
     exact kept_through_every_version keeps rest _ hr (keeps _ own ho g a p)
 
+theorem metBy_member {g : Group} {a : Action} (no : a.payload.isGenesis = false) :
+    metBy version g a = version g.config := by
+  unfold metBy; split
+  · next hp => simp [hp, Payload.isGenesis] at no
+  · rfl
+
 /-- **The version never goes back** once a group is founded, when no version's step
-    brings an older one. -/
+    brings an older one in a group where it is in force. -/
 theorem never_back {has : Has}
-    (onward : ∀ v own, has.rules v = some own → ∀ g a, a.payload.isGenesis = false →
-      version g.config ≤ version (own.step g a).group.config) :
+    (onward : ∀ v own, has.rules v = some own → ∀ g a, version g.config = v →
+      a.payload.isGenesis = false → version g.config ≤ version (own.step g a).group.config) :
     ∀ (rest : List Action) (g : Group) {last : Group},
       (∀ a ∈ rest, a.payload.isGenesis = false) →
       follow version has g rest = some last → version g.config ≤ version last.config
   | [], _, _, _, hf => by cases hf; exact Nat.le_refl _
   | a :: rest, g, last, once, hf => by
     obtain ⟨own, ho, hr⟩ := Option.bind_eq_some_iff.mp hf
-    exact Nat.le_trans (onward _ own ho g a (once a List.mem_cons_self))
+    have no := once a List.mem_cons_self
+    exact Nat.le_trans (onward _ own ho g a (metBy_member no).symm no)
       (never_back onward rest _ (fun b hb => once b (List.mem_cons_of_mem _ hb)) hr)
 
 /-- A version in which the application's version does not go back either, between the
@@ -707,14 +715,14 @@ theorem follow_snoc {has : Has} {a : Action} : ∀ (chain : List Action) (g : Gr
 
 /-- **Nobody is locked out**: every change of key a server has recorded is taken by the
     version in force in the group, now and after any vote, when each newer version
-    takes the changes of key that the older ones take and no version brings an older
-    one. No version has to take what comes after it. -/
+    takes the changes of key that the older ones take and no version, where it is in
+    force, brings an older one. No version has to take what comes after it. -/
 theorem nobody_is_locked_out {has : Has}
     (later : ∀ v w a b, has.rules v = some a → has.rules w = some b → v ≤ w → Takes a b)
     (oldest : ∃ v own, has.known.head? = some v ∧ has.rules v = some own ∧
       ∀ w o, has.rules w = some o → v ≤ w)
-    (onward : ∀ v own, has.rules v = some own → ∀ g a, a.payload.isGenesis = false →
-      version g.config ≤ version (own.step g a).group.config)
+    (onward : ∀ v own, has.rules v = some own → ∀ g a, version g.config = v →
+      a.payload.isGenesis = false → version g.config ≤ version (own.step g a).group.config)
     {s : State} (h : Served version has s) {own : Own} (x : Ident) {gid : GroupId}
     (of_ : home (s.kel x) = some gid)
     (force : inForce version has (s.chain gid) = some own) :
@@ -740,12 +748,8 @@ theorem nobody_is_locked_out {has : Has}
         cases hp : a.payload.isGenesis with
         | false => rfl
         | true => exact absurd (genesis hp) (by simp)
-      have met : metBy version g a = version g.config := by
-        unfold metBy; split
-        · next hp => simp [hp, Payload.isGenesis] at no
-        · rfl
-      rw [met] at ho
-      refine ⟨o, ?_, later _ _ _ _ ho hlast (onward _ _ ho g a no)⟩
+      rw [metBy_member no] at ho
+      refine ⟨o, ?_, later _ _ _ _ ho hlast (onward _ _ ho g a rfl no)⟩
       have hg : groupBy version has (b :: rest) = some g := hg
       simp [inForce, hg, ho]
 
