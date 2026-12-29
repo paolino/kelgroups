@@ -37,6 +37,7 @@ def reads : Nat → Option (Reveal Kind)
   | 200 => some (reveal ⟨.first, 20⟩ ⟨.first, 21⟩)
   | 110 => some (reveal ⟨.second, 11⟩ ⟨.second, 12⟩)
   | 210 => some (reveal ⟨.first, 21⟩ ⟨.second, 22⟩)
+  | 220 => some (reveal ⟨.second, 22⟩ ⟨.second, 23⟩)
   -- a key nobody promised
   | 111 => some (reveal ⟨.second, 99⟩ ⟨.second, 12⟩)
   -- the promised key, signed as the first kind signs
