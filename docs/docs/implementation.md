@@ -409,6 +409,7 @@ A refusal stores nothing. `said` is [what the server signs](#what-the-server-sig
 | a new action in a group that has moved (an identical resend is still answered as the first time); the detail is the new address | 410 | `movedAway` |
 | the application refuses its data | 422 | the application's own name |
 | an older version of the application's rules is proposed | 409 | `olderRules` |
+| a version of the application's rules that the server has not is asked for, by founding the group with it, proposing it or approving it; the detail is the version | 409 | `rulesNotHere` |
 | what is asked of a group that has a key, or of one that has none | 409, 422 | see [Groups only their members can read](locked-groups.md#the-wire-form) |
 
 ### What the server signs
