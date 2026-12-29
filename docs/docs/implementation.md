@@ -254,7 +254,7 @@ up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip
 | another identity's history outside a group, hosted or not | 403 | `notYourHistory` |
 | a history of an identity never in the group, hosted or not, unless an admin asks and it was made to join | 404 | `notInThisGroup` |
 
-`KelGroups.Access` keeps challenges and sessions in memory (`newAccess` takes the `Limits`, the
+`KelGroups.Access` makes challenges and keeps sessions in memory (`newAccess` takes the `Limits`, the
 predicate saying which host names are the server's, and the clock). `KelGroups.History.historyShown`
 alone says how much of a history a member of a group reads. Each read is decided and answered from
 one committed state (`hostedNow`), and every answer carries `Cache-Control: no-store`.

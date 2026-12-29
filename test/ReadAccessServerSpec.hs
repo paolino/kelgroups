@@ -23,7 +23,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.Foldable (find)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -701,21 +701,47 @@ signInSpec = describe "signing in" $ do
 
 boundsSpec :: Spec
 boundsSpec = describe "what a stranger can make the server keep" $ do
-    prop "challenges are bounded, the oldest dropped first" $
-        forAll genMember $ \c -> ioProperty $
-            withDoor defaultLimits{heldChallenges = 3} $ \srv _ -> do
-                send srv (chEvents c)
-                first <- challenge srv
-                second <- challenge srv
-                _ <- challenge srv
-                fourth <- challenge srv
-                dropped <- answering srv c first
-                kept <- answering srv c second
-                newest <- answering srv c fourth
-                pure $
-                    refused 401 "notProven" dropped
-                        .&&. status kept === 200
-                        .&&. status newest === 200
+    prop
+        "a challenge is answered however many others were asked for since" $
+        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv _ -> do
+            send srv (chEvents c)
+            first <- challenge srv
+            others <- mapM (const (challenge srv)) [1 .. 1100 :: Int]
+            taken <- answering srv c first
+            again <- answering srv c first
+            pure $
+                length (nub (first : others)) === 1101
+                    .&&. status taken === 200
+                    .&&. refused 401 "notProven" again
+
+    prop "a challenge that was not made here opens nothing" $
+        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv ref -> do
+            send srv (chEvents c)
+            mine <- challenge srv
+            theirs <- withServerAt $ \other _ -> challenge other
+            foreign_ <- answering srv c theirs
+            longer <-
+                answering srv c (T.replace (T.take 10 mine) "ffffffffff" mine)
+            capitals <- answering srv c (T.toUpper mine)
+            cut <- answering srv c (T.take 62 mine)
+            writeIORef ref (testTime + 59)
+            good <- answering srv c mine
+            pure $
+                conjoin
+                    (map (refused 401 "notProven") [foreign_, longer, capitals, cut])
+                    .&&. status good === 200
+
+    prop "a proof that is refused uses no challenge up" $
+        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv _ -> do
+            send srv (chEvents c)
+            ch <- challenge srv
+            stranger <- generate genKeyPair
+            bad <-
+                postSession srv [] $
+                    proofBody stranger (chPrefix c) ch $
+                        proofText (hostName srv) (chPrefix c) ch
+            good <- answering srv c ch
+            pure $ refused 401 "notProven" bad .&&. status good === 200
 
     prop "the sessions of one reader are bounded, the oldest dropped" $
         forAll genMember $ \c -> ioProperty $
@@ -725,9 +751,27 @@ boundsSpec = describe "what a stranger can make the server keep" $ do
                 rs <- mapM (\s -> status <$> getAs srv s (ownPath c)) ss
                 pure $ rs === [401, 200, 200]
 
-    prop "all sessions together are bounded, the oldest dropped" $
+    prop "strangers cannot push out a member, nor members a stranger" $
+        forAll genParty $ \p@Party{..} -> ioProperty $
+            withDoor defaultLimits{heldSessions = 2, heldStrangers = 1} $ \srv _ -> do
+                (g, w) <- staged srv p
+                own <- signIn srv (now w a)
+                waits <- signIn srv (now w n)
+                stranger <- signIn srv u
+                reads_ <- getAs srv own (groupPath g)
+                pushed <- getAs srv waits (ownPath n)
+                mapM_ (const (signIn srv (now w b))) [1 .. 2 :: Int]
+                gone <- getAs srv own (groupPath g)
+                still <- getAs srv stranger (ownPath u)
+                pure $
+                    status reads_ === 200
+                        .&&. refused 401 "notSignedIn" pushed
+                        .&&. refused 401 "notSignedIn" gone
+                        .&&. status still === 200
+
+    prop "the sessions of strangers are bounded, the oldest dropped" $
         forAll genParty $ \Party{..} -> ioProperty $
-            withDoor defaultLimits{heldSessions = 2} $ \srv _ -> do
+            withDoor defaultLimits{heldStrangers = 2} $ \srv _ -> do
                 let readers = [a, b, u]
                 mapM_ (send srv . chEvents) readers
                 ss <- mapM (signIn srv) readers
