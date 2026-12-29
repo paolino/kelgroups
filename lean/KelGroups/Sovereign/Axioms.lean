@@ -15,6 +15,7 @@ import KelGroups.Sovereign.Locked
 import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.Keeping
+import KelGroups.Sovereign.Countersigned
 import KelGroups.Sovereign.Fly
 import KelGroups.Sovereign.TakeBack
 import KelGroups.Sovereign.OwnRulesExample
@@ -604,5 +605,20 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 
 /-- info: 'KelGroups.Sovereign.OwnRules.Example.hard_does_not_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms OwnRules.Example.hard_does_not_keep
+
+/-- info: 'KelGroups.Sovereign.Locked.one_right_change_finds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.one_right_change_finds
+
+/-- info: 'KelGroups.Sovereign.Locked.signed_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.signed_nodup
+
+/-- info: 'KelGroups.Sovereign.Locked.one_honest_word' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.one_honest_word
+
+/-- info: 'KelGroups.Sovereign.Locked.majority_signed_keys_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.majority_signed_keys_right
+
+/-- info: 'KelGroups.Sovereign.Locked.honest_word_counts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.honest_word_counts
 
 end KelGroups.Sovereign

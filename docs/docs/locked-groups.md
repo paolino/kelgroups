@@ -103,6 +103,32 @@ that version yet stops and says so, instead of showing accounts that others do n
 has would close a group for good: a server takes no action that asks for a version it has not, and no program
 signs one that asks for a version it has not (`withRules`, `asksForRules`).
 
+## Who signs for a newcomer's keys
+
+One admin lets somebody in, without a vote, and their program makes the newcomer's copy of the key. The newcomer's
+program makes everybody's copies again, so it sees whether all were given the same key. It cannot see alone
+whether the link to the key before leaves one out.
+
+**More than half of the admins sign for it, and nobody has to do anything more for that.** What an admin does next, a
+vote or a sign of presence, is locked with the key they have, says what accounts they saw, and is signed. If it
+opens for the newcomer and says the accounts the newcomer has, that admin signed for both. An admin whose program
+found the key wrong brings a right one with the same action.
+
+`readCountersigned` says who let the reader in, which admins have signed since, which have not, and whether it is
+enough:
+
+- the admins counted are those there are, and those who signed as admins and are admins no more;
+- a silent admin is one who has not signed;
+- the reader's own word does not count, and that of whoever let them in does: in a group with one admin, that
+  admin is the majority;
+- enough once is enough: with the right keys at one moment, nothing written later takes them away.
+
+A newcomer is held back in nothing meanwhile. The words of admins that no longer agree, once a right key has come, are
+not counted. What it takes is that at most half of the admins would sign for what is false.
+
+This cannot tell a group from an invented one, which has invented admins: whoever joins needs the identifier of the
+real group from somebody they trust.
+
 ## What is not claimed
 
 - **Who may write is not covered.** The two locks guard what is read. Signatures are Ed25519, which a large
@@ -112,9 +138,10 @@ signs one that asks for a version it has not (`withRules`, `asksForRules`).
 - Somebody who could read can tell others, or keep their key. What was written while they were a member stays readable to them.
 - Whoever gets a member's key reads what that member reads, back to the first action. Replacing the key keeps
   them out of what is written from the next action on.
-- A new member checks the history against the rules, not against the other members' word: until somebody else has
-  acted after they came in, what they see was handed to them by one person. The next key brought by
-  somebody honest puts it right; what the newcomer wrote before that may then count for nothing.
+- A new member checks the history against the rules, not against the other members' word: until others have acted
+  after they came in, what they see was handed to them by one person (see
+  [who signs for the keys](#who-signs-for-a-newcomers-keys)). The next action of somebody honest puts it right; what the
+  newcomer wrote before that may then count for nothing.
 
 ## The wire form
 
@@ -189,6 +216,7 @@ takes no data in a group that has no key.
 | **All read the same.** Members who are there for a change of key judge it alike, and from then on have the same keys; with the same keys and rules they have the same state | `same_verdict`, `same_keys`, `told_right_same_keys`, `same_state` |
 | **Who comes finds everything**, back to the first key | `newcomer_finds_all` |
 | **Who was told wrong is put right** by one right change of key with a copy for them, whatever else they were given | `judged_same`, `one_right_change` |
+| **A majority is enough.** When more than half of the admins have signed, and at most half would sign for what is false, a newcomer has every key, from then on; one honest action does it, and every honest admin's counts | `majority_signed_keys_right`, `one_honest_word`, `honest_word_counts` |
 | **Who left finds nothing new** | `gone_find_nothing_new` |
 | **The key is for those present.** In every action the server takes, the last key was made for the readers of that action and nobody else; an honest member's action is taken, and read | `made_for_present`, `honest_taken`, `honest_is_read`, `honest_only_for_present` |
 | **Nobody stops the reading**, whatever they write, as long as the program knows the version of the rules | `nobody_stops_it` |

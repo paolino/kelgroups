@@ -301,6 +301,12 @@ removes who x w = does who (Approve (Group.head (chainOf p))) p
   where
     p = does who (Propose (Remove x)) w
 
+-- | The first proposes, the second approves, and the third is an admin.
+promotes :: Text -> Text -> Text -> World -> World
+promotes who other x w = does other (Approve (Group.head (chainOf p))) p
+  where
+    p = does who (Propose (Grant x)) w
+
 replacesKey :: Text -> KeySet -> World -> World
 replacesKey who next w =
     knows c $
@@ -677,6 +683,43 @@ spec = describe "a group that has a key" $ do
         alike [anna, carla] $
             says anna "three" . says carla "two" $
                 with (drop 1) bruno Present only
+
+    it "counts the admins who signed for a newcomer's keys" $ do
+        Cast{..} <- generate cast
+        let two =
+                promotes anna anna bruno . does anna (Add bruno) . says anna "zero" $
+                    world
+            count' who w =
+                either (const Nothing) readCountersigned (reads' who w)
+            signs' who w =
+                (\c -> (signedBy c, enoughSigned c)) <$> count' who w
+            right = does anna (Add carla) two
+            wrong = with (drop 1) anna (Add carla) two
+        -- who founded the group was handed nothing
+        count' anna two `shouldBe` Nothing
+        -- one of two is not more than half; whatever the other one does counts
+        count' carla right
+            `shouldBe` Just (Countersigned anna [anna] [bruno] False)
+        signs' carla (says anna "again" right)
+            `shouldBe` Just ([anna], False)
+        signs' carla (says carla "me too" right)
+            `shouldBe` Just ([anna], False)
+        for_ [does bruno Present, says bruno "one"] $ \next ->
+            count' carla (next right)
+                `shouldBe` Just (Countersigned anna [anna, bruno] [] True)
+        -- let in wrongly, the other one's next action puts it right, and the
+        -- word of who did it wrong is of no use
+        signs' carla wrong `shouldBe` Just ([anna], False)
+        signs' carla (says bruno "one" wrong) `shouldBe` Just ([bruno], False)
+        signs' carla (says anna "two" (says bruno "one" wrong))
+            `shouldBe` Just ([bruno, anna], True)
+        -- enough once is enough: the newcomer is an admin, or a new one comes
+        let done = says bruno "one" right
+        signs' carla (promotes anna bruno carla done)
+            `shouldBe` Just ([anna, bruno], True)
+        -- one admin alone is the majority
+        signs' bruno (does anna (Add bruno) world)
+            `shouldBe` Just ([anna], True)
 
     -- An ML-KEM key that is none is refused when written ("MemberKelSpec")
     it "goes on with a member whose signing key is no key" $ do
