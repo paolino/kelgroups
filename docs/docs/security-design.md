@@ -18,7 +18,7 @@ place in the group when a key is stolen or lost.
 | A member | change the group | an action signed in your own KEL, against the group head you validated; it is final when you see it in the chain | nothing is stored; if the head moved, you re-read it and sign again |
 | A member | trust what the server shows | forgery, reordering and a missing interior action are detectable from member signatures alone | a gap in the chain: you refuse to sign until it is resolved |
 | A member | read your group | sign a challenge with your current key, then read the group and the histories of those in it | `notSignedIn` with no session; `notAMember` if you are no member, the same whether the group exists |
-| A member whose current key is stolen | stop the thief | you rotate with your separately backed-up next key | the thief's actions admitted before your rotation stay in history |
+| A member whose current key is stolen | stop the thief | if you kept your next key apart from the current one, you rotate with it | the thief's actions admitted before your rotation stay in history; a thief who took both keys can rotate too, and only the group can put them out |
 | A member who lost both keys | come back | an admin adds your new identity | the old identity is gone; the server cannot recover it |
 | An admin | manage who belongs | add members; remove members and grant or revoke admin by majority | a change that would leave members and no admin is refused |
 | A member | prove what the server did with an action | an answer signed by the server: the action is the last of the group, at this place, or it is refused on this history | an answer without the signature of the server the group accepted is no answer |
