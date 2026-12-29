@@ -33,6 +33,7 @@ import VoteGroupViewSpec qualified
 import VotePropertySpec qualified
 import VoteWitnessSpec qualified
 import WaitingSpec qualified
+import WeakKeySpec qualified
 
 main :: IO ()
 main = hspec $ do
@@ -61,4 +62,5 @@ main = hspec $ do
     NewerKindSpec.spec
     ServerRulesSpec.spec
     WaitingSpec.spec
+    WeakKeySpec.spec
     ReadAccessServerSpec.spec

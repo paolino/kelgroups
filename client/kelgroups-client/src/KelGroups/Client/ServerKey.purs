@@ -14,8 +14,7 @@ import Prelude
 
 import Data.Either (Either(..))
 import Data.Maybe (isJust)
-import KelGroups.Client.Kel (canonical, signaturesMeet)
-import Keri.Cesr.DerivationCode (DerivationCode(..))
+import KelGroups.Client.Kel (ownedKey, signaturesMeet)
 
 newtype ServerKey = ServerKey String
 
@@ -30,7 +29,7 @@ serverKeyText (ServerKey t) = t
 -- | Read a key, or say what is wrong with it.
 serverKey :: String -> Either String ServerKey
 serverKey t
-  | isJust (canonical Ed25519PubKey t) = Right (ServerKey t)
+  | isJust (ownedKey t) = Right (ServerKey t)
   | otherwise = Left "not the key of a server: 44 characters that begin with D"
 
 -- | That of a group with no action yet. Nothing is signed by it.

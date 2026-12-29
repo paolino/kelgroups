@@ -33,7 +33,7 @@ import Crypto.PubKey.Ed25519 qualified as Ed
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
 import Data.Text (Text)
-import KelGroups.Kel (canonical, signaturesMeet)
+import KelGroups.Kel (ownedKey, signaturesMeet)
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (..))
@@ -47,7 +47,7 @@ newtype ServerKey = ServerKey {serverKeyText :: Text}
 -- | Read a key, or say what is wrong with it.
 serverKey :: Text -> Either Text ServerKey
 serverKey t
-    | isJust (canonical Ed25519PubKey t) = Right (ServerKey t)
+    | isJust (ownedKey t) = Right (ServerKey t)
     | otherwise =
         Left "not the key of a server: 44 characters that begin with D"
 

@@ -64,12 +64,15 @@ module KelGroups.Kel
     , signedByCurrentKey
     , signaturesMeet
     , canonical
+    , ownedKey
     , ofNewerKind
     , serverKeysIn
     , newerKindReason
     ) where
 
 import Control.Monad (foldM, guard, unless, when)
+import Crypto.ECC.Edwards25519 qualified as Edwards
+import Crypto.Error (maybeCryptoError)
 import Data.Aeson (Value (..), encode, withObject, (.:), (.:?))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -544,8 +547,8 @@ reveals commitments revealed =
                 }
 
 {- | Every signature is a canonical Ed25519 signature at a
-distinct index of a canonical Ed25519 key and verifies over the
-message, and there are at least @threshold@ of them.
+distinct index of an Ed25519 key that only its owner signs for and
+verifies over the message, and there are at least @threshold@ of them.
 -}
 signaturesMeet
     :: [Text] -> Int -> ByteString -> [(Int, Text)] -> Bool
@@ -556,11 +559,39 @@ signaturesMeet keys threshold msg sigs =
   where
     valid (i, sig)
         | i < 0 || i >= length keys = False
-        | otherwise = case (canonical Ed25519PubKey (keys !! i), canonical Ed25519Sig sig) of
+        | otherwise = case (ownedKey (keys !! i), theOneSignature sig) of
             (Just k, Just s) -> case Ed25519.publicKeyFromBytes k of
                 Right pk -> Ed25519.verify pk msg s
                 Left _ -> False
             _ -> False
+
+{- | The raw bytes of an Ed25519 key, when nobody signs for it without its
+secret. For the eight points of small order anybody can: such a key binds
+nobody to what it signed. A point written in another way than its own is
+refused too.
+-}
+ownedKey :: Text -> Maybe ByteString
+ownedKey t = do
+    raw <- canonical Ed25519PubKey t
+    point <- maybeCryptoError (Edwards.pointDecode raw)
+    let own = Edwards.pointEncode point == raw
+        small = Edwards.pointEncode (Edwards.pointMulByCofactor point) == neutral
+    raw <$ guard (own && not small)
+  where
+    neutral = BS.cons 1 (BS.replicate 31 0)
+
+{- | The raw bytes of an Ed25519 signature. Its second half is a number below
+the order of the group: with the order added it would verify as well, and
+anybody could make a second signature from the first.
+-}
+theOneSignature :: Text -> Maybe ByteString
+theOneSignature t = do
+    raw <- canonical Ed25519Sig t
+    raw
+        <$ guard
+            (BS.foldr' (\b n -> n * 256 + toInteger b) 0 (BS.drop 32 raw) < order)
+  where
+    order = 2 ^ (252 :: Int) + 27742317777372353535851937790883648493
 
 -- | The raw bytes of a primitive of this code, in canonical CESR.
 canonical :: DerivationCode -> Text -> Maybe ByteString
