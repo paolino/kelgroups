@@ -52,7 +52,7 @@ import Data.ByteArray.Encoding
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Foldable (minimumBy)
-import Data.IORef (IORef, atomicModifyIORef', newIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Ord (comparing)
@@ -142,11 +142,13 @@ ownName :: Access -> Text -> Bool
 ownName = names
 
 {- | A new challenge: 5 bytes for its end, 11 at random, and 16 of the code
-that shows it was made here.
+that shows it was made here. Its end goes by the time redemptions go by, the
+latest one used at: after a clock that was ahead is put right, the new ones would
+be over at once.
 -}
 issueChallenge :: Access -> IO Text
-issueChallenge Access{limits, clock, secret} = do
-    now <- clock
+issueChallenge Access{limits, clock, secret, kept} = do
+    now <- max <$> clock <*> (latest <$> readIORef kept)
     random <- getRandomBytes 11
     let said = endBytes (now + challengeSeconds limits) <> random
     pure (hexadecimal (said <> codeOf secret said))

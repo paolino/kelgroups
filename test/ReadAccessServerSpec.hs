@@ -733,6 +733,15 @@ boundsSpec = describe "what a stranger can make the server keep" $ do
                     .&&. status other === 200
                     .&&. refused 401 "notProven" again
 
+    prop "a clock that was ahead and is put right stops nobody" $
+        forAll genMember $ \c -> ioProperty $ withServerAt $ \srv ref -> do
+            send srv (chEvents c)
+            writeIORef ref (testTime + 7200)
+            ahead <- answering srv c =<< challenge srv
+            writeIORef ref testTime
+            right <- answering srv c =<< challenge srv
+            pure $ status ahead === 200 .&&. status right === 200
+
     prop "a challenge that was not made here opens nothing" $
         forAll genMember $ \c -> ioProperty $ withServerAt $ \srv ref -> do
             send srv (chEvents c)
