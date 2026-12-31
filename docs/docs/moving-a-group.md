@@ -14,7 +14,7 @@ server it leaves or the one it goes to.
 | A member | start the group at the new address | hand in a copy that reaches the vote | the copy has a gap, or was altered |
 | A member | take the group away from a server that does not help | hand a copy to another server, which waits for the admins | the server serves the group already, or an admin has signed for another copy |
 | An admin | bring the group to that server | sign that it comes there; it is there once more than half of all the admins in the copy have | you have signed it already |
-| Someone running a server | bring back a group whose admins cannot | start it from the last copy somebody has, as a recovery | the group is already being served here |
+| Someone running a server | bring back a group whose admins cannot | start it from the last copy somebody has, as a recovery | the copy lacks actions that this server holds |
 
 ## How it goes
 
@@ -74,6 +74,29 @@ after it. So a server tells three things apart:
 | reaches a vote for another address | closed the group | the server waits |
 | reaches no vote | may still be recording | the server waits |
 
+## When a server breaks down
+
+A server put back from a backup holds fewer actions than were signed. What to do depends on
+whether anybody has signed on it since.
+
+- **Nobody has.** The history is only shorter. Whoever runs the server gives it a copy that has
+  the lost actions. A copy that lacks an action the server holds is refused, so nothing goes.
+- **Somebody has.** There are now two histories, both signed, and nothing joins them. The admins
+  choose one. Whoever runs the server starts the group over from it, and keeps what was there.
+  The group waits until more than half of its admins have signed that it comes, even where it was
+  at this address before.
+
+A member's device that had read an action of the other history does not go back by itself, and no
+server can take it back. It asks its owner only when more than half of the admins **that device
+knew** stand by the start over: they signed that the group comes, or have signed after it. The
+admins listed in the history shown do not count for this: one admin, with a server that passes on
+nothing of the others, could write a history where the others fell silent and were removed.
+
+What was signed only on the history given up is not carried over. Whoever signed it signs it again.
+
+If the admins have changed so much on the history given up that half of those a device knew never
+sign on the other, that device does not go back.
+
 ## What a server checks
 
 - Every history of the copy follows the KERI rules, from its first event on. A
@@ -81,7 +104,8 @@ after it. So a server tells three things apart:
 - Every action is performed again under the same rules, times included, and the
   application judges its own data again.
 - All of it is stored, or nothing.
-- A group that is served here is never replaced.
+- A group that is served here is never replaced by what somebody hands in. Whoever runs the
+  server can give it back lost actions, or start it over.
 - A group that was here before goes on from what is recorded here: a copy that
   tells it differently is refused.
 - After a group has left, the server takes only a copy that has every action it

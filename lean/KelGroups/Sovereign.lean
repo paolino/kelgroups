@@ -24,6 +24,8 @@ import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Keeping
 import KelGroups.Sovereign.Fly
 import KelGroups.Sovereign.FlyExample
+import KelGroups.Sovereign.GoingBack
+import KelGroups.Sovereign.GoingBackExample
 import KelGroups.Sovereign.TakeBack
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.OwnRules
@@ -31,6 +33,8 @@ import KelGroups.Sovereign.Checkpoint
 import KelGroups.Sovereign.CheckpointKeys
 import KelGroups.Sovereign.CheckpointCut
 import KelGroups.Sovereign.CheckpointGiven
+import KelGroups.Sovereign.Disk
+import KelGroups.Sovereign.DiskTable
 import KelGroups.Sovereign.CheckpointAlways
 import KelGroups.Sovereign.CheckpointExample
 import KelGroups.Sovereign.Axioms

@@ -96,7 +96,8 @@ checks =
             [ placeOf one === Right Nothing
             , placeOf two === Right (Just there)
             , (replayed two <#> \v -> serverKeyText (viewRecord v).state.acceptedKey) === Right otherKey
-            , refusedFor "alreadyThere" (comes t.c there otherKey two)
+            -- said again where it is: its server broke down and started over
+            , placeOf (comes t.c there otherKey two) === Right (Just there)
             ]
       , property "another address or key does not count" 10 do
           t <- genTeam

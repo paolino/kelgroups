@@ -22,6 +22,7 @@ import KelGroups.Sovereign.OwnRulesExample
 import KelGroups.Sovereign.CheckpointKeys
 import KelGroups.Sovereign.CheckpointGiven
 import KelGroups.Sovereign.CheckpointAlways
+import KelGroups.Sovereign.GoingBack
 
 namespace KelGroups.Sovereign
 
@@ -401,8 +402,8 @@ info: 'KelGroups.Sovereign.a_coming_and_a_change_passed_at_once_share' depends o
 /-- info: 'KelGroups.Sovereign.the_questions_that_stay' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms the_questions_that_stay
 
-/-- info: 'KelGroups.Sovereign.waiting_is_elsewhere' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms waiting_is_elsewhere
+/-- info: 'KelGroups.Sovereign.waiting_has_a_history' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms waiting_has_a_history
 
 /-- info: 'KelGroups.Sovereign.an_admins_coming_is_recorded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms an_admins_coming_is_recorded
@@ -662,5 +663,29 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 
 /-- info: 'KelGroups.Sovereign.Reading.reads_on' depends on axioms: [Quot.sound] -/
 #guard_msgs in #print axioms Reading.reads_on
+
+/-- info: 'KelGroups.Sovereign.goes_back_only_with_the_admins' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms goes_back_only_with_the_admins
+
+/-- info: 'KelGroups.Sovereign.never_back_unasked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms never_back_unasked
+
+/-- info: 'KelGroups.Sovereign.a_few_admins_never_take_it_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms a_few_admins_never_take_it_back
+
+/-- info: 'KelGroups.Sovereign.two_ways_back_share_an_admin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms two_ways_back_share_an_admin
+
+/-- info: 'KelGroups.Sovereign.given_back_nothing_goes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms given_back_nothing_goes
+
+/-- info: 'KelGroups.Sovereign.another_history_is_not_given_back' depends on axioms: [propext] -/
+#guard_msgs in #print axioms another_history_is_not_given_back
+
+/-- info: 'KelGroups.Sovereign.started_over_it_waits' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms started_over_it_waits
+
+/-- info: 'KelGroups.Sovereign.nothing_is_put_away_by_itself' depends on axioms: [propext] -/
+#guard_msgs in #print axioms nothing_is_put_away_by_itself
 
 end KelGroups.Sovereign

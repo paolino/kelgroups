@@ -17,11 +17,12 @@ import Control.Monad (forM_)
 import Data.Aeson (Value (..), decode, encode, object, toJSON, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Bifunctor (first)
 import Data.ByteString.Lazy qualified as LB
 import Data.Either (fromRight, isLeft, isRight)
 import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromJust, fromMaybe)
+import Data.Maybe (fromJust, fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -470,6 +471,52 @@ spec = describe "a group that goes on from a checkpoint" $ do
         -- and has it from nobody
         pointCount c `shouldBe` chainCount (chainOf end)
         Right c `shouldBe` cutBy anna end
+
+    it "still tells a newcomer which admins signed for their keys" $ do
+        Cast{..} <- generate cast
+        steps <- generate (vectorOf 12 doing)
+        let next w (kind, _, n, key) = case kind :: Int of
+                0 -> says carla (T.pack (show n)) w
+                1 -> replacesKey carla key w
+                2 -> says bruno (T.pack (show n)) w
+                _ -> says anna (T.pack (show n)) w
+            -- let in while there is another admin
+            begun =
+                says anna "one" . does anna (Add bruno) $
+                    promotes anna anna carla (does anna (Add carla) world)
+            readsOn word w =
+                readOn
+                    word
+                    wordsSaid
+                    (reader bruno w)
+                    (hostedKels (server w))
+                    Set.empty
+                    (chainOf w)
+            told = fmap readCountersigned
+            forgets (w, c, word, _) does1 =
+                let w' = next w does1
+                    mine = resumed c w'
+                    now = readsOn word mine
+                    cut =
+                        now
+                            >>= first (const NoKeyYet)
+                                . checkpointOf
+                                    wordsSaid
+                                    (hostedKels (server mine))
+                                    (chainOf mine)
+                in  case (cut, now) of
+                        (Right c', Right r) ->
+                            (w', c', readCountersigned r, told now)
+                        _ -> (w', c, word, told now)
+            began = ok (told (reads' bruno begun))
+            run =
+                scanl
+                    forgets
+                    (begun, ok (cutBy bruno begun), began, Right began)
+                    steps
+        began `shouldSatisfy` isJust
+        [now | (_, _, _, now) <- run]
+            `shouldBe` [told (reads' bruno w) | (w, _, _, _) <- run]
 
     it "is found true or false by whoever has the history" $ do
         Cast{..} <- generate cast

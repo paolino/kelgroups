@@ -358,7 +358,8 @@ locked in it the server cannot read; a member who has the history can
 last action from what a member has read, and `KelGroups.Checkpoint.checkpointPrint` is what the
 admins sign with the action `{"t": "vouch", "at", "print"}`. A client says to
 `KelGroups.Replay.lineOf` where it begins: at the founding, from its own checkpoint, or from one it
-was given, which more admins must have signed than not. `KelGroups.Reading.Program` asks the
+was given, which more admins must have signed than not. `KelGroups.Reading.readOn` then reads on
+from there, with what the earlier reading said of who has signed for the reader's keys. `KelGroups.Reading.Program` asks the
 application for `save` and `load`: the whole state as a value, and back. What `save` leaves out
 is lost.
 
@@ -367,7 +368,10 @@ is lost.
 | `/groups` | POST | Take a group from its copy, sent by anybody: 200 `{"group"}` when its history ends with the move to the name the request was sent to, and it is served; 202 `{"group", "waits"}` when it does not, and the server waits at that address |
 
 Starting a copy without the admins is a recovery and is for whoever runs the server: `startFrom`
-with `Recover`. A server that wants a say in which groups come to it puts it before this endpoint, as before the
+with `Recover`. Where the group is served, that gives it back actions the server lost: only a copy
+with every action it holds is taken. `startOver` puts away what the server holds, handed over to be
+kept, and starts from another history, which waits for the admins wherever it puts the group.
+`KelGroups.GoingBack` is the rule for a device that had read what was put away. A server that wants a say in which groups come to it puts it before this endpoint, as before the
 action that creates a group: the group's id is its founder's identifier.
 
 | Refusal | Status | `error` |
@@ -418,7 +422,7 @@ A refusal stores nothing. `said` is [what the server signs](#what-the-server-sig
 | the signer approved it already | 409 | `alreadyApproved` |
 | a proposer approving while another voter is present | 403 | `ownProposal` |
 | an election while an admin is present, or of a silent member | 409 | `adminPresent`, `candidateSilent` |
-| a move to where the admins last moved the group, or a "come" to where it is already | 409 | `alreadyThere` |
+| a move to where the admins last moved the group | 409 | `alreadyThere` |
 | anything but the word that it comes here, for a group the server waits for; the detail is the address it waits at | 409 | `waitingForAdmins` |
 | a "come" to a server that serves the group | 409 | `groupIsHere` |
 | a "come" the admin has given already | 409 | `alreadySaid` |
@@ -669,7 +673,7 @@ Digests, SAIDs and signatures (`KERI.Crypto`) are imported from
 [keri-lean](https://github.com/paolino/keri-lean). The model of the rules is
 `lean/KelGroups/Sovereign`: actions and settings (`Types`), the group and its step
 (`Membership`), the server state and admission (`Admission`), leaving a server for another (`Place`,
-`Fly`), what a server signs (`Answers`), the key of a group and what is read with it (`Locked`,
+`Fly`), going back to another history (`GoingBack`), what a server signs (`Answers`), the key of a group and what is read with it (`Locked`,
 `Keeping`, `Reading`), and the scenarios the rules are checked against (the files whose name ends in
 `Example`), which `lake build` evaluates. The Haskell suite runs the group
 scenarios case by case. The client suite runs a selection of them.
@@ -694,6 +698,8 @@ signatures that satisfy the stated assumptions.
 | **A moved group is closed where it was.** Once the vote is recorded that server records nothing more in the group's chain, nor in the histories of identities that were made for it, until the group is started there again. A new identity naming it can still be hosted | `nothing_after_move`, `only_presence_when_due` |
 | **It is the same group elsewhere.** A copy that has all of a group's history starts that whole history, a started group goes on from it, what holds of every group holds of it, and where the admins did not move it only a recovery starts it | `nothing_lost`, `started`, `lives_reachable`, `same_after_move`, `no_quiet_second` |
 | **Leaving works**, in a group this server still serves and with no move of it come due, unless it would leave members without an admin; the application has no say over anything but its own data, and what it refuses is not stored | `leave_admitted`, `judge_irrelevant`, `app_was_accepted` |
+| **No device goes back without the admins it knew.** A device leaves an action it had read only with its owner's yes, for an arrival it had not seen that more than half of the admins it knew stand by. Fewer never take it there, whatever history they write, and two ways back share an admin | `goes_back_only_with_the_admins`, `never_back_unasked`, `a_few_admins_never_take_it_back`, `two_ways_back_share_an_admin` |
+| **A server that lost actions can be given them back**, and nothing it holds goes; one that starts over from another history only waits for the admins | `given_back_nothing_goes`, `another_history_is_not_given_back`, `started_over_it_waits` |
 | Admission appends to one KEL and one chain at once, or changes nothing; an action is admitted at most once; a stale tip is refused | `admit_iff`, `admit_atomic`, `rotate_effect`, `admitted_prev_is_head`, `chain_is_line`, `replay_refused`, `resend_refused`, `stale_p_refused`, `stale_after_rotation`, `stale_after_action`, `stale_forever` |
 | Membership is gained only by being added; every admin is a member and a group with members has an admin; time never goes back | `admitted_signer_member`, `admitted_admin_signer`, `member_gained_only_by_add`, `nonmember_refused`, `leave_removes_signer`, `removed_not_member`, `admin_guard`, `time_never_goes_back` |
 

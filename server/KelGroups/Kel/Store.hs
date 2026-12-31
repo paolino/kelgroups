@@ -59,6 +59,7 @@ module KelGroups.Kel.Store
     , admitAction
     , deliverAction
     , startFrom
+    , startOver
     , holdOut
     , heldOut
     , StoreRefusal (..)
@@ -75,6 +76,7 @@ import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM
     ( TVar
     , atomically
+    , modifyTVar'
     , newTVarIO
     , readTVarIO
     , writeTVar
@@ -92,7 +94,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (groupBy, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -120,9 +122,11 @@ import KelGroups.Checkpoint
     )
 import KelGroups.Copy
     ( Copy (..)
-    , How
+    , How (Over)
     , StartRefusal
     , Started (..)
+    , copyOf
+    , putAway
     , startGroup
     )
 import KelGroups.Group
@@ -741,17 +745,48 @@ startFrom
     -> How
     -> Copy
     -> IO (Either StoreRefusal Group)
-startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here how copy =
+startFrom kels here how = startWith kels here how Nothing
+
+{- | Start a group over, on the server reached at the given address, from the
+history its admins are to choose: what is here of the group is put away, once
+it was handed over to be kept, and the server waits for the admins to say that
+the group comes. Nothing goes where the copy is refused or keeping fails.
+-}
+startOver
+    :: MemberKels s
+    -> Address
+    -> (Copy -> IO ())
+    -> Copy
+    -> IO (Either StoreRefusal Group)
+startOver kels here keep = startWith kels (Just here) Over (Just keep)
+
+startWith
+    :: MemberKels s
+    -> Maybe Address
+    -> How
+    -> Maybe (Copy -> IO ())
+    -> Copy
+    -> IO (Either StoreRefusal Group)
+startWith kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState, mksPoints} here how keep copy =
     withMVar mksLock $ \() -> do
-        (hosted, apps) <- readTVarIO mksState
+        (held, apps) <- readTVarIO mksState
         now <- mksClock
+        let (hosted, gone)
+                | isJust keep = putAway g held
+                | otherwise = (held, [])
         case started now hosted of
             Left r -> pure (Left r)
             Right
                 (Started{startedHosted, startedChain, startedDrops, startedAdds}, app) -> do
+                    forM_ keep $ \kept -> mapM_ kept (copyOf held g)
                     uninterruptibleMask_ $ do
                         withImmediateTransaction mksConn $ do
-                            forM_ startedDrops (forget mksConn)
+                            forM_ (gone <> startedDrops) (forget mksConn)
+                            unless (null keep) $
+                                execute
+                                    mksConn
+                                    "DELETE FROM group_checkpoint WHERE group_id = ?"
+                                    (Only g)
                             forM_ (chainPeople startedChain) (counted mksConn)
                             forM_ startedAdds (insertEvent mksConn)
                             execute
@@ -777,6 +812,7 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
                                     )
                         atomically $ do
                             writeTVar mksState (startedHosted, Map.insert g app apps)
+                            unless (null keep) $ modifyTVar' mksPoints (Map.delete g)
                     pure (Right (chainGroup startedChain))
   where
     g = copyGroup copy

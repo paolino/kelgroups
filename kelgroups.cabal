@@ -47,6 +47,7 @@ library pure
     KelGroups.App
     KelGroups.Checkpoint
     KelGroups.Copy
+    KelGroups.GoingBack
     KelGroups.Group
     KelGroups.GroupView
     KelGroups.Kel

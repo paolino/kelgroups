@@ -492,10 +492,10 @@ def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) :
   -- an admin; whoever has the history can tell whether it is right
   | .vouch _ _ => g.admins.contains a.signer
   | .app _ => true
-  -- an admin, once for each place, and not for where the group already is
+  -- an admin, once for each place, and for where the group already is too: its
+  -- server may have broken down. Only a server that waits for the group takes it
   | .come to key =>
-    g.admins.contains a.signer && !g.coming.contains (a.signer, ⟨some to, key⟩) &&
-      g.place != ⟨some to, key⟩
+    g.admins.contains a.signer && !g.coming.contains (a.signer, ⟨some to, key⟩)
 
 /-- The application's judge of its own data, given the group's chain and the
     action, and with the action the time it was signed at. -/
