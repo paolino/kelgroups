@@ -5,39 +5,41 @@
     groups whose content is locked. No application offers it to its members yet,
     and the browser client reads a group only from its whole history.
 
-The history of a group only grows. Its last hash can be proved only with every
-action before it, so nothing is ever taken out of it, not even what somebody
-wrote to annoy the others. A group that lives long enough can then no longer be
-given to another server, and every member's device reads it all again.
+The history of a group is the proof of everything in it: who the members and the
+admins are, and what they came to. It only grows, and nothing is ever taken out
+of it. The server keeps all of it, and a group goes to another server with all of it.
 
-A checkpoint is what the group has come to at one action, written out whole.
-With it nothing of the history before that action is needed.
+A checkpoint is what the group has come to at one action, written out whole. It
+lets a device show the group before it has read the history, and forget the
+history once it has read it. It never stands in for the history: who has not
+checked the one has only the word of those who signed the other.
 
 ## What you get
 
 | You are | You want to | What you get | What you see when it is refused |
 |---|---|---|---|
-| An admin | move a group that has grown too large | hand over the checkpoint and what was signed since | not enough admins have signed the checkpoint |
-| An admin | be rid of what was written to annoy | take it off the page, then make a checkpoint: it is not in it | it is still on the page, so the checkpoint still has it |
-| A member | go on after a checkpoint | the same group, accounts and open votes, and less to read | nothing: what is refused after it is what would have been refused before |
-| A newcomer | trust what you are shown | see whether the admin who let you in signed the checkpoint, and how many others did | it says who has not |
+| A newcomer, or on a new device | see the group at once | the last checkpoint enough admins have signed, and what came after; the history follows, and says whether the checkpoint was right | it says which admins have not signed |
+| A member | keep little on your device | read the history once, keep what it came to and the last hash, and from then on ask only for what is new | the news do not go on from what you have |
+| An admin | let others begin early | sign the checkpoint your own device has made, and leave it at the server | it is not of this history, or more admins must sign |
 
 ## How it goes
 
 ```mermaid
 sequenceDiagram
-    participant A as First admin
-    participant B as Other admins
-    participant S as Server, old or new
-    A->>A: make the checkpoint of the last action
+    participant A as Admins
+    participant S as Server
+    participant N as New device
+    A->>A: each makes the checkpoint from the history
     A->>S: sign its hash and its print
-    B->>B: make the same checkpoint from the history
-    B->>S: sign the same hash and print
-    Note over A,S: more admins have signed than have not
-    A->>S: the checkpoint and every action since
-    S->>S: perform the actions since, by the usual rules
-    S->>S: count who signed this checkpoint among them
-    S-->>B: the group goes on
+    A->>S: leave the checkpoint
+    S->>S: is it of this history, and have more signed than not?
+    N->>S: ask for the checkpoint and what came after it
+    S-->>N: both
+    N->>N: show the group, not yet checked
+    N->>S: ask for the whole history
+    S-->>N: every action since the founding
+    N->>N: perform it all, and compare with the checkpoint
+    Note over N: keep what it came to, forget the rest
 ```
 
 ## What is in it
@@ -72,30 +74,23 @@ is handed. A silent admin is one who has not signed. Once enough, it stays so.
 
 ## What it does not give
 
-- Who has only a checkpoint cannot tell what happened before it. Someone who kept the
-  old history can always show that it is the right one: it ends with the hash the
-  checkpoint names.
-- The checkpoint itself says who the admins are. Somebody who makes up a whole group
-  makes up its admins too. A newcomer is protected by the admin they know: if that one
-  signed, the checkpoint is right.
-- Someone who was away since before the checkpoint cannot tell that it goes on from
-  what they had seen, unless somebody still has the part between.
+- **It does not prove who the admins are.** The checkpoint itself names them, and
+  somebody who makes up a whole group makes up its admins too. More admins signing
+  than not is enough to show it, not to believe it. The history proves it: performed
+  from the founding, it gives the admins even if all of them say otherwise.
+- **The history does not prove that it is the latest.** A server can stop at
+  yesterday's action, and an admin of long ago can sign another way on from their
+  own time. Both are found by comparing the last hash with that of somebody you know.
+- A device that has forgotten the history cannot show it to anybody. An admin's
+  device keeps it, so that the group can always leave its server.
 - It is only as small as what the group has come to. What can be added and never taken
-  off is in every checkpoint.
-- A server that never had the group cannot tell its checkpoint from one made up with the
-  same identifier. Whoever hands in a made-up one first holds that place on that server.
-  Nobody of the group is deceived by it, since the admins they know have not signed it;
-  whoever runs the server can take it away, or the group goes to another one.
-- A server that had the group works out itself what the group was at the action the
-  checkpoint stands at, and refuses one that says anything else. It keeps its own
-  history and only adds what came after. Of a checkpoint made after all it has recorded
-  it cannot tell whether it goes on from there, and refuses it.
+  off is in every checkpoint. What is taken off stays in the history, locked.
 
 ## In the model
 
 | What holds | Theorem | File in `lean/KelGroups/Sovereign` |
 |---|---|---|
-| A server with only the checkpoint accepts and refuses what one with the history does | `same_as_with_the_history`, `goes_on_the_same` | `Checkpoint` |
+| Who goes on from the checkpoint accepts and refuses what one with the history does | `same_as_with_the_history`, `goes_on_the_same` | `Checkpoint` |
 | So does one that has this group alone | `only_the_same` | `Checkpoint` |
 | One action, one checkpoint | `one_checkpoint` | `CheckpointCut` |
 | Every group can make one, whatever happened in it | `can_be_cut` | `CheckpointAlways` |

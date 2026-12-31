@@ -18,10 +18,10 @@ the submitted KEL events.
 module GroupIndexServerSpec (spec) where
 
 import Control.Monad (forM, unless)
-import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson (Value (..), encode, object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KeyMap
-import Data.Foldable (foldl')
+import Data.Foldable (foldl', toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
@@ -67,8 +67,10 @@ import MemberKelStoreSpec (withDb, withKels)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
 import ServerFixtures
-    ( getAs
+    ( bearer
+    , getAs
     , getSigned
+    , requestWith
     , signIn
     , testAccess
     , withoutSaid
@@ -84,6 +86,7 @@ import Test.QuickCheck
     , forAll
     , ioProperty
     , sublistOf
+    , vectorOf
     , (===)
     )
 
@@ -272,6 +275,13 @@ spec = describe "read endpoints" $ do
         prop
             "answers an id that is no group as it answers a stranger"
             noSuchGroup
+    describe "POST /groups/<gid>/news" $ modifyMaxSuccess (const 15) $ do
+        prop
+            "answers the index and, of each history, what the member said they have not"
+            newsAnswers
+        prop
+            "answers nobody but members, and only a question it reads"
+            newsRefused
     describe "INV-41-AFTER/http GET /kel/<prefix>?after=<sn>" $ modifyMaxSuccess (const 15) $ do
         prop
             "answers exactly the events with s > sn, oldest first; none past the tip"
@@ -328,6 +338,94 @@ kelsOf sc =
     Map.fromListWith
         (flip (<>))
         [(eventPrefix (event se), [se]) | se <- scLog sc]
+
+newsAnswers :: Property
+newsAnswers = forAll scenario $ \(sc, spare) -> ioProperty $ withSrv $ \srv -> do
+    mapM_ (submit srv) (scLog sc)
+    checks <- forM (Map.keys (expectedGroups sc)) $ \g -> do
+        let readers = maybe [] (members . roster) (chainOf g (scFinal sc))
+            path = "/groups/" <> T.unpack g
+        forM (zip [0 ..] readers) $ \(n, m) -> do
+            s <- signIn srv (identityOf sc m)
+            index <- getAs srv s path
+            let inIt = Map.restrictKeys (kelsOf sc) (Set.fromList (inIndex (snd index)))
+                -- of some they have nothing, of some all, of some a part, and
+                -- of some more than there is
+                have =
+                    Map.mapMaybe id . Map.fromList $
+                        [ (pfx, if k == 0 then Nothing else Just (k - 1))
+                        | ((pfx, _), k) <- zip (Map.toList inIt) (drop n (cycle spare))
+                        ]
+                new =
+                    Map.filter (not . null) $
+                        Map.mapWithKey
+                            (\pfx -> drop (maybe 0 (+ 1) (Map.lookup pfx have)))
+                            inIt
+            (status, body) <- askNews srv s g (object ["have" .= have])
+            pure $
+                conjoin
+                    [ (status, fmap (Map.map (map digestOf)) (newsIn body))
+                        === (200, Right (Map.map (map digestOf) new))
+                    , withoutSaid (without "news" body)
+                        === withoutSaid (snd index)
+                    ]
+    pure $ conjoin (concat checks)
+  where
+    scenario = (,) <$> genScenario <*> vectorOf 7 (chooseInt (0, 6))
+    inIndex = \case
+        Object o
+            | Just (Array kels) <- KeyMap.lookup "kels" o ->
+                [ p
+                | Object k <- toList kels
+                , Just (String p) <- [KeyMap.lookup "prefix" k]
+                ]
+        _ -> []
+    newsIn = \case
+        Object o
+            | Just (Object news) <- KeyMap.lookup "news" o ->
+                traverse fetched (KeyMap.toMapText news)
+        other -> Left (show other)
+    without k = \case
+        Object o -> Object (KeyMap.delete k o)
+        v -> v
+
+askNews :: Srv -> Text -> Text -> Value -> IO (Int, Value)
+askNews srv s g =
+    requestWith
+        srv
+        [bearer s]
+        "POST"
+        ("/groups/" <> T.unpack g <> "/news")
+        . Just
+        . encode
+
+newsRefused :: Property
+newsRefused =
+    forAll ((,) <$> genScenario <*> genMember) $ \(sc, fresh) ->
+        ioProperty $ withSrv $ \srv -> do
+            mapM_ (submit srv) (scLog sc)
+            mapM_ (postKel srv) (chEvents fresh)
+            stranger <- signIn srv fresh
+            checks <- forM (Map.keys (expectedGroups sc)) $ \g -> do
+                let all' = object ["have" .= object []]
+                r <- askNews srv stranger g all'
+                nobody <-
+                    request srv "POST" ("/groups/" <> T.unpack g <> "/news") $
+                        Just (encode all')
+                bad <-
+                    forM
+                        [ object []
+                        , object ["have" .= object ["x" .= (-1 :: Int)]]
+                        , object ["have" .= object ["x" .= (0.5 :: Double)]]
+                        , object ["have" .= object [], "more" .= True]
+                        ]
+                        (askNews srv stranger g)
+                pure $
+                    conjoin $
+                        refused 403 "notAMember" r
+                            : refused 401 "notSignedIn" nobody
+                            : map (refused 400 "notDecodable") bad
+            pure $ conjoin checks
 
 afterAnswers :: Property
 afterAnswers = forAll genScenario $ \sc -> ioProperty $ withSrv $ \srv -> do

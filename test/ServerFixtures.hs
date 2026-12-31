@@ -17,6 +17,7 @@ module ServerFixtures
     , serverName
     , testAccess
     , withServer
+    , serving
     , hostName
     , proofText
     , challenge
@@ -49,7 +50,7 @@ import KelGroups.Access
     )
 import KelGroups.Kel (MemberKel, kelEvents)
 import KelGroups.Kel.Codec (encodeSignedEvent)
-import KelGroups.Kel.Store (lookupMemberKel)
+import KelGroups.Kel.Store (MemberKels, lookupMemberKel)
 import KelGroups.Server (kelApp)
 import Keri.Cesr.DerivationCode (DerivationCode (..))
 import Keri.Cesr.Encode qualified as Cesr
@@ -78,7 +79,11 @@ testAccess = newAccess defaultLimits serverName (pure testTime)
 
 -- | A server on a fresh database with no static files.
 withServer :: (Srv -> IO a) -> IO a
-withServer act = withDb $ \path -> withKels path $ \kels -> do
+withServer act = withDb $ \path -> withKels path (`serving` act)
+
+-- | A server on what is stored here.
+serving :: MemberKels s -> (Srv -> IO a) -> IO a
+serving kels act = do
     mgr <- HC.newManager HC.defaultManagerSettings
     access <- testAccess
     Warp.testWithApplication

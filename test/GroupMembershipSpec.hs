@@ -204,7 +204,7 @@ spec = describe "KelGroups.Group (membership rule)" $
                             === fmap (Set.delete tB . fst) (rosterOf tGroup w1)
                         , fmap (sets . roster) (chainOf tGroup w2)
                             === rosterOf tGroup w2
-                        , rebuildChains Map.empty (hostedKels (wHosted w2))
+                        , rebuildChains (hostedKels (wHosted w2))
                             === Right (hostedChains (wHosted w2))
                         , refusedWith NotAMember $
                             attempt (sign tGroup tB (IApp d2) w2) w2

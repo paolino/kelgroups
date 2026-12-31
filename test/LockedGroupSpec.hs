@@ -20,6 +20,8 @@ module LockedGroupSpec
     , cast
     , ok
     , chainOf
+    , Changed (..)
+    , changed
     , reader
     , reads'
     , hears
@@ -77,7 +79,7 @@ import KelGroups.Locked
     , recipe
     )
 import KelGroups.Reading
-import KelGroups.Replay (lineOf)
+import KelGroups.Replay (From (Founding), lineOf)
 import Keri.Crypto.Ed25519 (KeyPair (..))
 import Keri.Event
     ( Event (Inception)
@@ -1012,10 +1014,10 @@ spec = describe "a group that has a key" $ do
                 [] -> error "no actions"
         either (error . show . snd) id again `shouldBe` chainOf w
         -- and for a member, from the histories a server gives them
-        lineOf Nothing (hostedKels (server w)) anna (Group.head (chainOf w))
+        lineOf Founding (hostedKels (server w)) anna (Group.head (chainOf w))
             `shouldBe` Right (chainOf w)
         lineOf
-            Nothing
+            Founding
             (Map.delete bruno (hostedKels (server w)))
             anna
             (Group.head (chainOf w))

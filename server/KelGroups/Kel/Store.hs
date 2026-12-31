@@ -25,9 +25,9 @@ open on a violation. A database holding group actions from before
 actions carried a time is refused: there is no migration. A group that came from
 another server also has a row in @group_since@: the address its admins
 had last moved it to by then. A group this server does not serve yet has
-a row in @group_waits@: the address it waits for the admins at. One that came
-without the history before a checkpoint has that in @group_checkpoint@, and the
-rows of its KELs go on from there. Member
+a row in @group_waits@: the address it waits for the admins at. The latest
+checkpoint its admins have signed for is in @group_checkpoint@, beside the
+history, which stays whole. Member
 events and group actions are decided against the in-memory state
 and persisted under one lock: a refusal writes nothing, an
 acceptance is one SQLite transaction and the state in
@@ -59,6 +59,8 @@ module KelGroups.Kel.Store
     , admitAction
     , deliverAction
     , startFrom
+    , holdOut
+    , heldOut
     , StoreRefusal (..)
     , ownKey
     , hostedNow
@@ -110,9 +112,11 @@ import KelGroups.Address (Address, address, addressText)
 import KelGroups.App (AppRefusal, AppRules (..))
 import KelGroups.Checkpoint
     ( Checkpoint (..)
+    , Unfit (..)
     , canonicalJson
     , decodeCheckpoint
     , encodeCheckpoint
+    , fits
     )
 import KelGroups.Copy
     ( Copy (..)
@@ -137,8 +141,7 @@ import KelGroups.Group
     , admit
     , advance
     , asksForRules
-    , chainCheckpoint
-    , chainCount
+    , chainActions
     , chainGroup
     , chainPeople
     , decodeAction
@@ -152,15 +155,12 @@ import KelGroups.Group
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
-    , Standing (..)
-    , fromStanding
     , host
     , kelEvents
     , kelHome
     , kelPrefix
     , newerKindReason
     , replayKel
-    , replayOn
     , rotate
     )
 import KelGroups.Kel qualified as Kel
@@ -214,6 +214,8 @@ data MemberKels s = MemberKels
     -}
     , mksState :: TVar (Hosted, Map Text s)
     -- ^ KELs, chains and application states, as committed
+    , mksPoints :: TVar (Map Text Checkpoint)
+    -- ^ The latest checkpoint held out of each group, as committed
     }
 
 -- | A stored event row: prefix, sn, event bytes, signatures, digest.
@@ -327,7 +329,7 @@ openMemberKelsWith firstKey waiting rules clock path =
             \, checkpoint TEXT NOT NULL \
             \)"
         signer <- keptSigner conn firstKey
-        kept <-
+        shown <-
             query_ conn "SELECT group_id, checkpoint FROM group_checkpoint"
         came <-
             query_ conn "SELECT group_id, address FROM group_since"
@@ -343,28 +345,31 @@ openMemberKelsWith firstKey waiting rules clock path =
                 conn
                 "SELECT prefix, sn, event_bytes, signatures, digest \
                 \FROM member_kel_events ORDER BY prefix, sn"
-        state <-
+        (state, points) <-
             either
                 (fail . ("member KEL store refuses to open: " <>))
                 pure
                 $ do
-                    points <- Map.fromList <$> traverse checkpointRow kept
-                    stands <- traverse standsAt (peopleOf points)
-                    kels <- loadKels stands rows
-                    chains <- rebuildChains points kels
+                    kels <- loadKels rows
+                    chains <- rebuildChains kels
                     since <- Map.fromList <$> traverse (cameFrom chains) came
                     waited <-
                         Map.fromList <$> traverse (cameFrom chains) expected
                     apps <- traverse (application rules) chains
+                    points <-
+                        Map.fromList <$> traverse (checkpointRow kels chains) shown
                     pure
-                        ( Hosted
-                            { hostedKels = kels
-                            , hostedChains = chains
-                            , hostedSince = since
-                            , hostedWaits = waited
-                            , hostedLeft = departed
-                            }
-                        , apps
+                        (
+                            ( Hosted
+                                { hostedKels = kels
+                                , hostedChains = chains
+                                , hostedSince = since
+                                , hostedWaits = waited
+                                , hostedLeft = departed
+                                }
+                            , apps
+                            )
+                        , points
                         )
         known <-
             Set.fromList . map fromOnly
@@ -380,6 +385,7 @@ openMemberKelsWith firstKey waiting rules clock path =
                 forM_ (Map.keys unknown) (arrived conn now)
         lock <- newMVar ()
         var <- newTVarIO state
+        out <- newTVarIO points
         answered <- query_ conn "SELECT time FROM last_answer"
         said <- newIORef (maybe 0 fromOnly (listToMaybe answered))
         pure
@@ -393,6 +399,7 @@ openMemberKelsWith firstKey waiting rules clock path =
                 , mksSigner = signer
                 , mksSaidAt = said
                 , mksState = var
+                , mksPoints = out
                 }
 
 {- | The same, for an application that has these versions of its rules and no
@@ -430,26 +437,20 @@ cameFrom chains (g, a) = do
     (g,) <$> first ((T.unpack g <>) . (": " <>) . T.unpack) (address a)
 
 -- | A row of @group_checkpoint@.
-checkpointRow :: (Text, Text) -> Either String (Text, Checkpoint)
-checkpointRow (g, bytes) = do
+checkpointRow
+    :: Map Text MemberKel
+    -> Map Text Chain
+    -> (Text, Text)
+    -> Either String (Text, Checkpoint)
+checkpointRow kels chains (g, bytes) = do
     c <-
         first at $
             eitherDecodeStrict (TE.encodeUtf8 bytes) >>= decodeCheckpoint
-    unless (pointGroup c == g) $ Left (at "of another group")
+    chain <- maybe (Left (at "no such group")) Right (Map.lookup g chains)
+    first (at . show) (fits kels chain c)
     pure (g, c)
   where
     at why = "checkpoint of " <> T.unpack g <> ": " <> why
-
-peopleOf :: Map Text Checkpoint -> Map Text Standing
-peopleOf points =
-    Map.fromList
-        [(standingPrefix s, s) | c <- Map.elems points, s <- pointPeople c]
-
-standsAt :: Standing -> Either String MemberKel
-standsAt s =
-    first
-        (\r -> "KEL " <> T.unpack (standingPrefix s) <> ": " <> show r)
-        (fromStanding s)
 
 application :: AppRules s -> Chain -> Either String s
 application rules chain =
@@ -762,18 +763,6 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
                                     "INSERT INTO group_since (group_id, address) \
                                     \VALUES (?, ?)"
                                     (g, addressText a)
-                            execute
-                                mksConn
-                                "DELETE FROM group_checkpoint WHERE group_id = ?"
-                                (Only g)
-                            forM_ (chainCheckpoint startedChain) $ \c ->
-                                execute
-                                    mksConn
-                                    "INSERT INTO group_checkpoint (group_id, checkpoint) \
-                                    \VALUES (?, ?)"
-                                    ( g
-                                    , TE.decodeUtf8 (canonicalJson (encodeCheckpoint c))
-                                    )
                             stopsWaiting mksConn g
                             forM_ (Map.lookup g (hostedWaits startedHosted)) $ \a ->
                                 execute
@@ -785,7 +774,7 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
                                     , addressText a
                                     , Set.member g (hostedLeft startedHosted)
                                     )
-                        atomically $
+                        atomically $ do
                             writeTVar mksState (startedHosted, Map.insert g app apps)
                     pure (Right (chainGroup startedChain))
   where
@@ -798,6 +787,38 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
             first (uncurry AppRefusedCopy) $
                 snd <$> replayChain mksRules (startedChain s)
         pure (s, app)
+
+{- | Hold this checkpoint out to the members of its group, instead of an earlier
+one. Refused when it is not of the history here, or too few admins have signed
+for it. An earlier one than the one held out changes nothing.
+-}
+holdOut :: MemberKels s -> Text -> Checkpoint -> IO (Either Unfit ())
+holdOut MemberKels{mksConn, mksLock, mksState, mksPoints} g c =
+    withMVar mksLock $ \() -> do
+        (Hosted{hostedKels, hostedChains}, _) <- readTVarIO mksState
+        points <- readTVarIO mksPoints
+        case (Map.lookup g hostedChains, Map.lookup g points) of
+            (Nothing, _) -> pure (Left NotOfThisHistory)
+            (Just chain, before) -> case fits hostedKels chain c of
+                Left why -> pure (Left why)
+                Right ()
+                    | any ((>= pointCount c) . pointCount) before -> pure (Right ())
+                    | otherwise -> do
+                        uninterruptibleMask_ $ do
+                            withImmediateTransaction mksConn $
+                                execute
+                                    mksConn
+                                    "INSERT OR REPLACE INTO group_checkpoint \
+                                    \(group_id, checkpoint) VALUES (?, ?)"
+                                    ( g
+                                    , TE.decodeUtf8 (canonicalJson (encodeCheckpoint c))
+                                    )
+                            atomically $ writeTVar mksPoints (Map.insert g c points)
+                        pure (Right ())
+
+-- | The latest checkpoint held out of a group.
+heldOut :: MemberKels s -> Text -> IO (Maybe Checkpoint)
+heldOut MemberKels{mksPoints} g = Map.lookup g <$> readTVarIO mksPoints
 
 -- | Forget the address a group was waited for at.
 stopsWaiting :: Connection -> Text -> IO ()
@@ -838,7 +859,7 @@ sayLast
 sayLast kels now Hosted{hostedChains} g =
     forM (Map.lookup g hostedChains) $ \chain ->
         saying kels now $
-            Last g (chainCount chain) (head chain)
+            Last g (length (chainActions chain)) (head chain)
 
 {- | That an action is refused. The last action of the group is told only to
 who is in it. Called under the lock.
@@ -969,34 +990,25 @@ toRow SignedEvent{event, signatures} =
     )
 
 {- | Rebuild every stored KEL through the rule. A history that is only newer
-does not hide a fault in another one: the fault is what is said. Those of whom
-a checkpoint says what they were go on from there.
+does not hide a fault in another one: the fault is what is said.
 -}
-loadKels
-    :: Map Text MemberKel -> [Row] -> Either String (Map Text MemberKel)
-loadKels stands rows =
-    case partitionEithers
-        (map (loadKel stands) (groupBy ((==) `on` rowPrefix) rows)) of
+loadKels :: [Row] -> Either String (Map Text MemberKel)
+loadKels rows =
+    case partitionEithers (map loadKel (groupBy ((==) `on` rowPrefix) rows)) of
         (unread, kels) -> case sortOn fst unread of
             (_, why) : _ -> Left why
-            [] -> Right (Map.union (Map.fromList kels) stands)
+            [] -> Right (Map.fromList kels)
   where
     rowPrefix (p, _, _, _, _) = p
 
 -- | A history, or whether it is only newer and why it was not read.
-loadKel
-    :: Map Text MemberKel -> [Row] -> Either (Bool, String) (Text, MemberKel)
-loadKel stands rows = do
+loadKel :: [Row] -> Either (Bool, String) (Text, MemberKel)
+loadKel rows = do
     ses <- traverse (first (False,) . fromRow) rows
     case ses of
         [] -> Left (False, "empty KEL")
         e : es -> do
-            kel <-
-                either (Left . refused) Right $
-                    maybe
-                        (replayKel e es)
-                        (`replayOn` ses)
-                        (Map.lookup pfx stands)
+            kel <- either (Left . refused) Right (replayKel e es)
             pure (kelPrefix kel, kel)
   where
     refused r = (r == NewerKind, "KEL " <> T.unpack pfx <> ": " <> why r)

@@ -1,4 +1,5 @@
 {-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE TupleSections #-}
 
 {- |
 Module      : KelGroups.Checkpoint
@@ -25,6 +26,11 @@ with no spaces and with the keys of every object in order:
 > , "people": [<identity>, ..], "key": <the key's last change>
 > , "inside": <what the application has come to, locked> }
 
+Whoever goes on from one needs of each identity only the events after the one it
+names ('standings', 'withNews'). They may have made it themselves, to forget what
+they have read, or have it from the server, which holds out the latest that is
+right ('fits').
+
 What is in it is only of groups whose content is locked. What the application
 has come to is written and read by "KelGroups.Reading".
 -}
@@ -34,9 +40,17 @@ module KelGroups.Checkpoint
     , decodeCheckpoint
     , checkpointPrint
     , canonicalJson
+
+      -- * Going on from one
+    , standings
+    , withNews
+
+      -- * Holding one out
+    , fits
+    , Unfit (..)
     ) where
 
-import Control.Monad (unless, void, when)
+import Control.Monad (forM, unless, void, when)
 import Data.Aeson (Value (..), object, withObject, (.:), (.=))
 import Data.Aeson.Encoding
     ( Encoding
@@ -48,9 +62,11 @@ import Data.Aeson.Encoding
     )
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseEither)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as LB
 import Data.Foldable (toList)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
@@ -58,19 +74,36 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import KelGroups.Address (address, addressText)
 import KelGroups.Group
-    ( Checkpoint (..)
+    ( Action (prev)
+    , Chain
+    , Checkpoint (..)
     , Coming (..)
     , Group (..)
     , KeyCopy (..)
     , KeyThen (..)
     , Proposal (..)
     , Roster (..)
+    , Vouching (..)
+    , chainActions
+    , chainCheckpoint
+    , chainId
+    , cutAt
     , encodeConfig
     , encodeMutation
     , parseConfig
     , parseMutation
+    , vouching
     )
-import KelGroups.Kel (Standing (..), canonical)
+import KelGroups.Kel
+    ( KelRefusal (..)
+    , MemberKel
+    , Standing (..)
+    , canonical
+    , fromStanding
+    , kelPrefix
+    , replayKel
+    , replayOn
+    )
 import KelGroups.Kel.Codec (base64Of, exactKeys)
 import KelGroups.Locked (copySize)
 import KelGroups.ServerKey (ServerKey, serverKey, serverKeyText)
@@ -78,6 +111,7 @@ import Keri.Cesr.DerivationCode (DerivationCode (Blake2bDigest))
 import Keri.Cesr.Encode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (..))
 import Keri.Crypto.Blake3 qualified as Blake3
+import Keri.Kel (SignedEvent)
 
 format :: Text
 format = "kelgroups 1"
@@ -101,6 +135,75 @@ canonicalJson = LB.toStrict . encodingToLazyByteString . go
         Array xs -> list go (toList xs)
         other -> value other
 
+{- | The histories of those in a checkpoint, as far as it has them: nothing but
+where each goes on from.
+-}
+standings
+    :: Checkpoint -> Either (Text, KelRefusal) (Map Text MemberKel)
+standings c =
+    Map.fromList
+        <$> forM
+            (pointPeople c)
+            (\s -> let x = standingPrefix s in (x,) <$> first (x,) (fromStanding s))
+
+{- | Histories with what was signed since. Whoever is not among them yet comes
+whole.
+-}
+withNews
+    :: Map Text MemberKel
+    -> Map Text [SignedEvent]
+    -> Either (Text, KelRefusal) (Map Text MemberKel)
+withNews kels news = Map.union <$> Map.traverseWithKey grown news <*> pure kels
+  where
+    grown x events = first (x,) $ do
+        kel <- case (Map.lookup x kels, events) of
+            (Just kel, _) -> replayOn kel events
+            (Nothing, e : es) -> replayKel e es
+            (Nothing, []) -> Left Unhosted
+        if kelPrefix kel == x then Right kel else Left Unhosted
+
+-- | Why a server does not hold a checkpoint out to the members.
+data Unfit
+    = -- | It is not what this history comes to at that place
+      NotOfThisHistory
+    | -- | These admins have not signed for it, and are too many
+      NotSignedBy [Text]
+    deriving stock (Show, Eq)
+
+{- | Whether a checkpoint is of this history and enough admins have signed for
+it. What is locked in it only the members can tell, and the admins' signatures
+are for that too. The place and the signatures are looked at first, being quick.
+-}
+fits :: Map Text MemberKel -> Chain -> Checkpoint -> Either Unfit ()
+fits kels chain c = do
+    let after = drop (pointCount c - before) (chainActions chain)
+        Vouching{notVouching, vouchedEnough} =
+            vouching (pointState c) (pointHead c) (checkpointPrint c) after
+    unless (pointGroup c == chainId chain && before <= pointCount c) $
+        Left NotOfThisHistory
+    unless (all ((== Just (pointHead c)) . prev) (take 1 after)) $
+        Left NotOfThisHistory
+    unless vouchedEnough $ Left (NotSignedBy notVouching)
+    unless
+        (cutAt kels chain (pointCount c) == Just c{pointInside = T.empty})
+        $ Left NotOfThisHistory
+  where
+    before = maybe 0 pointCount (chainCheckpoint chain)
+
+encodePerson :: Standing -> Value
+encodePerson s =
+    object
+        [ "id" .= standingPrefix s
+        , "introduction" .= standingIntroduction s
+        , "tip" .= standingTip s
+        , "sn" .= standingSn s
+        , "keys" .= standingKeys s
+        , "threshold" .= standingThreshold s
+        , "nextKeys" .= standingNextKeys s
+        , "nextThreshold" .= standingNextThreshold s
+        , "quantum" .= standingQuantum s
+        ]
+
 encodeCheckpoint :: Checkpoint -> Value
 encodeCheckpoint
     Checkpoint
@@ -120,7 +223,7 @@ encodeCheckpoint
             , "count" .= pointCount
             , "state" .= state pointState
             , "madeFor" .= pointMadeFor
-            , "people" .= map person pointPeople
+            , "people" .= map encodePerson pointPeople
             , "key" .= key pointKey
             , "inside" .= pointInside
             ]
@@ -152,18 +255,7 @@ encodeCheckpoint
                 , "to" .= addressText comeTo
                 , "key" .= serverKeyText comeKey
                 ]
-        person s =
-            object
-                [ "id" .= standingPrefix s
-                , "introduction" .= standingIntroduction s
-                , "tip" .= standingTip s
-                , "sn" .= standingSn s
-                , "keys" .= standingKeys s
-                , "threshold" .= standingThreshold s
-                , "nextKeys" .= standingNextKeys s
-                , "nextThreshold" .= standingNextThreshold s
-                , "quantum" .= standingQuantum s
-                ]
+
         key KeyThen{keyThenAt, keyThenPrev, keyThenPrint, keyThenCopies} =
             object
                 [ "at" .= keyThenAt

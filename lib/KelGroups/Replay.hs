@@ -17,11 +17,12 @@ module KelGroups.Replay
     , replayChain
     , ReplayError (..)
     , replayGroup
+    , From (..)
     , lineOf
     , advanceTo
     ) where
 
-import Control.Monad (foldM, unless)
+import Control.Monad (foldM, forM_, unless)
 import Data.Bifunctor (first)
 import Data.List (sort)
 import Data.List qualified as List
@@ -34,6 +35,7 @@ import KelGroups.App
     , AppRules (..)
     , Happening
     )
+import KelGroups.Checkpoint (checkpointPrint)
 import KelGroups.Group
     ( Action (..)
     , Chain
@@ -43,11 +45,13 @@ import KelGroups.Group
     , Move (..)
     , Payload (..)
     , Stepped (..)
+    , Vouching (..)
     , actionDigest
     , advance
     , chainActions
     , chainCheckpoint
     , chainFrom
+    , chainId
     , clockSkew
     , decodeAction
     , emptyGroup
@@ -55,8 +59,14 @@ import KelGroups.Group
     , goingOn
     , moveOf
     , step
+    , vouching
     )
-import KelGroups.Kel (MemberKel, kelEvents)
+import KelGroups.Kel
+    ( MemberKel
+    , Standing (..)
+    , kelEvents
+    , standsFrom
+    )
 import Keri.Event (Event (..), eventSequenceNumber)
 import Keri.Kel (SignedEvent (..))
 
@@ -120,6 +130,10 @@ data ReplayError
       ReplayRuleBroken Text GroupRefusal
     | -- | The application refuses an action of the line
       ReplayAppRefused Text AppRefusal
+    | -- | Not enough admins have signed for the checkpoint: these have not
+      ReplayNotVouched [Text]
+    | -- | The history of this identity goes on from elsewhere
+      ReplayNotFromThere Text
     deriving stock (Show, Eq)
 
 {- | The group with this id and head, rebuilt from fetched KELs only.
@@ -135,22 +149,41 @@ replayGroup
     -> Text
     -> Either ReplayError (Group, s)
 replayGroup rules kels g h = do
-    chain <- lineOf Nothing kels g h
+    chain <- lineOf Founding kels g h
     either
         (\(d, r) -> Left (ReplayAppRefused d r))
         Right
         (replayChain rules chain)
 
+-- | Where a reader begins.
+data From
+    = -- | At the founding, with every history whole
+      Founding
+    | {- | At a checkpoint the reader made of what they had read themselves, so
+      that they could forget the history before
+      -}
+      Own Checkpoint
+    | {- | At one they were given, for which more of its admins must have signed
+      than have not. Who they are is for the reader to know ('vouching')
+      -}
+      Given Checkpoint
+    deriving stock (Show, Eq)
+
 {- | The same line, as far as the group rules judge it: from the genesis, or
-from this checkpoint of the group.
+from a checkpoint of the group, whatever the server says of it. The histories
+of those in the checkpoint go on from where it has them, all others being
+whole ("KelGroups.Checkpoint").
 -}
 lineOf
-    :: Maybe Checkpoint
+    :: From
     -> Map Text MemberKel
     -> Text
     -> Text
     -> Either ReplayError Chain
-lineOf point kels g h = do
+lineOf beginning kels g h = do
+    forM_ (Map.toAscList kels) $ \(pfx, kel) ->
+        unless (standsFrom kel == Map.lookup pfx stands) $
+            Left (ReplayNotFromThere pfx)
     everyAction <- traverse decoded interactions
     let byDigest =
             Map.fromList [(actionDigest a, a) | a <- everyAction]
@@ -179,14 +212,34 @@ lineOf point kels g h = do
                 , actionDigest a `Set.notMember` onLine
                 ]
     mapM_ (Left . ReplayNotOnLine) (take 1 off)
-    first (\(a, r) -> ReplayRuleBroken (actionDigest a) r) $
-        either
-            (goingOn people . fromCheckpoint)
-            (chainFrom people)
-            begun
-            line
+    chain <-
+        first (\(a, r) -> ReplayRuleBroken (actionDigest a) r) $
+            either
+                (goingOn people . fromCheckpoint)
+                (chainFrom people)
+                begun
+                line
+    unless (chainId chain == g) $ Left (ReplayNotOnLine h)
+    case beginning of
+        Given c -> do
+            let Vouching{notVouching, vouchedEnough} =
+                    vouching
+                        (pointState c)
+                        (pointHead c)
+                        (checkpointPrint c)
+                        (chainActions chain)
+            unless vouchedEnough $ Left (ReplayNotVouched notVouching)
+        _ -> pure ()
+    pure chain
   where
+    point = case beginning of
+        Founding -> Nothing
+        Own c -> Just c
+        Given c -> Just c
     people = (`Map.lookup` kels)
+    stands =
+        Map.fromList
+            [(standingPrefix s, s) | Just c <- [point], s <- pointPeople c]
     interactions =
         [ (pfx, se)
         | (pfx, kel) <- Map.toList kels

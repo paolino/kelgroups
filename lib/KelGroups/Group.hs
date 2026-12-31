@@ -2033,27 +2033,20 @@ goingOn people =
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
 @prev@ links from its only genesis (Lean @ChainLine@) that 'chainFrom'
-accepts, or from the checkpoint it goes on from.
+accepts.
 -}
 rebuildChains
-    :: Map Text Checkpoint
-    -> Map Text MemberKel
-    -> Either String (Map Text Chain)
-rebuildChains points kels = do
+    :: Map Text MemberKel -> Either String (Map Text Chain)
+rebuildChains kels = do
     actions <- traverse toAction interactions
-    let geneses =
-            map Left (Map.elems points)
-                <> [Right a | a <- actions, isGenesis (payload a)]
+    let geneses = [a | a <- actions, isGenesis (payload a)]
         links =
             Map.fromListWith
                 (flip (<>))
                 [((gid a, h), [a]) | a <- actions, Just h <- [prev a]]
     chains <- traverse (line (length actions) links) geneses
-    unless
-        ( Set.size (Set.fromList (map (either pointGroup gid) geneses))
-            == length geneses
-        )
-        $ Left "a group is founded twice"
+    unless (Set.size (Set.fromList (map gid geneses)) == length geneses) $
+        Left "a group is founded twice"
     unless
         (sum (map (length . chainActions) chains) == length actions)
         $ Left "an action's prev does not resolve in its group's chain"
@@ -2067,21 +2060,17 @@ rebuildChains points kels = do
     toAction se =
         first (\r -> at se <> ": not a group action, " <> show r) $
             decodeAction se
-    line fuel links begun = do
-        rest <- follow fuel (either pointHead actionDigest begun)
-        first (\(a, r) -> at (signed a) <> ": " <> show r) $
-            either
-                (goingOn (`Map.lookup` kels) . fromCheckpoint)
-                (chainFrom (`Map.lookup` kels))
-                begun
-                rest
+    line fuel links g = do
+        rest <- follow fuel (actionDigest g)
+        first
+            (\(a, r) -> at (signed a) <> ": " <> show r)
+            (chainFrom (`Map.lookup` kels) g rest)
       where
-        g = either pointGroup gid begun
-        named = "group " <> T.unpack g
+        named = "group " <> T.unpack (gid g)
         follow n h
             | n < 0 = Left (named <> ": prev links loop")
             | otherwise =
-                case Map.findWithDefault [] (g, h) links of
+                case Map.findWithDefault [] (gid g, h) links of
                     [] -> Right []
                     [a] -> (a :) <$> follow (n - 1) (actionDigest a)
                     _ -> Left (named <> ": two actions with one prev")

@@ -55,6 +55,7 @@ module KelGroups.Reading
 
       -- * Checkpoints
     , checkpointOf
+    , checkpointIsTrue
     , Uncut (..)
 
       -- * Writing
@@ -480,12 +481,54 @@ readChain
     -> Set Text
     -> Chain
     -> Either Stopped (Reading s)
-readChain program me kels known chain = do
+readChain = readTo Nothing
+
+{- | Whether a checkpoint is what this history comes to there, also in what is
+locked: for somebody who began from it and has the history now, or who has it
+and is shown one that others signed for.
+-}
+checkpointIsTrue
+    :: Program s
+    -> Reader
+    -> Map Text MemberKel
+    -> Set Text
+    -> Chain
+    -> Checkpoint
+    -> Either Stopped Bool
+checkpointIsTrue program me kels known chain c
+    | cutAt kels chain (pointCount c) /= Just c{pointInside = T.empty} =
+        Right False
+    | otherwise = do
+        Reading{readState, readKeys} <-
+            readTo (Just (pointCount c)) program me kels known chain
+        pure $
+            inside readKeys == Just (canonicalJson (save program readState))
+  where
+    inside held = do
+        k <- heldKey <$> find ((== keyThenAt (pointKey c)) . heldAt) held
+        bytes64 (pointInside c)
+            >>= openWhole (Place (pointGroup c) (pointHead c)) k
+
+{- | The same as 'readChain' as far as this place, with the keys the reader has
+from the whole.
+-}
+readTo
+    :: Maybe Int
+    -> Program s
+    -> Reader
+    -> Map Text MemberKel
+    -> Set Text
+    -> Chain
+    -> Either Stopped (Reading s)
+readTo upTo program me kels known chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
     (group0, state0) <-
         maybe (pure (emptyGroup, start program)) stood point
     (group, state, shown, countersigned) <-
-        foldM (one keys) (group0, state0, [], Nothing) actions
+        foldM
+            (one keys)
+            (group0, state0, [], Nothing)
+            (maybe id (take . subtract (maybe 0 pointCount point)) upTo actions)
     pure
         Reading
             { readGroup = group
@@ -687,11 +730,10 @@ checkpointOf
     -> Chain
     -> Reading s
     -> Either Uncut Checkpoint
-checkpointOf program kels chain Reading{readGroup, readState, readKeys, lastGood} = do
+checkpointOf program kels chain Reading{readGroup, readState, readKeys} = do
     madeFor <- maybe (Left InTheClear) Right (chainLocked chain)
     Held{heldAt, heldKey} <-
-        maybe (Left KeyToMake) Right $
-            guard lastGood *> listToMaybe readKeys
+        maybe (Left KeyToMake) Right $ listToMaybe readKeys
     unless (map fst madeFor == Set.toAscList (Set.fromList inside)) $
         Left KeyToMake
     case [ x
@@ -702,6 +744,7 @@ checkpointOf program kels chain Reading{readGroup, readState, readKeys, lastGood
         missing -> Left (WithoutHistory missing)
     clear <-
         maybe (Left KeyToMake) Right $ cutAt kels chain (chainCount chain)
+    -- a last key that was not right is not held
     unless (keyThenAt (pointKey clear) == heldAt) $ Left KeyToMake
     pure
         clear
