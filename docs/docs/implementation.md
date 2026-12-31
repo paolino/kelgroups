@@ -55,6 +55,7 @@ and is told every change to the members.
 | `KelGroups.Reading` | pure | A group only its members can read: its state, and what goes beside an action |
 | `KelGroups.Address` | pure | The address of a server, in its only spelling |
 | `KelGroups.Copy` | pure | A whole group in one value, and what a server makes of one |
+| `KelGroups.Checkpoint` | pure | The one way a [checkpoint](checkpoints.md) is written, and its print |
 | `KelGroups.Vote.*` | pure | Vote substrate for applications |
 | `KelGroups.X25519` | pure | What two X25519 keys agree on |
 | `KelGroups.ServerKey` | pure | The key a server signs with, as it is written |
@@ -237,6 +238,7 @@ the text a reader signs.
 | `/groups/<gid>` | GET | The [group index](#group-index), for a current member |
 | `/groups/<gid>/kel/<prefix>[?after=<sn>]` | GET | The history of an identity that is or was in the group, for a current member |
 | `/groups/<gid>/copy` | GET | The [whole group](moving-a-group.md) in one value, for a current member, also after it has moved |
+| `/groups/<gid>/checkpoint` | GET | The [checkpoint](checkpoints.md) the group's history here goes on from, for a current member; `null` when it is here from its founding |
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
@@ -344,6 +346,17 @@ that the group has left takes a copy only if it has every action recorded there 
 and goes on saying where the group went while it waits for it again (table `group_waits`, column
 `had_left`). Why, and what a copy cannot prove, is in [Moving a group](moving-a-group.md).
 
+A copy may begin with a [checkpoint](checkpoints.md): `{"copy": "kelgroups 2", "group": id,
+"checkpoint": {..}, "kels": [..]}`, each history from where the checkpoint has it.
+`KelGroups.Reading.checkpointOf` makes the checkpoint of the last action from what a member has
+read, `KelGroups.Checkpoint.checkpointPrint` is what the admins sign with the action
+`{"t": "vouch", "at", "print"}`, and `KelGroups.Copy.copySince` leaves out of a copy what came
+before. The server takes it when more admins of the checkpoint have signed for it, among the
+actions in the copy, than have not. It keeps the checkpoint (table `group_checkpoint`), and the
+histories go on from there also when it opens the database again. `KelGroups.Reading.Program` asks the
+application for `save` and `load`: the whole state as a value, and back. What `save` leaves out
+is lost.
+
 | Endpoint | Method | Description |
 |---|---|---|
 | `/groups` | POST | Take a group from its copy, sent by anybody: 200 `{"group"}` when its history ends with the move to the name the request was sent to, and it is served; 202 `{"group", "waits"}` when it does not, and the server waits at that address |
@@ -366,6 +379,7 @@ action that creates a group: the group's id is its founder's identifier.
 | an admin has said here that the group comes: no other copy is taken | 409 | `signedToComeHere` |
 | a history other than the one recorded here, or a copy that parts from the one waiting here, with the identifier | 409 | `diverges` |
 | the group has left this server, and the copy lacks actions that are recorded of it here | 409 | `lacksRecorded` |
+| too few admins have signed for the checkpoint, with those who have not | 403 | `notVouched` |
 
 `stillServed`, `signedToComeHere`, `diverges` and `lacksRecorded` are answered only for a copy that
 some server would take, so that nobody learns from them which groups are here.
@@ -489,14 +503,15 @@ and re-checks everything.
  "proposals": [{"id": "<digest>", "proposer": "<prefix>", "mutation": <mutation>,
                 "approvals": ["<prefix>"], "due": null}],
  "coming": [{"admin": "<prefix>", "to": "<address>", "key": "<server key>"}],
- "movedTo": null, "waits": null, "server": "<server key>",
+ "movedTo": null, "waits": null, "checkpoint": null, "server": "<server key>",
  "said": {"key": "…", "text": "…", "signature": "…"}}
 ```
 
 `movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
 `waits` is the address this server waits for the group at, null when it serves it; `coming` is
 what admins have said so far about where the group comes. A server that the group left and that
-waits for it again says both, until the group has arrived.
+waits for it again says both, until the group has arrived. `checkpoint` is the action whose
+[checkpoint](checkpoints.md) the history here goes on from, null when it is here from its founding.
 
 An admin says it with the payload `{"t": "come", "to": "<address>", "key": "<server key>"}`. Its
 anchor carries nothing beside it, also in a [group that has a key](locked-groups.md). It opens no
@@ -716,6 +731,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `MoveSpec` | A copy of a group, the server a group left, the one that starts it, and `POST /groups` |
 | `InterruptionSpec` | An admission stopped at named points, by killing the program and by an exception |
 | `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
+| `CheckpointSpec` | A group on two servers, one with everything and one given a checkpoint, over generated runs: nobody can tell them apart; who has to sign, and what is refused |
 | `WaitingSpec` | What is kept of identities that are in no group |
 | `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |

@@ -230,6 +230,7 @@ indexBody tips Seen{..} w g =
         , "time" .= testTime
         , "movedTo" .= Null
         , "waits" .= Null
+        , "checkpoint" .= Null
         , "coming" .= ([] :: [Value])
         ]
   where

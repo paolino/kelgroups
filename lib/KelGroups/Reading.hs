@@ -53,6 +53,10 @@ module KelGroups.Reading
     , readAt
     , nothingInClear
 
+      -- * Checkpoints
+    , checkpointOf
+    , Uncut (..)
+
       -- * Writing
     , Fresh (..)
     , write
@@ -60,7 +64,7 @@ module KelGroups.Reading
     , Unwritten (..)
     ) where
 
-import Control.Monad (foldM, guard, when)
+import Control.Monad (foldM, guard, unless, when)
 import Data.Aeson
     ( Value
     , decodeStrict
@@ -91,15 +95,18 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import KelGroups.App (AppRefusal (..), AppRules (..), Happening)
+import KelGroups.Checkpoint (canonicalJson)
 import KelGroups.Group
     ( Action (..)
     , Chain
+    , Checkpoint (..)
     , Config (rulesVersion)
     , Group (config, groupRoster, place)
     , Holder
     , KeyBack (..)
     , KeyChange (..)
     , KeyCopy (..)
+    , KeyThen (..)
     , Locking (..)
     , Move (..)
     , Payload (Add, App, Come, Present)
@@ -109,9 +116,13 @@ import KelGroups.Group
     , advance
     , asksForRules
     , chainActions
+    , chainCheckpoint
+    , chainCount
     , chainId
     , chainLocked
+    , chainPeople
     , clockSkew
+    , cutAt
     , emptyGroup
     , head
     , holdersOf
@@ -124,6 +135,7 @@ import KelGroups.Kel
     , currentKeys
     , kelPrefix
     , quantumFor
+    , standing
     )
 import KelGroups.Kel.Codec (exactKeys)
 import KelGroups.Locked
@@ -139,6 +151,12 @@ data Program s = Program
     { start :: s
     , version :: Natural -> Maybe (AppRules s)
     , print' :: s -> Text
+    , save :: s -> Value
+    {- ^ The whole state, for a checkpoint. All of it: what is left out is
+    lost, and the group then goes on otherwise than with its history
+    -}
+    , load :: Value -> Maybe s
+    -- ^ The inverse of 'save'
     }
 
 -- | Who reads, and the seed of each key they have signed with.
@@ -216,6 +234,10 @@ data Stopped
       NoKeyYet
     | -- | The application refuses an action everybody can read
       Broken Text AppRefusal
+    | {- | What is locked in the checkpoint does not open with its key, or is
+      not what this program writes there
+      -}
+      BadCheckpoint
     deriving stock (Eq, Show)
 
 -- | What is locked in an action.
@@ -295,12 +317,20 @@ unopened c = [copyMember x | x <- keyCopies c, copyLocked x == nothing]
 
 -- | The key in the reader's copy, whatever the rest of the change is.
 mine :: Reader -> Action -> Maybe GroupKey
-mine Reader{readerId, readerSeeds} a = do
-    KeyChange{keyCopies} <- keyChange (locking a)
+mine me a = keyChange (locking a) >>= myCopy me (placeOf a) . keyCopies
+
+-- | The key in the reader's copy among these, made in this place.
+myCopy :: Reader -> Place -> [KeyCopy] -> Maybe GroupKey
+myCopy Reader{readerId, readerSeeds} at copies = do
     KeyCopy{copyWith, copyLocked} <-
-        find ((== readerId) . copyMember) keyCopies
+        find ((== readerId) . copyMember) copies
     seed <- Map.lookup copyWith readerSeeds
-    bytes64 copyLocked >>= openCopy (placeOf a) readerId seed
+    bytes64 copyLocked >>= openCopy at readerId seed
+
+-- | Where the key in force at a checkpoint was made.
+placeThen :: Checkpoint -> Place
+placeThen Checkpoint{pointGroup, pointKey} =
+    Place pointGroup (keyThenPrev pointKey)
 
 {- | The name of one check of a change: of this action, with the change it
 brings, after the key that this one before brought.
@@ -349,12 +379,22 @@ brings kels a before c k =
 
 {- | Every key this reader finds, by the action that brought it: from each copy
 of theirs, back from key to key (Lean @gathered@). A key that has not the
-fingerprint in its action is not the one it brought.
+fingerprint in its action is not the one it brought. Of a history that goes on
+from a checkpoint the first is the one in force there (Lean @trailFrom@).
 -}
-gathered :: Reader -> [Action] -> Map Text GroupKey
-gathered me actions = List.foldl' own Map.empty actions
+gathered
+    :: Reader -> Maybe Checkpoint -> [Action] -> Map Text GroupKey
+gathered me point actions = List.foldl' own atPoint actions
   where
     byDigest = Map.fromList [(actionDigest a, a) | a <- actions]
+    atPoint = fromMaybe Map.empty $ do
+        c <- point
+        k <- myCopy me (placeThen c) (keyThenCopies (pointKey c))
+        thatOne c k Map.empty
+    -- the key in force at the checkpoint, when it is this one
+    thatOne c k known =
+        Map.insert (keyThenAt (pointKey c)) k known
+            <$ guard (keyThenPrint (pointKey c) == printOf (placeThen c) k)
     own known a = maybe known (from known a) (mine me a)
     from known a k = case keyChange (locking a) of
         Just c
@@ -362,9 +402,13 @@ gathered me actions = List.foldl' own Map.empty actions
             , at `Map.notMember` known ->
                 fromMaybe (Map.insert at k known) $ do
                     KeyBack{backAt, backLocked} <- keyBack c
-                    before <- Map.lookup backAt byDigest
-                    from (Map.insert at k known) before
-                        <$> (bytes64 backLocked >>= openBefore (placeOf a) k)
+                    before <- bytes64 backLocked >>= openBefore (placeOf a) k
+                    case (Map.lookup backAt byDigest, point) of
+                        (Just b, _) -> pure (from (Map.insert at k known) b before)
+                        (Nothing, Just c')
+                            | backAt == keyThenAt (pointKey c') ->
+                                thatOne c' before (Map.insert at k known)
+                        _ -> Nothing
         _ -> known
       where
         at = actionDigest a
@@ -382,14 +426,28 @@ trail
     -> Chain
     -> ([Held], Bool, Set Text)
 trail me kels known chain
-    | any ((`elem` map actionDigest sinceIn) . heldAt) (take 1 held) =
+    | any
+        ((`elem` (atPoint <> map actionDigest sinceIn)) . heldAt)
+        (take 1 held) =
         (held, good, checked)
     | otherwise = ([], False, checked)
   where
     actions = chainActions chain
-    keys = gathered me actions
+    point = chainCheckpoint chain
+    keys = gathered me point actions
+    -- a checkpoint is made only where the last change was right
+    begun = do
+        KeyThen{keyThenAt} <- maybe [] (pure . pointKey) point
+        Held keyThenAt <$> maybe [] pure (Map.lookup keyThenAt keys)
+    -- the key of the checkpoint is this reader's own when it was made for them
+    atPoint =
+        [ keyThenAt k
+        | length sinceIn == length actions
+        , Just k <- [pointKey <$> point]
+        , any ((== readerId me) . copyMember) (keyThenCopies k)
+        ]
     (held, good, checked) =
-        List.foldl' next ([], False, Set.empty) actions
+        List.foldl' next (begun, not (null begun), Set.empty) actions
     next (before, right, names) a = case keyChange (locking a) of
         Nothing -> (before, right, names)
         Just c -> case Map.lookup (actionDigest a) keys of
@@ -424,8 +482,10 @@ readChain
     -> Either Stopped (Reading s)
 readChain program me kels known chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
+    (group0, state0) <-
+        maybe (pure (emptyGroup, start program)) stood point
     (group, state, shown, countersigned) <-
-        foldM (one keys) (emptyGroup, start program, [], Nothing) actions
+        foldM (one keys) (group0, state0, [], Nothing) actions
     pure
         Reading
             { readGroup = group
@@ -438,6 +498,17 @@ readChain program me kels known chain = do
             }
   where
     actions = chainActions chain
+    point = chainCheckpoint chain
+    -- the state there, for whoever has the key that was in force
+    stood c = do
+        k <-
+            maybe (Left NoKeyYet) (Right . heldKey) $
+                find ((== keyThenAt (pointKey c)) . heldAt) now
+        maybe (Left BadCheckpoint) (Right . (pointState c,)) $
+            bytes64 (pointInside c)
+                >>= openWhole (Place (pointGroup c) (pointHead c)) k
+                >>= decodeStrict
+                >>= load program
     (now, good, checked) = trail me kels known chain
     allKeys held
         | isNothing (chainLocked chain) = Just Map.empty
@@ -452,8 +523,11 @@ readChain program me kels known chain = do
                         k' = maybe k (Just . heldKey) (find ((== d) . heldAt) held)
                     in  (d, k')
                 )
-                ("", Nothing)
+                ("", keyAtStart held)
                 actions
+    keyAtStart held = do
+        c <- point
+        heldKey <$> find ((== keyThenAt (pointKey c)) . heldAt) held
     rulesOf at n =
         maybe (Left (TooOld n at)) Right (version program n)
     one keys (g, s, shown, countersigned) a = do
@@ -586,6 +660,58 @@ opened a k box = do
     body = withObject "body" $ \o -> do
         exactKeys "body" ["seen", "what"] o
         Body <$> o .: "seen" <*> o .: "what"
+
+-- ----------------------------------------------------------
+-- Checkpoints
+-- ----------------------------------------------------------
+
+-- | Why no checkpoint is made of the last action.
+data Uncut
+    = -- | What is written in the group is not locked
+      InTheClear
+    | {- | The last change of key was not right, or members have changed since
+      it. The next action of any member puts it right
+      -}
+      KeyToMake
+    | -- | Of these the history is missing
+      WithoutHistory [Text]
+    deriving stock (Eq, Show)
+
+{- | The checkpoint of the last action, by a member who has read the group.
+Everybody who has the history makes the same (Lean @one_checkpoint@, and
+@can_be_cut@ that there always is one).
+-}
+checkpointOf
+    :: Program s
+    -> Map Text MemberKel
+    -> Chain
+    -> Reading s
+    -> Either Uncut Checkpoint
+checkpointOf program kels chain Reading{readGroup, readState, readKeys, lastGood} = do
+    madeFor <- maybe (Left InTheClear) Right (chainLocked chain)
+    Held{heldAt, heldKey} <-
+        maybe (Left KeyToMake) Right $
+            guard lastGood *> listToMaybe readKeys
+    unless (map fst madeFor == Set.toAscList (Set.fromList inside)) $
+        Left KeyToMake
+    case [ x
+         | x <- Set.toAscList (chainPeople chain)
+         , isNothing (Map.lookup x kels >>= standing)
+         ] of
+        [] -> pure ()
+        missing -> Left (WithoutHistory missing)
+    clear <-
+        maybe (Left KeyToMake) Right $ cutAt kels chain (chainCount chain)
+    unless (keyThenAt (pointKey clear) == heldAt) $ Left KeyToMake
+    pure
+        clear
+            { pointInside =
+                text64 . lockWhole here heldKey $
+                    canonicalJson (save program readState)
+            }
+  where
+    here = Place (chainId chain) (head chain)
+    inside = members (groupRoster readGroup)
 
 -- ----------------------------------------------------------
 -- Writing

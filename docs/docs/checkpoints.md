@@ -1,8 +1,9 @@
 # Checkpoints
 
 !!! note
-    This is decided and proved in the model. No released program makes or takes
-    a checkpoint yet.
+    This is proved in the model, and the library and the server here do it for
+    groups whose content is locked. No application offers it to its members yet,
+    and the browser client reads a group only from its whole history.
 
 The history of a group only grows. Its last hash can be proved only with every
 action before it, so nothing is ever taken out of it, not even what somebody
@@ -81,6 +82,14 @@ is handed. A silent admin is one who has not signed. Once enough, it stays so.
   what they had seen, unless somebody still has the part between.
 - It is only as small as what the group has come to. What can be added and never taken
   off is in every checkpoint.
+- A server that never had the group cannot tell its checkpoint from one made up with the
+  same identifier. Whoever hands in a made-up one first holds that place on that server.
+  Nobody of the group is deceived by it, since the admins they know have not signed it;
+  whoever runs the server can take it away, or the group goes to another one.
+- A server that had the group works out itself what the group was at the action the
+  checkpoint stands at, and refuses one that says anything else. It keeps its own
+  history and only adds what came after. Of a checkpoint made after all it has recorded
+  it cannot tell whether it goes on from there, and refuses it.
 
 ## In the model
 

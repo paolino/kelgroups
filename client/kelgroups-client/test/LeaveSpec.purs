@@ -28,7 +28,7 @@ import KelGroups.Client.ServerKey (serverKeyText)
 import KelGroups.Client.Sync (Transport, sync)
 import Test.Check (check, effectful, property)
 import Test.FakeServer (fakeTransport, newFake)
-import Test.Fixtures (actionAnchor, comeP, interact, otherKey, presentP, proposeP, testKey)
+import Test.Fixtures (actionAnchor, comeP, interact, otherKey, presentP, proposeP, testKey, vouchP)
 import Test.QuickCheck (Result(..), (===))
 import Test.QuickCheck.Gen (Gen, randomSampleOne)
 import Test.World (Intent(..), Team, World, act, genTeam, kels, sign, signerOf)
@@ -143,6 +143,31 @@ checks =
           pure $ both
             [ read anchor === true
             , read (locked anchor) === false
+            ]
+      ]
+  , check "checkpoint/vouch" "an admin's word for a checkpoint is read, and changes nothing"
+      [ property "by admins alone" 10 do
+          t <- genTeam
+          let
+            w = three t
+            vouches x at n = sign w.head x (vouchP at n) w
+            digest = w.head
+            groupOf v = let s = (viewRecord v).state in Tuple (Set.toUnfoldable s.here :: Array String) (map _.id s.proposals)
+          pure $ both
+            [ (groupOf <$> replayed (vouches t.a digest digest)) === (groupOf <$> replayed w)
+            , refusedFor "notAnAdmin" (sign t.world.head t.b (vouchP digest digest) t.world)
+            ]
+      , property "names two digests" 10 do
+          t <- genTeam
+          let
+            read at n = case Map.lookup t.a t.world.ids of
+              Just id -> case interact [ actionAnchor t.world.time t.world.group t.world.head (vouchP at n) ] id of
+                Tuple se _ -> isRight (decodeAction se)
+              Nothing -> false
+          pure $ both
+            [ read t.world.head t.world.head === true
+            , read "ten" t.world.head === false
+            , read t.world.head "ten" === false
             ]
       ]
   , check "leave/arrival" "on arrival everyone is heard, and the open questions about where the group is are gone"

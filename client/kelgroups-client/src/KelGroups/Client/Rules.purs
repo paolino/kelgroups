@@ -115,6 +115,9 @@ data Payload
   -- | that signs with this key. No proposal and no vote: the group is there
   -- | once more than half of all the admins have said it.
   | Come Address ServerKey
+  -- | The signer has made the checkpoint of the action with this digest from
+  -- | the history, and it has this print
+  | Vouch String String
 
 derive instance eqPayload :: Eq Payload
 
@@ -129,6 +132,7 @@ instance showPayload :: Show Payload where
     Present -> "Present"
     App _ -> "App"
     Come a k -> "Come " <> show a <> " " <> show k
+    Vouch d n -> "Vouch " <> show d <> " " <> show n
 
 -- | Members and admins.
 newtype Roster = Roster { members :: Array Prefix, admins :: Array Prefix }
@@ -454,6 +458,7 @@ direct m s = case m.payload of
   Present -> s
   App _ -> s
   Come _ _ -> s
+  Vouch _ _ -> s
 
 mark :: BigInt -> BigInt -> State -> Proposal -> Proposal
 mark skew t s p
@@ -551,6 +556,7 @@ membershipOk skew ours s m = case m.payload of
   Leave -> unless (guardOk (direct m s).roster) $ Left "lastAdmin"
   Present -> pure unit
   App _ -> pure unit
+  Vouch _ _ -> byAdmin
   Come to k -> do
     byAdmin
     when (Array.elem { comer: m.signer, to, key: k } s.coming) $ Left "alreadySaid"

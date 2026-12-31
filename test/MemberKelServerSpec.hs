@@ -705,7 +705,8 @@ removedSpec = do
             fresh <- withDb $ \db ->
                 withServerExeOn db $ \_ -> withConnection db dumpTables
             map keyless fresh
-                `shouldBe` [ ("group_since", [])
+                `shouldBe` [ ("group_checkpoint", [])
+                           , ("group_since", [])
                            , ("group_waits", [])
                            , ("last_answer", [])
                            , ("member_kel_events", [])
@@ -723,7 +724,8 @@ removedSpec = do
                 served `shouldBe` 200
                 filter
                     ( ( `notElem`
-                            [ "group_since"
+                            [ "group_checkpoint"
+                            , "group_since"
                             , "group_waits"
                             , "last_answer"
                             , "member_kel_events"

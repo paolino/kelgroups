@@ -481,7 +481,7 @@ spec = describe "a kind of key this program does not know" $ do
                         Nothing
                         Continue
                         (Hosted Map.empty Map.empty Map.empty Map.empty Set.empty)
-                        (Copy gid kels)
+                        (Copy gid Nothing kels)
             unreadable = [withNewerKey newer]
         map
             started
@@ -560,7 +560,7 @@ spec = describe "a kind of key this program does not know" $ do
                         Nothing
                         Continue
                         (Hosted Map.empty Map.empty Map.empty Map.empty Set.empty)
-                        (Copy gid [ses])
+                        (Copy gid Nothing [ses])
         [(what, started ses) | (what, ses) <- histories w]
             `shouldBe` [ (what, Just (BadHistory NewerKind))
                        | (what, _) <- histories w
@@ -580,7 +580,7 @@ spec = describe "a kind of key this program does not know" $ do
             r `shouldBe` refused
             copy <-
                 posted "/groups" $
-                    encodeCopy (Copy (eventPrefix (event (honest w))) [ses])
+                    encodeCopy (Copy (eventPrefix (event (honest w))) Nothing [ses])
             copy `shouldBe` refused
 
     it "keeps a store that holds it from opening, and says why" $ do

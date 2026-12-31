@@ -136,7 +136,8 @@ memberTable :: Connection -> IO Text
 memberTable c =
     tableNames c >>= \ts -> case filter
         ( `notElem`
-            [ "group_since"
+            [ "group_checkpoint"
+            , "group_since"
             , "group_waits"
             , "last_answer"
             , "removed_history"

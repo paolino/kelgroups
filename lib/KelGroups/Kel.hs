@@ -48,6 +48,11 @@ next-key commitment.
 -}
 module KelGroups.Kel
     ( MemberKel
+    , Standing (..)
+    , standing
+    , standingAmong
+    , standsFrom
+    , fromStanding
     , KelRefusal (..)
     , kelPrefix
     , kelHome
@@ -58,6 +63,7 @@ module KelGroups.Kel
     , rotate
     , appendInteraction
     , replayKel
+    , replayOn
     , tip
     , currentKeys
     , everyKey
@@ -86,11 +92,13 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy.Char8 qualified as LC
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Either (isLeft)
-import Data.Foldable (toList)
+import Data.Foldable (foldl', toList)
 import Data.List (nub)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -129,6 +137,8 @@ data MemberKel = MemberKel
     -- ^ Lean @home@: the only group the identity can take part in
     , kelIntroduction :: Maybe Text
     -- ^ The digest of the introduction, if there was one
+    , kelFrom :: Maybe Standing
+    -- ^ What a checkpoint says of it, when the events before are not here
     , kelLog :: Seq SignedEvent
     , kelTip :: Text
     , kelSn :: Int
@@ -138,6 +148,127 @@ data MemberKel = MemberKel
     , kelNextThreshold :: Int
     }
     deriving stock (Show, Eq)
+
+{- | Lean @Person@: what a checkpoint keeps of the history of one identity.
+With it the events after go on as with the whole history.
+-}
+data Standing = Standing
+    { standingPrefix :: Text
+    , standingHome :: Text
+    , standingIntroduction :: Maybe Text
+    , standingTip :: Text
+    , standingSn :: Int
+    , standingKeys :: [Text]
+    , standingThreshold :: Int
+    , standingNextKeys :: [Text]
+    , standingNextThreshold :: Int
+    , standingQuantum :: Text
+    -- ^ The ML-KEM key written with the keys above
+    }
+    deriving stock (Show, Eq)
+
+{- | Lean @Cut@: an identity as of its last action, or of its first event when
+it never acted. Changes of key after that have no place among the actions of
+the others, so they are told after the checkpoint. Nothing when the history
+does not hold the ML-KEM key, which no history accepted here lacks.
+-}
+standing :: MemberKel -> Maybe Standing
+standing = standingBy (const True)
+
+{- | The same, as of the last of these actions, by their digests: where the
+identity stood when the last of them was taken.
+-}
+standingAmong :: Set Text -> MemberKel -> Maybe Standing
+standingAmong = standingBy . flip Set.member
+
+standingBy :: (Text -> Bool) -> MemberKel -> Maybe Standing
+standingBy among kel = do
+    begun <- case kelFrom kel of
+        Just s -> pure s
+        Nothing ->
+            pure
+                Standing
+                    { standingPrefix = kelPrefix kel
+                    , standingHome = kelHome kel
+                    , standingIntroduction = kelIntroduction kel
+                    , standingTip = kelPrefix kel
+                    , standingSn = 0
+                    , standingKeys = []
+                    , standingThreshold = 0
+                    , standingNextKeys = []
+                    , standingNextThreshold = 0
+                    , standingQuantum = T.empty
+                    }
+    let upTo = Seq.dropWhileR (later . event) (kelLog kel)
+        end = foldl' after begun (event <$> upTo)
+    end <$ guard (not (T.null (standingQuantum end)))
+  where
+    later = \case
+        Rotation{} -> True
+        Interaction InteractionData{digest} -> not (among digest)
+        _ -> False
+    after s = \case
+        Inception InceptionData{..} ->
+            s
+                { standingTip = digest
+                , standingKeys = keys
+                , standingThreshold = signingThreshold
+                , standingNextKeys = nextKeys
+                , standingNextThreshold = nextThreshold
+                , standingQuantum = fromMaybe T.empty (quantumIn anchors)
+                }
+        Rotation RotationData{..} ->
+            s
+                { standingTip = digest
+                , standingSn = sequenceNumber
+                , standingKeys = keys
+                , standingThreshold = signingThreshold
+                , standingNextKeys = nextKeys
+                , standingNextThreshold = nextThreshold
+                , standingQuantum = fromMaybe T.empty (quantumIn anchors)
+                }
+        Interaction InteractionData{..} ->
+            s{standingTip = digest, standingSn = sequenceNumber}
+        Receipt{} -> s
+
+-- | What a checkpoint said of it, when it goes on from one.
+standsFrom :: MemberKel -> Maybe Standing
+standsFrom = kelFrom
+
+{- | An identity as a checkpoint has it, with no event after. Refused when what
+is written could not have come of a history.
+-}
+fromStanding :: Standing -> Either KelRefusal MemberKel
+fromStanding s@Standing{..} = do
+    establishment
+        standingKeys
+        standingThreshold
+        standingNextKeys
+        standingNextThreshold
+        True
+    knownKinds (standingKeys <> standingNextKeys)
+    unless (all isDigest [standingPrefix, standingHome, standingTip]) $
+        Left SaidMismatch
+    unless (all isDigest standingIntroduction) $ Left NoGroupNamed
+    unless (standingSn >= 0) $ Left NotTipSuccessor
+    unless (isJust (writtenKey (String standingQuantum))) $
+        Left NoQuantumKey
+    pure
+        MemberKel
+            { kelPrefix = standingPrefix
+            , kelHome = standingHome
+            , kelIntroduction = standingIntroduction
+            , kelFrom = Just s
+            , kelLog = Seq.empty
+            , kelTip = standingTip
+            , kelSn = standingSn
+            , kelKeys = standingKeys
+            , kelThreshold = standingThreshold
+            , kelNextKeys = standingNextKeys
+            , kelNextThreshold = standingNextThreshold
+            }
+  where
+    isDigest = isJust . canonical Blake2bDigest
 
 -- | Why an event is refused. A refused event changes nothing.
 data KelRefusal
@@ -200,7 +331,9 @@ newerKindReason =
     "holds a kind of key this program does not know, so it cannot say \
     \whether it is right; a newer version may"
 
--- | The signed events of the KEL, oldest first.
+{- | The signed events of the KEL, oldest first: all of them, or those after a
+checkpoint.
+-}
 kelEvents :: MemberKel -> [SignedEvent]
 kelEvents = toList . kelLog
 
@@ -214,13 +347,17 @@ goes with the first key of its event alone.
 -}
 quantumFor :: MemberKel -> Text -> Maybe Text
 quantumFor kel key =
-    listToMaybe
-        [ q
-        | SignedEvent{event} <- kelEvents kel
-        , Just (keys, anchors) <- [establishing event]
-        , take 1 keys == [key]
-        , Just q <- [quantumIn anchors]
+    listToMaybe $
+        [ standingQuantum
+        | Just Standing{standingKeys, standingQuantum} <- [kelFrom kel]
+        , take 1 standingKeys == [key]
         ]
+            <> [ q
+               | SignedEvent{event} <- kelEvents kel
+               , Just (keys, anchors) <- [establishing event]
+               , take 1 keys == [key]
+               , Just q <- [quantumIn anchors]
+               ]
   where
     establishing = \case
         Inception InceptionData{keys, anchors} -> Just (keys, anchors)
@@ -232,24 +369,30 @@ quantumFor kel key =
 -}
 quantumIn :: [Value] -> Maybe Text
 quantumIn = \case
-    [Object o] -> do
-        written <-
-            KeyMap.lookup "quantum" o
-                >>= parseMaybe (base64Of (== 1184))
-        bytes <-
-            either (const Nothing) Just $
-                convertFromBase Base64URLUnpadded (TE.encodeUtf8 written)
-        guard (isQuantumKey bytes)
-        pure written
+    [Object o] -> KeyMap.lookup "quantum" o >>= writtenKey
     _ -> Nothing
+
+-- | An ML-KEM public key as it is written.
+writtenKey :: Value -> Maybe Text
+writtenKey value = do
+    written <- parseMaybe (base64Of (== 1184)) value
+    bytes <-
+        either (const Nothing) Just $
+            convertFromBase Base64URLUnpadded (TE.encodeUtf8 written)
+    guard (isQuantumKey bytes)
+    pure written
 
 -- | The controlling keys and signing threshold.
 currentKeys :: MemberKel -> ([Text], Int)
 currentKeys kel = (kelKeys kel, kelThreshold kel)
 
--- | Every controlling key the identity has had.
+{- | Every controlling key the identity has had, or has had since the
+checkpoint it goes on from.
+-}
 everyKey :: MemberKel -> [Text]
-everyKey = concatMap (revealed . event) . kelEvents
+everyKey kel =
+    maybe [] standingKeys (kelFrom kel)
+        <> concatMap (revealed . event) (kelEvents kel)
   where
     revealed = \case
         Inception InceptionData{keys} -> keys
@@ -298,6 +441,7 @@ host se@SignedEvent{event, signatures} = case event of
                 { kelPrefix = prefix
                 , kelHome = fromMaybe prefix named
                 , kelIntroduction = introduction
+                , kelFrom = Nothing
                 , kelLog = Seq.singleton se
                 , kelTip = digest
                 , kelSn = 0
@@ -409,7 +553,11 @@ applying the rule to each.
 -}
 replayKel
     :: SignedEvent -> [SignedEvent] -> Either KelRefusal MemberKel
-replayKel first rest = host first >>= \kel -> foldM extend kel rest
+replayKel first rest = host first >>= (`replayOn` rest)
+
+-- | The same, going on from what is there of it.
+replayOn :: MemberKel -> [SignedEvent] -> Either KelRefusal MemberKel
+replayOn = foldM extend
   where
     extend kel se = case event se of
         Rotation{} -> rotate kel se

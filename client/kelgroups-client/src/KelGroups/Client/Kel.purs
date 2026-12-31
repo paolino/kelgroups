@@ -42,6 +42,7 @@ module KelGroups.Client.Kel
   , kelQuantumFor
   , inception
   , kelEvents
+  , isDigest
   , kelTip
   , kelSn
   , kelKeys
@@ -654,6 +655,10 @@ theOneSignature t = do
   where
   order = [ 16 ] <> Array.replicate 15 0
     <> [ 20, 222, 249, 222, 162, 247, 156, 214, 88, 18, 99, 26, 92, 245, 211, 237 ]
+
+-- | Whether this is written as digests are.
+isDigest :: String -> Boolean
+isDigest = isJust <<< canonical Blake2bDigest
 
 -- | The raw bytes of a primitive of this code in canonical CESR.
 canonical :: DerivationCode -> String -> Maybe Uint8Array
