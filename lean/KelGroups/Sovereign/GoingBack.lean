@@ -20,12 +20,27 @@ open KERI.Crypto
 variable (C : Assumptions)
 
 /-- What a device keeps of a group it has read, of all that it needs to judge
-    another history: the last action, the admins there were, and every arrival
-    by the admins' own signatures that it had seen. -/
+    another history: the last action, the admins there were, every arrival by
+    the admins' own signatures that it had seen, and the last event of each
+    one's own history. A change of key is an event there and no action of the
+    group: the last action does not tell that it is gone. -/
 structure Known where
   last : Digest
   admins : List Ident
   arrived : List Digest
+  ends : List (Ident × Digest) := []
+
+/-- What a server shows of a group: its actions, and the history of each. -/
+structure Shown where
+  actions : List Action
+  kel : Ident → List Event
+
+def State.shows (s : State) (gid : GroupId) : Shown := ⟨s.chain gid, s.kel⟩
+
+/-- Whether nothing the device had read is missing from what it is shown. -/
+def Known.holds (k : Known) (shown : Shown) : Bool :=
+  shown.actions.any (fun a => C.digest (.ixn a) == k.last) &&
+    k.ends.all fun (i, d) => (shown.kel i).any fun e => C.digest e == d
 
 /-- Whether an action has the group arrive where it says: the signature that
     makes more than half of the admins of that history. -/
@@ -67,13 +82,13 @@ def Known.asks (k : Known) (skew : Nat) (me : Ident) (shown : List Action) :
   ((arrivals C skew [] shown).find? (k.may C skew me)).map fun at_ =>
     C.digest (.ixn at_.2.1)
 
-/-- Whether the device takes the history it is shown: at once where the last
-    action it knew is in it, and otherwise only with a yes to the arrival it
-    asks about. -/
-def Known.takes (k : Known) (skew : Nat) (me : Ident) (shown : List Action)
+/-- Whether the device takes the history it is shown: at once where nothing it
+    had read is missing, and otherwise only with a yes to the arrival it asks
+    about. -/
+def Known.takes (k : Known) (skew : Nat) (me : Ident) (shown : Shown)
     (yes : Option Digest) : Bool :=
-  shown.any (fun a => C.digest (.ixn a) == k.last) ||
-    ((k.asks C skew me shown).isSome && k.asks C skew me shown == yes)
+  k.holds C shown ||
+    ((k.asks C skew me shown.actions).isSome && k.asks C skew me shown.actions == yes)
 
 /-! ## What it promises -/
 
@@ -103,28 +118,26 @@ theorem arrivals_split {skew : Nat} :
     knew itself stand by: they signed that the group comes there, or signed
     after it, or hold the device. And only once its owner says yes to it. -/
 theorem goes_back_only_with_the_admins {k : Known} {skew : Nat} {me : Ident}
-    {shown : List Action} {yes : Option Digest}
-    (gone : ∀ a ∈ shown, C.digest (.ixn a) ≠ k.last)
+    {shown : Shown} {yes : Option Digest}
+    (gone : k.holds C shown = false)
     (takes : k.takes C skew me shown yes = true) :
-    ∃ before a after, shown = before ++ a :: after ∧
+    ∃ before a after, shown.actions = before ++ a :: after ∧
       arrives C skew before a = true ∧
       yes = some (C.digest (.ixn a)) ∧
       C.digest (.ixn a) ∉ k.arrived ∧
       k.admins.length <
         2 * (k.admins.filter fun x =>
           x == me || (standBy C skew before a after).contains x).length := by
-  have none_ : (shown.any fun a => C.digest (.ixn a) == k.last) = false := by
-    simpa using gone
-  simp only [Known.takes, none_, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at takes
+  simp only [Known.takes, gone, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at takes
   obtain ⟨some_, same⟩ := takes
   unfold Known.asks at some_ same
-  cases h : (arrivals C skew [] shown).find? (k.may C skew me) with
+  cases h : (arrivals C skew [] shown.actions).find? (k.may C skew me) with
   | none => rw [h] at some_; cases some_
   | some at_ =>
     rw [h] at same
     have mem := List.mem_of_find?_eq_some h
     have may := List.find?_some h
-    obtain ⟨split_, arr⟩ := arrivals_split C shown [] at_ mem
+    obtain ⟨split_, arr⟩ := arrivals_split C shown.actions [] at_ mem
     simp only [Known.may, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at may
     refine ⟨at_.1, at_.2.1, at_.2.2, by simpa using split_, arr, same.symm, ?_, may.2⟩
     intro mem'
@@ -134,21 +147,33 @@ theorem goes_back_only_with_the_admins {k : Known} {skew : Nat} {me : Ident}
 /-- Without a yes a device keeps what it has: nothing a server shows takes it
     back. -/
 theorem never_back_unasked {k : Known} {skew : Nat} {me : Ident}
-    {shown : List Action} (gone : ∀ a ∈ shown, C.digest (.ixn a) ≠ k.last) :
+    {shown : Shown} (gone : k.holds C shown = false) :
     k.takes C skew me shown none = false := by
   refine Bool.eq_false_iff.mpr fun h => ?_
   obtain ⟨_, _, _, _, _, yes, _⟩ := goes_back_only_with_the_admins C gone h
   cases yes
 
+/-- A key that somebody replaced does not come back unasked: a device that had
+    read the change takes nothing that lacks it, even where every action of the
+    group is there. -/
+theorem a_replaced_key_stays_replaced {k : Known} {skew : Nat} {me x : Ident}
+    {shown : Shown} {change : Event} (read : (x, C.digest change) ∈ k.ends)
+    (gone : ∀ e ∈ shown.kel x, C.digest e ≠ C.digest change) :
+    k.takes C skew me shown none = false := by
+  refine never_back_unasked C (Bool.eq_false_iff.mpr fun h => ?_)
+  simp only [Known.holds, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨e, he, same⟩ := List.any_eq_true.mp (h.2 _ read)
+  exact gone e he (by simpa using same)
+
 /-- Fewer than half of the admins a device knew never take it back, whatever
     they sign and with whatever server: not even where the history they made
     has put the others out. -/
 theorem a_few_admins_never_take_it_back {k : Known} {skew : Nat} {me : Ident}
-    {shown : List Action} {yes : Option Digest} {few : List Ident}
-    (gone : ∀ a ∈ shown, C.digest (.ixn a) ≠ k.last)
+    {shown : Shown} {yes : Option Digest} {few : List Ident}
+    (gone : k.holds C shown = false)
     (nd : k.admins.Nodup) (little : 2 * few.length ≤ k.admins.length)
     (not_me : me ∈ k.admins → me ∈ few)
-    (only : ∀ before a after, shown = before ++ a :: after →
+    (only : ∀ before a after, shown.actions = before ++ a :: after →
       ∀ x ∈ standBy C skew before a after, x ∈ k.admins → x ∈ few) :
     k.takes C skew me shown yes = false := by
   refine Bool.eq_false_iff.mpr fun h => ?_
@@ -194,19 +219,24 @@ theorem two_ways_back_share_an_admin {k k' : Known} {skew : Nat} {me me' : Ident
 /-! ## A server that lost actions and nobody signed since -/
 
 /-- Given its lost actions back, a server has every action it had, in their
-    place, and those that come after them: nobody who had seen any of them is
-    asked anything. -/
+    place, and those that come after them, and every event of each one's own
+    history: nobody who had read any of them is asked anything. -/
 theorem given_back_nothing_goes {skew : Nat} {judge : Judge} {w w' : Server}
     {now : Nat} {gid : GroupId} {copy : List Op}
     (given : w.regain C skew judge now gid copy = some w') :
     w.state.chain gid <+: w'.state.chain gid ∧
+      (∀ i, w.state.kel i <+: w'.state.kel i) ∧
       ∀ k : Known, ∀ me,
         (∃ a ∈ w'.state.chain gid, C.digest (.ixn a) = k.last) →
-        k.takes C skew me (w'.state.chain gid) none = true := by
-  refine ⟨(steps_prefix C (perform_copy_steps C _ _ _ (regain_some C given).2.2.1)).2 gid,
-    fun k me ⟨a, ha, e⟩ => ?_⟩
-  have : ((w'.state.chain gid).any fun a => C.digest (.ixn a) == k.last) = true :=
-    List.any_eq_true.mpr ⟨a, ha, by simpa using e⟩
+        (∀ i d, (i, d) ∈ k.ends → ∃ e ∈ w'.state.kel i, C.digest e = d) →
+        k.takes C skew me (w'.state.shows gid) none = true := by
+  have grows := steps_prefix C (perform_copy_steps C _ _ _ (regain_some C given).2.2.1)
+  refine ⟨grows.2 gid, grows.1, fun k me ⟨a, ha, e⟩ ends => ?_⟩
+  have : k.holds C (w'.state.shows gid) = true := by
+    simp only [Known.holds, Bool.and_eq_true, List.all_eq_true]
+    refine ⟨List.any_eq_true.mpr ⟨a, ha, by simpa using e⟩, fun (i, d) mem => ?_⟩
+    obtain ⟨ev, hev, same⟩ := ends i d mem
+    exact List.any_eq_true.mpr ⟨ev, hev, by simpa using same⟩
   simp [Known.takes, this]
 
 /-- What parts from the history a server serves is not taken: which of two is

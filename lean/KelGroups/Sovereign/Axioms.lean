@@ -670,6 +670,9 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.never_back_unasked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms never_back_unasked
 
+/-- info: 'KelGroups.Sovereign.a_replaced_key_stays_replaced' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms a_replaced_key_stays_replaced
+
 /-- info: 'KelGroups.Sovereign.a_few_admins_never_take_it_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms a_few_admins_never_take_it_back
 

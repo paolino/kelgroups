@@ -10,7 +10,7 @@ namespace KelGroups.Sovereign.GoingBack
 
 open KERI.Crypto
 open Trace (alice bob)
-open Moving (C yes there ask does recorded serves takes)
+open Moving (C yes there ask does recorded serves takes tipOf)
 open Flying
 
 /-! Three admins. Franco, a member, has read the group with one action more than
@@ -23,12 +23,15 @@ def late : Server := does (does whole 2 alice (.app 7)) 2 elena (.app 8)
 
 def shown (w : Server) : List Action := w.state.chain alice
 def lastOf (w : Server) : Digest := (head C (shown w)).getD 0
-def reads (w : Server) : Known := ⟨lastOf w, admins w, []⟩
+/-- Everybody here, and the last event of each one's own history. -/
+def endsOf (w : Server) : List (Ident × Digest) :=
+  [alice, bob, elena, franco].filterMap fun x => (tip C (w.state.kel x)).map (x, ·)
+def reads (w : Server) : Known := ⟨lastOf w, admins w, [], endsOf w⟩
 def franco's : Known := reads late
 
 def asksOf (k : Known) (x : Ident) (w : Server) : Option Digest := k.asks C 1 x (shown w)
 def goes (k : Known) (x : Ident) (w : Server) (said : Option Digest) : Bool :=
-  k.takes C 1 x (shown w) said
+  k.takes C 1 x (w.state.shows alice) said
 /-- Said yes to whatever is asked, and to the last action too. -/
 def goesAtAll (k : Known) (x : Ident) (w : Server) : Bool :=
   goes k x w (asksOf k x w) || goes k x w (some (lastOf w))
@@ -45,6 +48,24 @@ def given (w : Server) (c : List Op) : Option Server := w.regain C 1 yes 9 alice
 -- It takes nothing away, and nothing of what it does not serve.
 #guard (given late (copy whole)).isNone
 #guard (given waiting (copy pairOfAdmins)).isNone
+
+/-! ### Somebody replaced a stolen key, and nothing was signed since
+
+The server is put back from a file of before. It has every action of the group,
+and takes what the old key signs: only the change of key is gone. -/
+
+def replaced : Server := ask whole (.rotate ⟨bob, tipOf whole.state bob, 21⟩)
+#guard shown replaced == shown whole && serves whole && takes whole 3 bob .present
+-- Franco had read the change. Nothing the server shows is taken, with or
+-- without what whoever has the old key signs there.
+#guard goes (reads whole) franco replaced none
+#guard !goesAtAll (reads replaced) franco whole
+#guard !goesAtAll (reads replaced) franco (does whole 3 bob .present)
+-- Given a copy with the change, the server has it again, and he goes on.
+def withChange : List Op := copy whole ++ [.rotate ⟨bob, tipOf whole.state bob, 21⟩]
+#guard (given whole withChange).any fun w => goes (reads replaced) franco w none
+-- He had read only the actions: that rule would have let the old key back in.
+#guard goes { reads replaced with ends := [] } franco whole none
 
 /-! ### Somebody signed since: two histories -/
 
