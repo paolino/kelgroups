@@ -50,6 +50,7 @@ module KelGroups.Reading
     , Why (..)
     , Stopped (..)
     , readChain
+    , readOn
     , readAt
     , nothingInClear
 
@@ -481,7 +482,21 @@ readChain
     -> Set Text
     -> Chain
     -> Either Stopped (Reading s)
-readChain = readTo Nothing
+readChain = readTo Nothing Nothing
+
+{- | The same for a history that goes on from the reader's own checkpoint, with
+what the reading it was made of said of the keys the reader was let in with:
+the actions that said it are not here any more.
+-}
+readOn
+    :: Maybe Countersigned
+    -> Program s
+    -> Reader
+    -> Map Text MemberKel
+    -> Set Text
+    -> Chain
+    -> Either Stopped (Reading s)
+readOn = readTo Nothing
 
 {- | Whether a checkpoint is what this history comes to there, also in what is
 locked: for somebody who began from it and has the history now, or who has it
@@ -500,7 +515,7 @@ checkpointIsTrue program me kels known chain c
         Right False
     | otherwise = do
         Reading{readState, readKeys} <-
-            readTo (Just (pointCount c)) program me kels known chain
+            readTo (Just (pointCount c)) Nothing program me kels known chain
         pure $
             inside readKeys == Just (canonicalJson (save program readState))
   where
@@ -514,20 +529,21 @@ from the whole.
 -}
 readTo
     :: Maybe Int
+    -> Maybe Countersigned
     -> Program s
     -> Reader
     -> Map Text MemberKel
     -> Set Text
     -> Chain
     -> Either Stopped (Reading s)
-readTo upTo program me kels known chain = do
+readTo upTo earlier program me kels known chain = do
     keys <- maybe (Left NoKeyYet) Right (allKeys now)
     (group0, state0) <-
         maybe (pure (emptyGroup, start program)) stood point
     (group, state, shown, countersigned) <-
         foldM
             (one keys)
-            (group0, state0, [], Nothing)
+            (group0, state0, [], earlier)
             (maybe id (take . subtract (maybe 0 pointCount point)) upTo actions)
     pure
         Reading
