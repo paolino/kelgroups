@@ -1366,11 +1366,11 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
     Present -> pure ()
     App _ -> pure ()
     Vouch{} -> byAdmin
+    -- where the group is already, too: only a server that waits for it, as
+    -- one does after a start over, takes it at all
     Come to k -> do
         byAdmin
         when (Coming mover to k `elem` coming g) $ Left AlreadySaid
-        when (place g == Just to && acceptedKey g == k) $
-            Left AlreadyThere
   where
     byAdmin = unless (mover `elem` groupAdmins g) $ Left NotAnAdmin
 
@@ -1748,9 +1748,14 @@ admit key now Hosted{hostedKels, hostedChains, hostedSince, hostedWaits, hostedL
             (Just (Server now (Map.lookup (gid a) hostedSince) key waitsAt))
             (Map.lookup (gid a) hostedChains)
             a
-    -- a group waited for is served once it is at that address with this key
-    let Group{place, acceptedKey} = chainGroup chain
-        arrived = isJust waitsAt && place == waitsAt && acceptedKey == key
+    -- a group waited for is served once it is at that address with this key,
+    -- and, if it was before, once no signature waits for others
+    let Group{place, acceptedKey, coming} = chainGroup chain
+        arrived =
+            isJust waitsAt
+                && place == waitsAt
+                && acceptedKey == key
+                && null coming
     pure
         Admitted
             { admittedState =

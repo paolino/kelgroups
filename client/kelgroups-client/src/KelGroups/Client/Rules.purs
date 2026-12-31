@@ -560,7 +560,6 @@ membershipOk skew ours s m = case m.payload of
   Come to k -> do
     byAdmin
     when (Array.elem { comer: m.signer, to, key: k } s.coming) $ Left "alreadySaid"
-    when (s.place == Just to && s.acceptedKey == k) $ Left "alreadyThere"
   where
   byAdmin = unless (Array.elem m.signer (admins s)) $ Left "notAnAdmin"
 

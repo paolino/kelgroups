@@ -14,15 +14,16 @@ recovery.
 -}
 module MoveSpec (spec) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, SomeException, throwIO, try)
 import Control.Monad (forM_, void)
 import Data.Aeson (Value (..), decode, encode, object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
 import Data.Either (isLeft)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromJust)
+import Data.Maybe (fromJust, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -38,6 +39,7 @@ import KelGroups.Copy
     , copyOf
     , decodeCopy
     , encodeCopy
+    , putAway
     , startGroup
     )
 import KelGroups.Group
@@ -69,6 +71,7 @@ import KelGroups.Kel.Store
     , closeMemberKels
     , hostedNow
     , startFrom
+    , startOver
     , submitMemberEvent
     )
 import Keri.Event (eventDigest)
@@ -364,8 +367,8 @@ spec = describe "Moving a group" $ do
                     new = ok (starting none there Continue (copied gone))
                 void (starting (server world) there Continue (copied gone))
                     `shouldBe` Left StillServed
-                void (starting new there Recover (copied gone))
-                    `shouldBe` Left StillServed
+                -- whoever runs it gives it nothing new
+                starting new there Recover (copied gone) `shouldBe` Right new
                 void (startGroup testKey 0 (Just there) Continue none (copied gone))
                     `shouldBe` Left CopyAhead
 
@@ -417,7 +420,100 @@ spec = describe "Moving a group" $ do
             (fmap decodeCopy . decode . encodingToLazyByteString . encodeCopy) c
                 `shouldBe` Just (Right c)
 
+    describe "a server that lost actions" $ do
+        it
+            "is given them back, whatever it serves meanwhile, and takes none away"
+            $ do
+                Cast{..} <- cast
+                let late = ok (does 5 bob (App "x") world >>= does 6 alice (App "y"))
+                    given = ok (starting (server world) there Recover (copied late))
+                    of' h = hostedChains h Map.! theGroup world
+                length (chainActions (of' given))
+                    `shouldBe` length (chainActions (of' (server world))) + 2
+                movedAway given (theGroup world) `shouldBe` Nothing
+                given `shouldBe` server late
+                -- it still takes what comes next, and gives nothing up for less
+                void
+                    (does 7 bob (App "z") world{server = given, people = people late})
+                    `shouldBe` Right ()
+                void (starting (server late) there Recover (copied world))
+                    `shouldBe` Left LacksRecorded
+                -- a member cannot do it in place of whoever runs the server
+                void (starting (server world) there Continue (copied late))
+                    `shouldBe` Left StillServed
+
+        it "does not choose between two histories" $ do
+            Cast{..} <- cast
+            let one = ok (does 5 bob (App "x") world)
+                other = ok (does 5 alice (App "y") world)
+            void (starting (server one) there Recover (copied other))
+                `shouldSatisfy` \case Left (Diverges _) -> True; _ -> False
+
+        it
+            "starts over from the history the admins choose, and waits for them"
+            $ do
+                Cast{..} <- cast
+                let two = alone 0 alice (Grant bob) world
+                    -- the group came here once, by a vote
+                    asked = ok (does 1 alice (Propose (MoveTo there testKey)) two)
+                    moved = ok (does 1 bob (Approve (opened asked)) asked)
+                    chosen = copied moved
+                    gid' = theGroup moved
+                    said t x w = does t x (Come there testKey) w
+                -- a start serves it: its history puts it here
+                hostedWaits (ok (starting none there Continue chosen))
+                    `shouldBe` Map.empty
+                -- not over what the server has
+                void (starting (server two) there Over chosen)
+                    `shouldBe` Left StillServed
+                let (empty, gone) = putAway gid' (server two)
+                    over = ok (starting empty there Over chosen)
+                    w = moved{server = over}
+                length gone `shouldSatisfy` (>= 2)
+                Map.lookup gid' (hostedChains empty) `shouldBe` Nothing
+                Map.lookup gid' (hostedWaits over) `shouldBe` Just there
+                void (does 9 alice (App "z") w)
+                    `shouldSatisfy` either (const True) (const False)
+                let first' = ok (said 9 alice w)
+                Map.lookup gid' (hostedWaits (server first')) `shouldBe` Just there
+                let both = ok (said 9 bob first')
+                Map.lookup gid' (hostedWaits (server both)) `shouldBe` Nothing
+                void (does 10 bob (App "z") both) `shouldBe` Right ()
+                void (said 10 bob both)
+                    `shouldSatisfy` either (const True) (const False)
+
     describe "a stored server" $ do
+        it "hands over what it puts away, and keeps the start over a restart" $ do
+            Cast{..} <- cast
+            let late = ok (does 5 bob (App "x") world)
+                other = ok (does 5 alice (App "y") world)
+                g = theGroup world
+            withDb $ \path -> do
+                kept <- newIORef Nothing
+                before <- withStore path $ \kels -> do
+                    replay kels late
+                    -- where it cannot be kept, nothing goes
+                    r <-
+                        try
+                            ( startOver
+                                kels
+                                there
+                                (const (throwIO (userError "full")))
+                                (copied other)
+                            )
+                    either (\e -> Just (e :: IOException)) (const Nothing) r
+                        `shouldSatisfy` isJust
+                    Map.lookup g . hostedChains <$> hostedNow kels
+                        `shouldReturn` Map.lookup g (hostedChains (server late))
+                    startOver kels there (writeIORef kept . Just) (copied other)
+                        >>= (`shouldSatisfy` either (const False) (const True))
+                    hostedNow kels
+                readIORef kept `shouldReturn` Just (copied late)
+                Map.lookup g (hostedChains before)
+                    `shouldBe` Map.lookup g (hostedChains (server other))
+                Map.lookup g (hostedWaits before) `shouldBe` Just there
+                withStore path hostedNow `shouldReturn` before
+
         it "keeps a started group over a restart, with its other groups" $ do
             one <- cast
             other <- cast

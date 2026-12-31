@@ -19,6 +19,7 @@ import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KM
 import Data.Either (isRight)
+import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -45,6 +46,7 @@ import KelGroups.Copy
     , encodeCopy
     , startGroup
     )
+import KelGroups.GoingBack (Known (..), arrival, arrivals, asks)
 import KelGroups.Group
     ( Admitted (..)
     , Coming (..)
@@ -504,6 +506,58 @@ spec = describe "Leaving a server that does not help" $ do
             waits other `shouldBe` Just there
             serves (told bob other) `shouldBe` False
             serves (told alice (told bob other)) `shouldBe` True
+
+    describe "going back, as the model's @GoingBackExample@" $ do
+        let chainOf w = hostedChains (server w) Map.! theGroup w
+            knows w =
+                Known
+                    (admins' w)
+                    (map (Group.actionDigest . arrival) (arrivals (chainOf w)))
+            wouldAsk who k =
+                fmap (Group.actionDigest . arrival) . asks who k . arrivals . chainOf
+            -- another history from the same place, with keys of its own
+            whole c@Cast{..} = does 1 bob Present (does 0 alice (Add franco) (three c))
+            late c@Cast{..} = does 2 elena (App "8") (does 2 alice (App "7") (whole c))
+            forked c@Cast{..} = does 3 bob (App "9") (whole c)
+        it
+            "asks once more than half of the admins that were known stand by it"
+            $ do
+                c@Cast{..} <- cast
+                let known = knows (late c)
+                    chosen = waitingWith 9 (forked c)
+                    first' = comes 9 alice chosen
+                    second = comes 9 bob first'
+                    after = does 9 alice (App "10") second
+                wouldAsk franco known (forked c) `shouldBe` Nothing
+                wouldAsk franco known chosen `shouldBe` Nothing
+                wouldAsk franco known first' `shouldBe` Nothing
+                wouldAsk franco known second `shouldSatisfy` isJust
+                -- the same arrival, whatever was signed since
+                wouldAsk franco known after `shouldBe` wouldAsk franco known second
+                -- who had seen it is not taken back by it
+                knownArrivals (knows after)
+                    `shouldBe` toList (wouldAsk franco known second)
+                wouldAsk franco (knows after) second `shouldBe` Nothing
+                wouldAsk elena (knows (late c)) second
+                    `shouldBe` wouldAsk franco known second
+
+        it "does not go where one admin alone has put the others out" $ do
+            c@Cast{..} <- cast
+            let known = knows (does 1 elena (App "7") (three c))
+                still = does 500 alice Present (three c)
+                removes t x w =
+                    let w' = does t alice (Propose (Revoke x)) w
+                        w'' = does t alice (Approve (opened w')) w'
+                    in  does (t + 700) alice Present w''
+                removed = removes 1200 elena (removes 500 bob still)
+                made = comes 2000 alice (waitingWith 2000 removed)
+            admins' made `shouldBe` [alice]
+            serves made `shouldBe` True
+            -- the group arrived, for that history
+            length (arrivals (chainOf made)) `shouldBe` 1
+            wouldAsk franco known made `shouldBe` Nothing
+            wouldAsk franco known (does 2001 alice (App "11") made)
+                `shouldBe` Nothing
 
     describe "a longer copy" $ do
         let threeAndAlone c@Cast{..} =

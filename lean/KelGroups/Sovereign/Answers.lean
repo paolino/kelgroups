@@ -76,6 +76,18 @@ theorem server_step_prefix {skew : Nat} {judge : Judge} (w : Server) (r : Reques
       split at this
       · exact this
       · exact this
+  | regain now g copy =>
+    simp only [Server.step]
+    cases hs : w.regain C skew judge now g copy with
+    | none => exact List.prefix_refl _
+    | some w' =>
+      exact (steps_prefix C (perform_copy_steps C _ _ _ (regain_some C hs).2.2.1)).2 gid
+  | startOver now here g copy =>
+    simp only [Server.step]
+    cases hs : w.startOver C skew judge now here g copy with
+    | none => exact List.prefix_refl _
+    | some w' =>
+      exact (steps_prefix C (perform_copy_steps C _ _ _ (startOver_some C hs).2.1)).2 gid
 
 theorem server_step_key {skew : Nat} {judge : Judge} (w : Server) (r : Request) :
     (w.step C skew judge r).key = w.key := by
@@ -91,6 +103,16 @@ theorem server_step_key {skew : Nat} {judge : Judge} (w : Server) (r : Request) 
     cases hs : w.start C skew judge now here g copy with
     | none => rfl
     | some w' => exact (start_some C hs).2.2.2.2.2.1
+  | regain now g copy =>
+    simp only [Server.step]
+    cases hs : w.regain C skew judge now g copy with
+    | none => rfl
+    | some w' => rw [Option.getD_some, (regain_some C hs).2.2.2.2]
+  | startOver now here g copy =>
+    simp only [Server.step]
+    cases hs : w.startOver C skew judge now here g copy with
+    | none => rfl
+    | some w' => exact (startOver_some C hs).2.2.2.2.2.1
 
 theorem later_prefix {skew : Nat} {judge : Judge} {w w' : Server} {t t' : Nat}
     (h : Goes C skew judge w t w' t') (gid : GroupId) :

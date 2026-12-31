@@ -34,6 +34,7 @@ module KelGroups.Copy
     , StartRefusal (..)
     , Started (..)
     , startGroup
+    , putAway
     ) where
 
 import Control.Monad (foldM, forM, forM_, unless, when)
@@ -132,8 +133,16 @@ copyOf Hosted{hostedKels, hostedChains} g = do
 data How
     = -- | Only at the address the recorded history moves the group to
       Continue
-    | -- | Wherever its history ends, by whoever runs the server
+    | {- | Wherever its history ends, by whoever runs the server. A group that is
+      served here goes on with more actions (Lean @Server.regain@): none that
+      is recorded here goes
+      -}
       Recover
+    | {- | From the history the admins are to choose, on a server that holds
+      nothing of the group ('putAway'): wherever that history ends, it waits
+      for them to say that the group comes (Lean @Server.startOver@)
+      -}
+      Over
     deriving stock (Show, Eq)
 
 -- | Why a copy is refused. A refused copy changes nothing.
@@ -213,7 +222,7 @@ startOn
     -> Copy
     -> Either StartRefusal Started
 startOn key now here how hosted Copy{copyGroup, copyKels} = do
-    when (present && isNothing waited && isNothing moved) $
+    when (served && how /= Recover || present && how == Over) $
         Left StillServed
     -- once an admin has said it, the group waits for this copy
     when (how == Continue && signedFor) $ Left SignedToComeHere
@@ -231,10 +240,10 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     forM_ recorded $ \old ->
         mapM_ (Left . Diverges) (parted old given)
     {- A server that the group left takes only every action it has recorded
-    of it, Lean @Server.covered@: parting is seen just above, so the longer
-    history has them all. A member's own history is joined as at any
+    of it, and so does one that serves it, Lean @Server.covered@: parting is
+    seen just above, so the longer history has them all. A member's own history is joined as at any
     waiting server. -}
-    when (how == Continue && hadLeft) $
+    when (how == Continue && hadLeft || served) $
         forM_ recorded $ \old ->
             unless (length (chainActions given) >= length (chainActions old)) $
                 Left LacksRecorded
@@ -252,10 +261,13 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
     is taken too: the group then waits for its admins to say that it comes -}
     let waitsAt = case how of
             Continue | place /= here || acceptedKey /= key -> here
+            Over -> here
             _ -> Nothing
         since = case how of
-            Continue -> here
-            Recover -> place
+            Recover
+                | served -> Map.lookup copyGroup (hostedSince hosted)
+                | otherwise -> place
+            _ -> here
     pure
         Started
             { startedHosted =
@@ -279,6 +291,7 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
   where
     noGroup = BadLine "no genesis of the group"
     present = Map.member copyGroup (hostedChains hosted)
+    served = present && isNothing waited && isNothing moved
     waited = Map.lookup copyGroup (hostedWaits hosted)
     moved = movedAway hosted copyGroup
     -- Lean @Server.departed@
@@ -315,6 +328,24 @@ startOn key now here how hosted Copy{copyGroup, copyKels} = do
                 when (kelHome kel /= copyGroup || Map.member pfx seen) $
                     Left (NotOfThisGroup pfx)
                 pure (newer, Map.insert pfx kel seen)
+
+{- | A server without a group, and the identities whose histories go with it.
+Nothing does this by itself: whoever runs a server puts a history away for
+another one that the admins are to choose.
+-}
+putAway :: Text -> Hosted -> (Hosted, [Text])
+putAway g Hosted{hostedKels, hostedChains, hostedSince, hostedWaits, hostedLeft} =
+    ( Hosted
+        { hostedKels = others
+        , hostedChains = Map.delete g hostedChains
+        , hostedSince = Map.delete g hostedSince
+        , hostedWaits = Map.delete g hostedWaits
+        , hostedLeft = Set.delete g hostedLeft
+        }
+    , Map.keys mine
+    )
+  where
+    (mine, others) = Map.partition ((== g) . kelHome) hostedKels
 
 {- | The longer of two histories of one identity, and what it adds to the
 first, or a refusal when neither continues the other.

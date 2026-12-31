@@ -24,6 +24,8 @@ import KelGroups.Sovereign.TwoLocks
 import KelGroups.Sovereign.Keeping
 import KelGroups.Sovereign.Fly
 import KelGroups.Sovereign.FlyExample
+import KelGroups.Sovereign.GoingBack
+import KelGroups.Sovereign.GoingBackExample
 import KelGroups.Sovereign.TakeBack
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.OwnRules
