@@ -22,6 +22,7 @@ module KelGroups.Replay
     ) where
 
 import Control.Monad (foldM, unless)
+import Data.Bifunctor (first)
 import Data.List (sort)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -36,6 +37,7 @@ import KelGroups.App
 import KelGroups.Group
     ( Action (..)
     , Chain
+    , Checkpoint (..)
     , Group
     , GroupRefusal
     , Move (..)
@@ -44,10 +46,13 @@ import KelGroups.Group
     , actionDigest
     , advance
     , chainActions
+    , chainCheckpoint
     , chainFrom
     , clockSkew
     , decodeAction
     , emptyGroup
+    , fromCheckpoint
+    , goingOn
     , moveOf
     , step
     )
@@ -79,14 +84,19 @@ applyStep
         pure (told rules caused s2)
 
 {- | The group and application state of a chain, replayed. Fails with
-the digest of the first action the application refuses.
+the digest of the first action the application refuses. A checkpoint is only of
+a group whose content is locked, so of one the application here knows nothing
+of what was before, as it knew nothing then ("KelGroups.Reading" does).
 -}
 replayChain
     :: AppRules s
     -> Chain
     -> Either (Text, AppRefusal) (Group, s)
 replayChain rules chain =
-    foldM one (emptyGroup, appStart rules) (chainActions chain)
+    foldM
+        one
+        (maybe emptyGroup pointState (chainCheckpoint chain), appStart rules)
+        (chainActions chain)
   where
     one (g, s) a = do
         let move = moveOf a
@@ -125,16 +135,22 @@ replayGroup
     -> Text
     -> Either ReplayError (Group, s)
 replayGroup rules kels g h = do
-    chain <- lineOf kels g h
+    chain <- lineOf Nothing kels g h
     either
         (\(d, r) -> Left (ReplayAppRefused d r))
         Right
         (replayChain rules chain)
 
--- | The same line, as far as the group rules judge it.
+{- | The same line, as far as the group rules judge it: from the genesis, or
+from this checkpoint of the group.
+-}
 lineOf
-    :: Map Text MemberKel -> Text -> Text -> Either ReplayError Chain
-lineOf kels g h = do
+    :: Maybe Checkpoint
+    -> Map Text MemberKel
+    -> Text
+    -> Text
+    -> Either ReplayError Chain
+lineOf point kels g h = do
     everyAction <- traverse decoded interactions
     let byDigest =
             Map.fromList [(actionDigest a, a) | a <- everyAction]
@@ -144,14 +160,18 @@ lineOf kels g h = do
                 (<>)
                 [(before, [a]) | a <- ofGroup, Just before <- [prev a]]
         fuel = length ofGroup
-    end <-
-        maybe (Left (ReplayGap h)) Right $ Map.lookup h byDigest
-    unless (gid end == g) $ Left (ReplayNotOnLine h)
-    (genesis, upTo) <- back byDigest fuel end []
+    (begun, upTo) <-
+        case point of
+            Just c | pointHead c == h -> pure (Left c, [])
+            _ -> do
+                end <-
+                    maybe (Left (ReplayGap h)) Right $ Map.lookup h byDigest
+                unless (gid end == g) $ Left (ReplayNotOnLine h)
+                back byDigest fuel end []
     beyond <- forward children fuel h
     let line = upTo <> beyond
         onLine =
-            Set.fromList (map actionDigest (genesis : line))
+            Set.fromList (map actionDigest (foldr (:) line begun))
         off =
             sort
                 [ actionDigest a
@@ -159,11 +179,14 @@ lineOf kels g h = do
                 , actionDigest a `Set.notMember` onLine
                 ]
     mapM_ (Left . ReplayNotOnLine) (take 1 off)
-    either
-        (\(a, r) -> Left (ReplayRuleBroken (actionDigest a) r))
-        Right
-        (chainFrom (`Map.lookup` kels) genesis line)
+    first (\(a, r) -> ReplayRuleBroken (actionDigest a) r) $
+        either
+            (goingOn people . fromCheckpoint)
+            (chainFrom people)
+            begun
+            line
   where
+    people = (`Map.lookup` kels)
     interactions =
         [ (pfx, se)
         | (pfx, kel) <- Map.toList kels
@@ -182,8 +205,11 @@ lineOf kels g h = do
             (decodeAction se)
     back byDigest n a after = case prev a of
         -- only a genesis has no prev, and its group is its signer
-        Nothing -> Right (a, after)
+        Nothing -> Right (Right a, after)
         Just before
+            | Just c <- point
+            , pointHead c == before ->
+                Right (Left c, a : after)
             | n <= (0 :: Int) ->
                 Left (ReplayNotOnLine (actionDigest a))
             | otherwise -> case Map.lookup before byDigest of

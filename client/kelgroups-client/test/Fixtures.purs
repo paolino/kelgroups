@@ -43,6 +43,7 @@ module Test.Fixtures
   , addP
   , proposeP
   , comeP
+  , vouchP
   , approveP
   , removeM
   , grantM
@@ -379,6 +380,10 @@ addP = memberP "add"
 
 proposeP :: Json -> Json
 proposeP m = obj [ Tuple "mutation" m, Tuple "t" (fromString "propose") ]
+
+-- | An admin's word that the checkpoint of this action has this print.
+vouchP :: String -> String -> Json
+vouchP at print = obj [ Tuple "at" (fromString at), Tuple "print" (fromString print), Tuple "t" (fromString "vouch") ]
 
 -- | An admin's word that the group comes to this address, with this key.
 comeP :: String -> String -> Json

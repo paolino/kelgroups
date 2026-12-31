@@ -46,6 +46,8 @@ module KelGroups.Locked
     , openBefore
     , lockContent
     , openContent
+    , lockWhole
+    , openWhole
     , checkedName
     ) where
 
@@ -238,25 +240,55 @@ lockContent
     -> Maybe ByteString
 lockContent p k who nonce text = do
     guard (B.length nonce == 24)
-    pure (nonce <> box (contentKey p k who) nonce padded)
+    pure (nonce <> box (contentKey p k who) nonce (pad text))
+
+pad :: ByteString -> ByteString
+pad text = ended <> B.replicate (negate (B.length ended) `mod` 256) 0
   where
     ended = B.snoc text 0x80
-    padded = ended <> B.replicate (negate (B.length ended) `mod` 256) 0
+
+unpad :: ByteString -> Maybe ByteString
+unpad padded = do
+    guard (B.length padded `mod` 256 == 0)
+    (text, 0x80) <- B.unsnoc (B.dropWhileEnd (== 0) padded)
+    guard (B.length padded - B.length text <= 256)
+    pure text
 
 openContent
     :: Place -> GroupKey -> Text -> ByteString -> Maybe ByteString
 openContent p k who locked = do
     let (nonce, sealed) = B.splitAt 24 locked
     guard (B.length nonce == 24)
-    padded <- unbox (contentKey p k who) nonce sealed
-    guard (B.length padded `mod` 256 == 0)
-    (text, 0x80) <- B.unsnoc (B.dropWhileEnd (== 0) padded)
-    guard (B.length padded - B.length text <= 256)
-    pure text
+    unbox (contentKey p k who) nonce sealed >>= unpad
 
 contentKey :: Place -> GroupKey -> Text -> ByteString
 contentKey p (GroupKey k) who =
     derive "kelgroups content 1" [k, placed p, TE.encodeUtf8 who]
+
+{- | What the application has come to, locked for the members in a checkpoint.
+Nothing in it is random: whoever has the key and the history makes the same
+bytes, so that all the admins sign for one checkpoint. The nonce is made of
+the key and of what is locked, so two contents never have the same. The place
+is that of the action after the checkpoint, and of what is locked here the key
+of the box is another than that of any action.
+-}
+lockWhole :: Place -> GroupKey -> ByteString -> ByteString
+lockWhole p k@(GroupKey raw) text =
+    nonce <> box (wholeKey p k) nonce (pad text)
+  where
+    nonce =
+        B.take
+            24
+            (derive "kelgroups checkpoint nonce 1" [raw, placed p, text])
+
+openWhole :: Place -> GroupKey -> ByteString -> Maybe ByteString
+openWhole p k locked = do
+    let (nonce, sealed) = B.splitAt 24 locked
+    guard (B.length nonce == 24)
+    unbox (wholeKey p k) nonce sealed >>= unpad
+
+wholeKey :: Place -> GroupKey -> ByteString
+wholeKey p (GroupKey k) = derive "kelgroups checkpoint 1" [k, placed p]
 
 {- | The name of a check, by all that it read. A name outlives the program
 that made it: whoever changes what a change of key must be to be right,

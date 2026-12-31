@@ -39,6 +39,7 @@ is one of
 > {"t": "leave"}
 > {"t": "present"}
 > {"t": "app", "data": <any>}
+> {"t": "vouch", "at": <digest>, "print": <digest>}
 
 where a mutation is one of
 
@@ -69,6 +70,10 @@ module KelGroups.Group
     , decodeAction
     , decodePayload
     , encodePayload
+    , parseMutation
+    , encodeMutation
+    , parseConfig
+    , encodeConfig
     , actionAnchor
     , actionDigest
     , KeyChange (..)
@@ -114,6 +119,16 @@ module KelGroups.Group
     , head
     , roster
 
+      -- * Checkpoints
+    , Checkpoint (..)
+    , KeyThen (..)
+    , chainCheckpoint
+    , chainCount
+    , fromCheckpoint
+    , Vouching (..)
+    , vouching
+    , cutAt
+
       -- * Group index
     , GroupIndex (..)
     , groupIndex
@@ -129,10 +144,11 @@ module KelGroups.Group
     , movedAway
     , whereItWent
     , chainFrom
+    , goingOn
     , rebuildChains
     ) where
 
-import Control.Monad (foldM, guard, unless, when)
+import Control.Monad (foldM, guard, unless, when, (>=>))
 import Data.Aeson
     ( Object
     , Value
@@ -146,7 +162,7 @@ import Data.Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.Bifunctor (first)
-import Data.Foldable (find, toList)
+import Data.Foldable (find, foldl', toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe
@@ -154,6 +170,7 @@ import Data.Maybe
     , isJust
     , isNothing
     , listToMaybe
+    , maybeToList
     , mapMaybe
     )
 import Data.Sequence (Seq, ViewR (..), viewr, (|>))
@@ -172,7 +189,9 @@ import KelGroups.GroupView (GroupView, groupView)
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
+    , Standing (..)
     , appendInteraction
+    , canonical
     , currentKeys
     , everyKey
     , kelEvents
@@ -190,6 +209,7 @@ import KelGroups.ServerKey
     , serverKeyText
     )
 import KelGroups.Vote.Types (Threshold)
+import Keri.Cesr.DerivationCode (DerivationCode (Blake2bDigest))
 import Keri.Event
     ( Event (..)
     , InteractionData (..)
@@ -313,6 +333,10 @@ data Payload
       there once more than half of all the admins have said it
       -}
       Come Address ServerKey
+    | {- | The signer has made the checkpoint of the action with this digest
+      from the history, and it has this print
+      -}
+      Vouch Text Text
     deriving stock (Show, Eq)
 
 -- | One admin's word on where the group comes.
@@ -541,7 +565,14 @@ parsePayload = withObject "payload" $ \o -> do
             Come
                 <$> either (fail . T.unpack . ("to: " <>)) pure (address to)
                 <*> (o .: "key" >>= parseKey)
+        "vouch" -> do
+            exactKeys "vouch payload" ["t", "at", "print"] o
+            Vouch <$> (o .: "at" >>= digest) <*> (o .: "print" >>= digest)
         other -> fail ("unknown payload " <> show other)
+  where
+    digest d
+        | isJust (canonical Blake2bDigest d) = pure d
+        | otherwise = fail "vouch: not a digest"
 
 parseMutation :: Value -> Parser Mutation
 parseMutation = withObject "mutation" $ \o -> do
@@ -602,9 +633,11 @@ parseConfig = withObject "config" $ \o -> do
 encodePayload :: Payload -> Value
 encodePayload = \case
     Genesis c k ->
-        tagged "genesis" ["config" .= config' c, "server" .= serverKeyText k]
+        tagged
+            "genesis"
+            ["config" .= encodeConfig c, "server" .= serverKeyText k]
     Add x -> tagged "add" ["member" .= x]
-    Propose m -> tagged "propose" ["mutation" .= mutation' m]
+    Propose m -> tagged "propose" ["mutation" .= encodeMutation m]
     Approve i -> tagged "approve" ["proposal" .= i]
     Withdraw i -> tagged "withdraw" ["proposal" .= i]
     Leave -> tagged "leave" []
@@ -612,24 +645,33 @@ encodePayload = \case
     App d -> tagged "app" ["data" .= d]
     Come a k ->
         tagged "come" ["to" .= addressText a, "key" .= serverKeyText k]
+    Vouch d n -> tagged "vouch" ["at" .= d, "print" .= n]
+
+tagged :: Text -> [Pair] -> Value
+tagged t rest = object (("t" .= t) : rest)
+
+-- | The wire form of a mutation.
+encodeMutation :: Mutation -> Value
+encodeMutation = \case
+    Remove x -> tagged "remove" ["member" .= x]
+    Grant x -> tagged "grant" ["member" .= x]
+    Revoke x -> tagged "revoke" ["member" .= x]
+    Elect x -> tagged "elect" ["member" .= x]
+    Configure c -> tagged "configure" ["config" .= encodeConfig c]
+    MoveTo a k ->
+        tagged "move" ["to" .= addressText a, "key" .= serverKeyText k]
+    Accept k -> tagged "accept" ["key" .= serverKeyText k]
+
+-- | The wire form of the settings of a group.
+encodeConfig :: Config -> Value
+encodeConfig Config{silence, wait, threshold, rulesVersion} =
+    object $
+        [ "silence" .= silence
+        , "wait" .= wait
+        , "threshold" .= rule' threshold
+        ]
+            <> ["rules" .= rulesVersion | rulesVersion /= 1]
   where
-    tagged t rest = object (("t" .= (t :: Text)) : rest)
-    mutation' = \case
-        Remove x -> tagged "remove" ["member" .= x]
-        Grant x -> tagged "grant" ["member" .= x]
-        Revoke x -> tagged "revoke" ["member" .= x]
-        Elect x -> tagged "elect" ["member" .= x]
-        Configure c -> tagged "configure" ["config" .= config' c]
-        MoveTo a k ->
-            tagged "move" ["to" .= addressText a, "key" .= serverKeyText k]
-        Accept k -> tagged "accept" ["key" .= serverKeyText k]
-    config' Config{silence, wait, threshold, rulesVersion} =
-        object $
-            [ "silence" .= silence
-            , "wait" .= wait
-            , "threshold" .= rule' threshold
-            ]
-                <> ["rules" .= rulesVersion | rulesVersion /= 1]
     rule' = \case
         AtLeast n d -> tagged "atLeast" ["num" .= n, "den" .= d]
         MoreThan n d -> tagged "moreThan" ["num" .= n, "den" .= d]
@@ -1138,6 +1180,7 @@ direct Move{moveId, mover, moveTime, moved} g = case moved of
     Present -> g
     App _ -> g
     Come{} -> g
+    Vouch{} -> g
 
 directChange :: Move -> Maybe Change
 directChange m = case moved m of
@@ -1322,6 +1365,7 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
             Left LastAdmin
     Present -> pure ()
     App _ -> pure ()
+    Vouch{} -> byAdmin
     Come to k -> do
         byAdmin
         when (Coming mover to k `elem` coming g) $ Left AlreadySaid
@@ -1334,8 +1378,42 @@ membershipOk skew ours g m@Move{mover, moved} = case moved of
 -- Chains
 -- --------------------------------------------------------
 
--- | The admitted actions of one group, and their replay.
-data Chain = Chain Action (Seq Action) Group (Maybe [Holder])
+{- | The admitted actions of one group, and their replay: from its founding, or
+from a checkpoint.
+-}
+data Chain
+    = Chain (Either Checkpoint Action) (Seq Action) Group (Maybe [Holder])
+    deriving stock (Show, Eq)
+
+{- | Lean @Brief@ of one group: what it has come to at one action, whole, so
+that nothing of the history before is needed. See "KelGroups.Checkpoint".
+-}
+data Checkpoint = Checkpoint
+    { pointGroup :: Text
+    , pointHead :: Text
+    -- ^ The digest of the action it stands at
+    , pointCount :: Int
+    -- ^ How many actions the group had with that one
+    , pointState :: Group
+    , pointMadeFor :: [Holder]
+    -- ^ For whom the group's key was last made
+    , pointPeople :: [Standing]
+    -- ^ Everybody who ever took part, in the order of the identifiers
+    , pointKey :: KeyThen
+    , pointInside :: Text
+    -- ^ What the application has come to, locked for the members
+    }
+    deriving stock (Show, Eq)
+
+-- | The change that brought the key in force at a checkpoint.
+data KeyThen = KeyThen
+    { keyThenAt :: Text
+    -- ^ The digest of the action that brought it
+    , keyThenPrev :: Text
+    -- ^ The head that action went on from, empty at the founding
+    , keyThenPrint :: Text
+    , keyThenCopies :: [KeyCopy]
+    }
     deriving stock (Show, Eq)
 
 -- | Lean @Holder@: a member, and the key they sign with.
@@ -1347,13 +1425,26 @@ that has no key.
 chainLocked :: Chain -> Maybe [Holder]
 chainLocked (Chain _ _ _ h) = h
 
--- | The actions of a chain, genesis first.
+-- | The actions of a chain, genesis first, or those after its checkpoint.
 chainActions :: Chain -> [Action]
-chainActions (Chain g rest _ _) = g : toList rest
+chainActions (Chain begun rest _ _) = foldr (:) (toList rest) begun
+
+-- | The checkpoint a chain goes on from.
+chainCheckpoint :: Chain -> Maybe Checkpoint
+chainCheckpoint (Chain begun _ _ _) = either Just (const Nothing) begun
+
+-- | How many actions the group has had, those before a checkpoint included.
+chainCount :: Chain -> Int
+chainCount (Chain begun rest _ _) = either pointCount (const 1) begun + length rest
+
+-- | A group as a checkpoint has it, with no action after.
+fromCheckpoint :: Checkpoint -> Chain
+fromCheckpoint c =
+    Chain (Left c) Seq.empty (pointState c) (Just (pointMadeFor c))
 
 -- | The identifier of the group.
 chainId :: Chain -> Text
-chainId (Chain g _ _ _) = gid g
+chainId (Chain begun _ _ _) = either pointGroup gid begun
 
 -- | The group of a chain, as of its last action.
 chainGroup :: Chain -> Group
@@ -1361,13 +1452,96 @@ chainGroup (Chain _ _ g _) = g
 
 -- | Lean @head@: the digest of the latest admitted action.
 head :: Chain -> Text
-head (Chain g rest _ _) = case viewr rest of
-    EmptyR -> actionDigest g
+head (Chain begun rest _ _) = case viewr rest of
+    EmptyR -> either pointHead actionDigest begun
     _ :> a -> actionDigest a
 
 -- | Members and admins as of the last action.
 roster :: Chain -> Roster
 roster = groupRoster . chainGroup
+
+-- | Who has signed for a checkpoint (Lean @Vouch@).
+data Vouching = Vouching
+    { vouchers :: [Text]
+    -- ^ Admins when they signed, each once, the first one first
+    , notVouching :: [Text]
+    -- ^ The other admins there are
+    , vouchedEnough :: Bool
+    -- ^ More had signed than had not, now or at any time before
+    }
+    deriving stock (Show, Eq)
+
+{- | Lean @enoughEver@: who has signed for the checkpoint of the action with
+this digest and with this print, among the actions after it, given the group
+as it was then.
+-}
+vouching :: Group -> Text -> Text -> [Action] -> Vouching
+vouching at0 d n = snd . foldl' one (at0, start)
+  where
+    start = Vouching [] (groupAdmins at0) False
+    one (g, Vouching{vouchers, vouchedEnough}) a =
+        let g' = stepGroup (step clockSkew g (moveOf a))
+            signs =
+                payload a == Vouch d n
+                    && signer a `elem` groupAdmins g'
+                    && signer a `notElem` vouchers
+            who = if signs then vouchers <> [signer a] else vouchers
+            others = filter (`notElem` who) (groupAdmins g')
+        in  ( g'
+            , Vouching who others (vouchedEnough || length others < length who)
+            )
+
+{- | What everybody can read of the checkpoint of the action at this place,
+the founding being the first: all but what is locked for the members, which is
+left empty. Whoever has the history up to there can say it, and so tell a
+checkpoint of this group from one made up. Nothing when the place is not in
+this history, or the group had no key there.
+-}
+cutAt :: Map Text MemberKel -> Chain -> Int -> Maybe Checkpoint
+cutAt kels chain n = do
+    guard (before <= n && n <= chainCount chain)
+    there <-
+        if n == chainCount chain
+            then Just chain
+            else case (point, upTo) of
+                (Just c, _) -> rightly (goingOn people (fromCheckpoint c) upTo)
+                (Nothing, g : rest) -> rightly (chainFrom people g rest)
+                (Nothing, []) -> Nothing
+    pointMadeFor <- chainLocked there
+    pointKey <-
+        listToMaybe . reverse $
+            maybeToList (pointKey <$> point)
+                <> [ KeyThen
+                        { keyThenAt = actionDigest a
+                        , keyThenPrev = fromMaybe T.empty (prev a)
+                        , keyThenPrint = keyPrint
+                        , keyThenCopies = keyCopies
+                        }
+                   | a <- upTo
+                   , Just KeyChange{keyPrint, keyCopies} <-
+                        [keyChange (locking a)]
+                   ]
+    pointPeople <-
+        traverse
+            (people >=> Kel.standingAmong (Set.fromList (map actionDigest upTo)))
+            (Set.toAscList (chainPeople there))
+    pure
+        Checkpoint
+            { pointGroup = chainId chain
+            , pointHead = head there
+            , pointCount = n
+            , pointState = chainGroup there
+            , pointMadeFor
+            , pointPeople
+            , pointKey
+            , pointInside = T.empty
+            }
+  where
+    rightly = either (const Nothing) Just
+    people = (`Map.lookup` kels)
+    point = chainCheckpoint chain
+    before = maybe 0 pointCount point
+    upTo = take (n - before) (chainActions chain)
 
 -- --------------------------------------------------------
 -- Group index
@@ -1399,7 +1573,10 @@ groupIndex kels chain =
 
 -- | Everyone who is or was in the group of a chain.
 chainPeople :: Chain -> Set Text
-chainPeople = Set.fromList . concatMap involved . chainActions
+chainPeople chain =
+    Set.fromList $
+        foldMap (map standingPrefix . pointPeople) (chainCheckpoint chain)
+            <> concatMap involved (chainActions chain)
   where
     involved a = case payload a of
         Add x -> [signer a, x]
@@ -1772,10 +1949,10 @@ extend people server mchain a = case (payload a, mchain) of
         unless (all ((== k) . serverSigns) server) $ Left KeyOfAnotherServer
         stepped <- check emptyGroup
         made <- keyed ([] <$ keyChange (locking a)) [signer a]
-        pure (Chain a Seq.empty (stepGroup stepped) made, stepped)
+        pure (Chain (Right a) Seq.empty (stepGroup stepped) made, stepped)
     (Genesis{}, Just _) -> Left GroupExists
     (_, Nothing) -> Left NoSuchGroup
-    (_, Just chain@(Chain g rest group before)) -> do
+    (_, Just chain@(Chain begun rest group before)) -> do
         let settled = judgedOn (time a) (payload a) group
         unless (signer a `elem` groupMembers settled) $
             Left NotAMember
@@ -1789,7 +1966,7 @@ extend people server mchain a = case (payload a, mchain) of
                 keyed
                     before
                     (groupMembers settled <> [x | Add x <- [payload a]])
-        pure (Chain g (rest |> a) (stepGroup stepped) made, stepped)
+        pure (Chain begun (rest |> a) (stepGroup stepped) made, stepped)
   where
     home x = kelHome <$> people x
     keyed = keyKept people (isJust server) a
@@ -1820,8 +1997,9 @@ retried Hosted{hostedKels} se = do
     a <- either (const Nothing) Just (decodeAction se)
     kel <- Map.lookup (signer a) hostedKels
     stored <-
-        listToMaybe $
-            drop (eventSequenceNumber (event se)) (kelEvents kel)
+        find
+            ((== eventSequenceNumber (event se)) . eventSequenceNumber . event)
+            $ kelEvents kel
     guard $
         serializeEvent (event stored) == serializeEvent (event se)
             && signatures stored == signatures se
@@ -1839,33 +2017,47 @@ chainFrom
     -> [Action]
     -> Either (Action, GroupRefusal) Chain
 chainFrom people g rest = do
-    start <- replayed Nothing g
-    foldM (replayed . Just) start rest
-  where
-    replayed mchain a =
-        first (a,) $ fst <$> extend people Nothing mchain a
+    start <- first (g,) $ fst <$> extend people Nothing Nothing g
+    goingOn people start rest
+
+-- | The same, going on from a chain.
+goingOn
+    :: (Text -> Maybe MemberKel)
+    -> Chain
+    -> [Action]
+    -> Either (Action, GroupRefusal) Chain
+goingOn people =
+    foldM $ \chain a ->
+        first (a,) $ fst <$> extend people Nothing (Just chain) a
 
 {- | Rebuild every chain from the interactions of the hosted KELs.
 Each must be a group action, and each group must be one line of
 @prev@ links from its only genesis (Lean @ChainLine@) that 'chainFrom'
-accepts.
+accepts, or from the checkpoint it goes on from.
 -}
 rebuildChains
-    :: Map Text MemberKel -> Either String (Map Text Chain)
-rebuildChains kels = do
+    :: Map Text Checkpoint
+    -> Map Text MemberKel
+    -> Either String (Map Text Chain)
+rebuildChains points kels = do
     actions <- traverse toAction interactions
-    let geneses = [a | a <- actions, isGenesis (payload a)]
+    let geneses =
+            map Left (Map.elems points)
+                <> [Right a | a <- actions, isGenesis (payload a)]
         links =
             Map.fromListWith
                 (flip (<>))
                 [((gid a, h), [a]) | a <- actions, Just h <- [prev a]]
     chains <- traverse (line (length actions) links) geneses
-    unless (Set.size (Set.fromList (map gid geneses)) == length geneses) $
-        Left "a group is founded twice"
+    unless
+        ( Set.size (Set.fromList (map (either pointGroup gid) geneses))
+            == length geneses
+        )
+        $ Left "a group is founded twice"
     unless
         (sum (map (length . chainActions) chains) == length actions)
         $ Left "an action's prev does not resolve in its group's chain"
-    pure $ Map.fromList [(gid g, c) | c@(Chain g _ _ _) <- chains]
+    pure $ Map.fromList [(chainId c, c) | c <- chains]
   where
     interactions =
         [ se
@@ -1875,17 +2067,21 @@ rebuildChains kels = do
     toAction se =
         first (\r -> at se <> ": not a group action, " <> show r) $
             decodeAction se
-    line fuel links g = do
-        rest <- follow fuel (actionDigest g)
-        first
-            (\(a, r) -> at (signed a) <> ": " <> show r)
-            (chainFrom (`Map.lookup` kels) g rest)
+    line fuel links begun = do
+        rest <- follow fuel (either pointHead actionDigest begun)
+        first (\(a, r) -> at (signed a) <> ": " <> show r) $
+            either
+                (goingOn (`Map.lookup` kels) . fromCheckpoint)
+                (chainFrom (`Map.lookup` kels))
+                begun
+                rest
       where
-        named = "group " <> T.unpack (gid g)
+        g = either pointGroup gid begun
+        named = "group " <> T.unpack g
         follow n h
             | n < 0 = Left (named <> ": prev links loop")
             | otherwise =
-                case Map.findWithDefault [] (gid g, h) links of
+                case Map.findWithDefault [] (g, h) links of
                     [] -> Right []
                     [a] -> (a :) <$> follow (n - 1) (actionDigest a)
                     _ -> Left (named <> ": two actions with one prev")

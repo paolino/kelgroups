@@ -45,6 +45,7 @@ library pure
   exposed-modules:
     KelGroups.Address
     KelGroups.App
+    KelGroups.Checkpoint
     KelGroups.Copy
     KelGroups.Group
     KelGroups.GroupView
@@ -122,6 +123,7 @@ test-suite invariants
   main-is:            Main.hs
   build-tool-depends: kelgroups:kelgroups-server
   other-modules:
+    CheckpointSpec
     GroupFixtures
     GroupIndexServerSpec
     GroupMembershipServerSpec

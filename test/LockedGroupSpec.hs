@@ -10,9 +10,35 @@ Everybody is played by the program an honest member runs, on what the server
 has; who cheats signs something else by hand. The application is a list of
 words, and refuses the word @no@.
 -}
-module LockedGroupSpec (spec) where
+module LockedGroupSpec
+    ( spec
 
-import Data.Aeson (Value (..), object, (.=))
+      -- * The world of these stories
+    , wordsSaid
+    , World (..)
+    , Cast (..)
+    , cast
+    , ok
+    , chainOf
+    , reader
+    , reads'
+    , hears
+    , made
+    , signs
+    , writes
+    , does
+    , says
+    , removes
+    , promotes
+    , replacesKey
+    , groupMembers'
+    , Doing
+    , doing
+    , oneMore
+    ) where
+
+import Data.Aeson (Value (..), object, parseJSON, toJSON, (.=))
+import Data.Aeson.Types (parseMaybe)
 import Data.Bifunctor (second)
 import Data.ByteArray (convert)
 import Data.ByteArray.Encoding
@@ -93,6 +119,8 @@ wordsSaid =
             2 -> Just (say True)
             _ -> Nothing
         , print' = T.pack . show
+        , save = toJSON
+        , load = parseMaybe parseJSON
         }
   where
     say once =
@@ -984,9 +1012,10 @@ spec = describe "a group that has a key" $ do
                 [] -> error "no actions"
         either (error . show . snd) id again `shouldBe` chainOf w
         -- and for a member, from the histories a server gives them
-        lineOf (hostedKels (server w)) anna (Group.head (chainOf w))
+        lineOf Nothing (hostedKels (server w)) anna (Group.head (chainOf w))
             `shouldBe` Right (chainOf w)
         lineOf
+            Nothing
             (Map.delete bruno (hostedKels (server w)))
             anna
             (Group.head (chainOf w))
@@ -994,9 +1023,9 @@ spec = describe "a group that has a key" $ do
 
     it
         "is read alike after any run of comings, goings, new and wrong keys and words"
-        $ forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` step')))
+        $ forAllBlind ((,) <$> cast <*> (choose (0, 14) >>= (`vectorOf` doing)))
         $ \(Cast{..}, steps) ->
-            let run = foldl (one anna [bruno, carla])
+            let run = foldl (oneMore anna [bruno, carla])
                 half = run world (take (length steps `div` 2) steps)
                 -- Anna is never deceived, and signs last
                 w = says anna "last" $ run world steps
@@ -1007,31 +1036,39 @@ spec = describe "a group that has a key" $ do
                     === ( map (const (hears anna w)) ms
                         , map (\m -> made (reads' m w)) ms
                         )
+
+groupMembers' :: World -> [Text]
+groupMembers' = members . groupRoster . chainGroup . chainOf
+
+-- | Something that happens in a group of three.
+type Doing = (Int, Int, Int, KeySet)
+
+doing :: Gen Doing
+doing =
+    (,,,)
+        <$> frequency
+            [(4, pure 0), (2, pure 1), (1, pure 2), (2, pure 3), (2, pure 4)]
+        <*> choose (0, 1)
+        <*> choose (0, 255)
+        <*> genKeySetSized 1
+
+-- | It happens, with this admin and these two others.
+oneMore :: Text -> [Text] -> World -> Doing -> World
+oneMore boss others w (kind, i, n, next) = case kind of
+    0
+        | x `elem` able -> says x (T.pack (show n)) w
+        | otherwise -> says boss (T.pack (show n)) w
+    1
+        | x `elem` groupMembers' w -> removes boss x w
+        | otherwise -> does boss (Add x) w
+    2 -> replacesKey x next w
+    4
+        | x `elem` able -> with left x Present w
+        | x `elem` groupMembers' w -> w
+        | otherwise -> with left boss (Add x) w
+    _ -> says boss (T.pack (show n)) w
   where
-    groupMembers' = members . groupRoster . chainGroup . chainOf
-    step' :: Gen (Int, Int, Int, KeySet)
-    step' =
-        (,,,)
-            <$> frequency
-                [(4, pure 0), (2, pure 1), (1, pure 2), (2, pure 3), (2, pure 4)]
-            <*> choose (0, 1)
-            <*> choose (0, 255)
-            <*> genKeySetSized 1
-    one boss others w (kind, i, n, next) = case kind of
-        0
-            | x `elem` able -> says x (T.pack (show n)) w
-            | otherwise -> says boss (T.pack (show n)) w
-        1
-            | x `elem` groupMembers' w -> removes boss x w
-            | otherwise -> does boss (Add x) w
-        2 -> replacesKey x next w
-        4
-            | x `elem` able -> with left x Present w
-            | x `elem` groupMembers' w -> w
-            | otherwise -> with left boss (Add x) w
-        _ -> says boss (T.pack (show n)) w
-      where
-        x = others !! i
-        left = if even n then drop 1 else const []
-        -- Who has only a wrong copy of the key writes nothing
-        able = [m | m <- groupMembers' w, isRight (hears m w)]
+    x = others !! i
+    left = if even n then drop 1 else const []
+    -- Who has only a wrong copy of the key writes nothing
+    able = [m | m <- groupMembers' w, isRight (hears m w)]

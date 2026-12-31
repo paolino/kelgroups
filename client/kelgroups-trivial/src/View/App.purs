@@ -154,6 +154,7 @@ payload = case _ of
   Present -> "present"
   App _ -> "app"
   Come a k -> "the group comes to " <> addressText a <> ", with the key " <> serverKeyText k
+  Vouch d _ -> "signs for the checkpoint of " <> d
 
 mutation :: Mutation -> String
 mutation = case _ of

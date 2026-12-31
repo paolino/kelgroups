@@ -140,7 +140,8 @@ memberTable path =
     withKels path $ \_ ->
         withConnection path tableNames >>= \ts -> case filter
             ( `notElem`
-                [ "group_since"
+                [ "group_checkpoint"
+                , "group_since"
                 , "group_waits"
                 , "last_answer"
                 , "removed_history"
@@ -618,7 +619,8 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
             $ \path -> do
                 fresh <- withKels path $ \_ -> withConnection path dumpTables
                 map keyless fresh
-                    `shouldBe` [ ("group_since", [])
+                    `shouldBe` [ ("group_checkpoint", [])
+                               , ("group_since", [])
                                , ("group_waits", [])
                                , ("last_answer", [])
                                , ("member_kel_events", [])
@@ -633,7 +635,8 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                     after <- withConnection old dumpTables
                     filter
                         ( ( `notElem`
-                                [ "group_since"
+                                [ "group_checkpoint"
+                                , "group_since"
                                 , "group_waits"
                                 , "last_answer"
                                 , "member_kel_events"

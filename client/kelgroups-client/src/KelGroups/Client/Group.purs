@@ -16,7 +16,8 @@
 -- | `{"member": <prefix>, "t": "add"}`,
 -- | `{"mutation": <mutation>, "t": "propose"}`,
 -- | `{"proposal": <digest>, "t": "approve"}`, `{"t": "leave"}`,
--- | `{"t": "present"}` and `{"data": <any>, "t": "app"}`, where a mutation
+-- | `{"t": "present"}`, `{"at": <digest>, "print": <digest>, "t": "vouch"}`
+-- | and `{"data": <any>, "t": "app"}`, where a mutation
 -- | is `{"member": <prefix>, "t": "remove"}` (likewise `grant`, `revoke`,
 -- | `elect`), `{"config": <config>, "t": "configure"}` or
 -- | `{"t": "move", "to": <address>}`. A genesis names
@@ -125,6 +126,7 @@ import KelGroups.Client.Kel
   , anchorText
   , eventText
   , interaction
+  , isDigest
   , kelEveryKey
   , kelEvents
   , kelHome
@@ -395,7 +397,14 @@ parsePayload json = do
     "come" -> do
       exactKeys "come payload" [ "t", "to", "key" ] o
       Come <$> (field o "to" >>= string "to" >>= address) <*> (field o "key" >>= string "key" >>= serverKey)
+    "vouch" -> do
+      exactKeys "vouch payload" [ "t", "at", "print" ] o
+      Vouch <$> (field o "at" >>= digest) <*> (field o "print" >>= digest)
     other -> Left ("unknown payload " <> show other)
+  where
+  digest json = do
+    d <- string "digest" json
+    if isDigest d then Right d else Left ("not a digest: " <> show d)
 
 parseMutation :: Exact -> Either String Mutation
 parseMutation json = do
@@ -505,6 +514,7 @@ payloadJson = case _ of
   Present -> obj [ tag "present" ]
   App d -> obj [ Tuple "data" d, tag "app" ]
   Come a k -> obj [ Tuple "key" (fromString (serverKeyText k)), tag "come", Tuple "to" (fromString (addressText a)) ]
+  Vouch d n -> obj [ Tuple "at" (fromString d), Tuple "print" (fromString n), tag "vouch" ]
 
 mutationJson :: Mutation -> Json
 mutationJson = case _ of
