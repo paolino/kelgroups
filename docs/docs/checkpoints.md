@@ -2,8 +2,9 @@
 
 !!! note
     This is proved in the model, and the library and the server here do it for
-    groups whose content is locked. No application offers it to its members yet,
-    and the browser client reads a group only from its whole history.
+    groups whose content is locked. An application can have its members' devices
+    go on from their own checkpoint; none begins yet from one that others signed,
+    and the browser client here reads a group only from its whole history.
 
 The history of a group is the proof of everything in it: who the members and the
 admins are, and what they came to. It only grows, and nothing is ever taken out
@@ -65,6 +66,24 @@ So of each person the checkpoint has their history up to their last action in th
 group, or their first event if they never acted. A change of keys after that is told
 after the checkpoint, with what came later. Who only waits to be let in is not in it.
 Cut this way there is one checkpoint for each action, whoever makes it.
+
+## Going on from one's own
+
+A device that keeps its own checkpoint asks nobody to sign it: it is what its own
+program came to. It asks the server only for what came after, reads it, makes the
+next checkpoint, and forgets what it read. What it comes to is what the whole
+history comes to (Lean `KelGroups.Sovereign.Checkpoint`), and so is what it says to a
+newcomer of the admins who signed for the keys they were handed: the earlier
+signatures are counted with the later ones.
+
+There is no checkpoint just after the members changed, until somebody signs: the
+group's next key is made with that action. The device then keeps the one before, and
+reads what came after it once more.
+
+What a group has come to can also stay on the disk, and a program look only at the
+entries an action is about (Lean `KelGroups.Sovereign.Disk`): the changes of an action
+are written together or not at all, and only on the action they were worked out for,
+so that two windows on one disk leave a state of the model. No program does it yet.
 
 ## Who has to sign
 

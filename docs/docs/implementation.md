@@ -358,7 +358,8 @@ locked in it the server cannot read; a member who has the history can
 last action from what a member has read, and `KelGroups.Checkpoint.checkpointPrint` is what the
 admins sign with the action `{"t": "vouch", "at", "print"}`. A client says to
 `KelGroups.Replay.lineOf` where it begins: at the founding, from its own checkpoint, or from one it
-was given, which more admins must have signed than not. `KelGroups.Reading.Program` asks the
+was given, which more admins must have signed than not. `KelGroups.Reading.readOn` then reads on
+from there, with what the earlier reading said of who has signed for the reader's keys. `KelGroups.Reading.Program` asks the
 application for `save` and `load`: the whole state as a value, and back. What `save` leaves out
 is lost.
 
