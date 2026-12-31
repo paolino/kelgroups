@@ -117,6 +117,9 @@ inductive Payload where
       that signs with this key. No proposal and no vote: the group is there once
       more than half of all the admins have said it. -/
   | come (to : Address) (key : ServerKey)
+  /-- An admin's word that the checkpoint of the action with this digest has this
+      print. It changes nothing in the group. -/
+  | vouch (at_ : Digest) (print : Nat)
   deriving DecidableEq, Repr
 
 /-- Whether the payload is a coming. -/

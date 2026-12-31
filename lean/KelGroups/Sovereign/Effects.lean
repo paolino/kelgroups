@@ -877,6 +877,7 @@ theorem direct_sound {skew : Nat} {ours : Ident → Bool} {g : Group} {a : Actio
         timed := s.timed
         configs := fun q hq c hc => s.configs q (kept q hq) c hc }
   | present => exact s
+  | vouch _ _ => exact s
   | app d => exact s
   | come to key => exact s
 
@@ -937,6 +938,7 @@ theorem step_members {idOf : Action → Digest} {skew : Nat} {g : Group} {a : Ac
   | present => simp only [hp] at hd; exact .inl (old hd)
   | app d => simp only [hp] at hd; exact .inl (old hd)
   | come to key => simp only [hp] at hd; exact .inl (old hd)
+  | vouch d n => simp only [hp] at hd; exact .inl (old hd)
 
 /-- An action closes proposals or keeps them; only its own may be new, and is
     the last. -/
@@ -1004,6 +1006,7 @@ theorem step_proposals {idOf : Action → Digest} {skew : Nat} {g : Group} {a : 
   | present => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | app n => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | come to key => simp only [hp] at hd; exact .inl (hp ▸ same hd)
+  | vouch d n => simp only [hp] at hd; exact .inl (hp ▸ same hd)
   | withdraw i =>
     simp only [hp] at hd
     exact .inl (hp ▸ same (List.mem_filter.mp hd).1)

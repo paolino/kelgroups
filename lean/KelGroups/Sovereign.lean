@@ -27,6 +27,12 @@ import KelGroups.Sovereign.FlyExample
 import KelGroups.Sovereign.TakeBack
 import KelGroups.Sovereign.Reading
 import KelGroups.Sovereign.OwnRules
+import KelGroups.Sovereign.Checkpoint
+import KelGroups.Sovereign.CheckpointKeys
+import KelGroups.Sovereign.CheckpointCut
+import KelGroups.Sovereign.CheckpointGiven
+import KelGroups.Sovereign.CheckpointAlways
+import KelGroups.Sovereign.CheckpointExample
 import KelGroups.Sovereign.Axioms
 import KelGroups.Sovereign.Kinds
 import KelGroups.Sovereign.KindsExample

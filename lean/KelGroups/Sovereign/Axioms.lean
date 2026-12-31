@@ -19,6 +19,9 @@ import KelGroups.Sovereign.Countersigned
 import KelGroups.Sovereign.Fly
 import KelGroups.Sovereign.TakeBack
 import KelGroups.Sovereign.OwnRulesExample
+import KelGroups.Sovereign.CheckpointKeys
+import KelGroups.Sovereign.CheckpointGiven
+import KelGroups.Sovereign.CheckpointAlways
 
 namespace KelGroups.Sovereign
 
@@ -620,5 +623,44 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 
 /-- info: 'KelGroups.Sovereign.Locked.honest_word_counts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Locked.honest_word_counts
+
+/-- info: 'KelGroups.Sovereign.same_as_with_the_history' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms same_as_with_the_history
+
+/-- info: 'KelGroups.Sovereign.goes_on_the_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms goes_on_the_same
+
+/-- info: 'KelGroups.Sovereign.only_the_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms only_the_same
+
+/-- info: 'KelGroups.Sovereign.one_checkpoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms one_checkpoint
+
+/-- info: 'KelGroups.Sovereign.can_be_cut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms can_be_cut
+
+/-- info: 'KelGroups.Sovereign.one_you_trust' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms one_you_trust
+
+/-- info: 'KelGroups.Sovereign.given_is_the_group' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms given_is_the_group
+
+/-- info: 'KelGroups.Sovereign.vouched_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms vouched_nodup
+
+/-- info: 'KelGroups.Sovereign.Locked.keys_go_on' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.keys_go_on
+
+/-- info: 'KelGroups.Sovereign.Locked.same_key_in_force' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.same_key_in_force
+
+/-- info: 'KelGroups.Sovereign.Locked.newcomer_opens_it' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Locked.newcomer_opens_it
+
+/-- info: 'KelGroups.Sovereign.Locked.made_for_goes_on' depends on axioms: [Quot.sound] -/
+#guard_msgs in #print axioms Locked.made_for_goes_on
+
+/-- info: 'KelGroups.Sovereign.Reading.reads_on' depends on axioms: [Quot.sound] -/
+#guard_msgs in #print axioms Reading.reads_on
 
 end KelGroups.Sovereign
