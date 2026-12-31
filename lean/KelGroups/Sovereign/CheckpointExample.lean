@@ -2,7 +2,7 @@
   KelGroups.Sovereign.CheckpointExample — the group of `Example`, given on by
   its checkpoint; and what goes wrong when the checkpoint has less.
 -/
-import KelGroups.Sovereign.Checkpoint
+import KelGroups.Sovereign.CheckpointGiven
 import KelGroups.Sovereign.Example
 
 namespace KelGroups.Sovereign.CheckpointExample
@@ -82,16 +82,48 @@ def keyOf (b : Brief keys judged) (x : Ident) : Option Nat := (b.person x).map (
 
 /-! ### Who has signed -/
 
-def says (x : Ident) (print : Nat) (admins : List Ident) : Vouch := ⟨x, 9, print, admins⟩
-def three' : List Ident := [1, 2, 3]
-#guard !vouchedEnough 9 7 [says 1 7 three']
-#guard vouchedEnough 9 7 [says 2 7 three', says 1 7 three']
+def says (x : Ident) (print : Nat) (admins : List Ident) : Vouch := ⟨x, some (9, print), admins⟩
+def quiet (x : Ident) (admins : List Ident) : Vouch := ⟨x, none, admins⟩
+def abc : List Ident := [1, 2, 3]
+#guard !enoughEver (9, 7) [says 1 7 abc]
+#guard enoughEver (9, 7) [says 2 7 abc, says 1 7 abc]
 -- Not the same one twice, nor another print, nor who is no admin.
-#guard !vouchedEnough 9 7 [says 1 7 three', says 1 7 three']
-#guard !vouchedEnough 9 7 [says 2 8 three', says 1 7 three']
-#guard !vouchedEnough 9 7 [says 4 7 three', says 1 7 three']
+#guard !enoughEver (9, 7) [says 1 7 abc, says 1 7 abc]
+#guard !enoughEver (9, 7) [says 2 8 abc, says 1 7 abc]
+#guard !enoughEver (9, 7) [says 4 7 abc, says 1 7 abc]
 -- Two of four are not more than half; one is, where there is one.
-#guard !vouchedEnough 9 7 [says 2 7 [1, 2, 3, 4], says 1 7 [1, 2, 3, 4]]
-#guard vouchedEnough 9 7 [says 1 7 [1]]
+#guard !enoughEver (9, 7) [says 2 7 [1, 2, 3, 4], says 1 7 [1, 2, 3, 4]]
+#guard enoughEver (9, 7) [says 1 7 [1]]
+-- Enough once two of the four have left, and still when others come.
+#guard enoughEver (9, 7) [quiet 3 [1, 5, 6, 7], quiet 3 [1], says 1 7 [1, 3]]
+
+/-! ### Given to a server that has nothing else
+
+Alice's group at its first action, so that the numbers stay short. -/
+
+/-- As far as two checkpoints of this group are told apart here. -/
+def printed (b : Brief keys judged) : Nat :=
+  let who := match b.person alice with
+    | some p => encList [p.tip % 1000003, p.keys]
+    | none => 0
+  encList [who % 1000003, (b.point alice).elim 0 (·.head) % 1000003, b.app alice] % 1000003
+
+def cutAt : Digest := (head D (t2.chain alice)).getD 0
+def vouchFor (print : Nat) : Op := .admit 3 (act t2 alice (.vouch cutAt print) 3)
+def after (op : Op) : Op := .admit 4 (act (at' t2 op) alice (.app 6) 4)
+
+def good : Op := vouchFor (printed (cp t2))
+def bad : Op := vouchFor 5
+def handed : Brief keys judged := cp t2
+#guard ((handed.given printed 1 alice [good, after good]).map printed) ==
+  some (printed (cp (at' (at' t2 good) (after good))))
+-- Without the admin's word, or with it for something else, it is not taken.
+#guard (handed.given printed 1 alice [after (.host icpB)]).isNone
+#guard (handed.given printed 1 alice [bad, after bad]).isNone
+-- Nor is one that says something else of the application, whose print is another.
+def counted (n : Nat) : Brief keys judged :=
+  { handed with point := fun g => (handed.point g).map fun p => { p with app := n } }
+#guard ((counted 1).given printed 1 alice [good, after good]).isSome
+#guard ((counted 0).given printed 1 alice [good, after good]).isNone
 
 end KelGroups.Sovereign.CheckpointExample

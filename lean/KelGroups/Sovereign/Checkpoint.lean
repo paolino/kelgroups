@@ -429,37 +429,40 @@ theorem only_the_same {skew : Nat} {s : State} (hr : Reachable C skew judge s)
   whoever has not that history has to take somebody's word. The admins give it:
   each makes the checkpoint again from the history, and signs the action it
   stands at and its print. It is enough when more have signed than have not, as
-  for the keys a newcomer is handed. -/
+  for the keys a newcomer is handed, and once enough it stays so. -/
 
-/-- An admin's word for a checkpoint, and the admins there are after it. -/
+/-- An action after a checkpoint, as far as signing for it goes: who signed it,
+    the checkpoint it vouches for, if any, and the admins there are after it. -/
 structure Vouch where
   signer : Ident
-  at_ : Digest
-  print : Nat
+  says : Option (Digest × Nat)
   admins : List Ident
 
 /-- The admins who have signed for this print at this action, each once; the
-    newest word first. -/
-def vouched (at_ : Digest) (print : Nat) : List Vouch → List Ident
+    newest action first. -/
+def vouched (c : Digest × Nat) : List Vouch → List Ident
   | [] => []
   | w :: past =>
-    let before := vouched at_ print past
-    if w.at_ == at_ && w.print == print && w.admins.contains w.signer &&
-        !before.contains w.signer
+    let before := vouched c past
+    if w.says == some c && w.admins.contains w.signer && !before.contains w.signer
     then w.signer :: before else before
 
 /-- The admins who have not. -/
 def unvouched (who admins : List Ident) : List Ident := admins.filter (!who.contains ·)
 
-/-- More have signed than have not. -/
-def vouchedEnough (at_ : Digest) (print : Nat) : List Vouch → Bool
+/-- More have signed than have not, when the last of these actions was recorded. -/
+def enoughNow (c : Digest × Nat) : List Vouch → Bool
   | [] => false
   | w :: past =>
-    let who := vouched at_ print (w :: past)
+    let who := vouched c (w :: past)
     decide ((unvouched who w.admins).length < who.length)
 
-theorem vouched_nodup (at_ : Digest) (print : Nat) :
-    ∀ ws : List Vouch, (vouched at_ print ws).Nodup := by
+/-- They had, at some moment. -/
+def enoughEver (c : Digest × Nat) : List Vouch → Bool
+  | [] => false
+  | w :: past => enoughNow c (w :: past) || enoughEver c past
+
+theorem vouched_nodup (c : Digest × Nat) : ∀ ws : List Vouch, (vouched c ws).Nodup := by
   intro ws
   induction ws with
   | nil => exact List.nodup_nil
@@ -472,9 +475,9 @@ theorem vouched_nodup (at_ : Digest) (print : Nat) :
     · exact ih
 
 /-- Who counts did sign this, as an admin. -/
-theorem vouched_wrote {at_ : Digest} {print : Nat} {x : Ident} :
-    ∀ {ws : List Vouch}, x ∈ vouched at_ print ws →
-      ∃ w ∈ ws, w.signer = x ∧ w.at_ = at_ ∧ w.print = print ∧ x ∈ w.admins := by
+theorem vouched_wrote {c : Digest × Nat} {x : Ident} :
+    ∀ {ws : List Vouch}, x ∈ vouched c ws →
+      ∃ w ∈ ws, w.signer = x ∧ w.says = some c ∧ x ∈ w.admins := by
   intro ws
   induction ws with
   | nil => intro h; cases h
@@ -485,72 +488,44 @@ theorem vouched_wrote {at_ : Digest} {print : Nat} {x : Ident} :
     · rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hc
       rcases List.mem_cons.mp h with rfl | h
-      · exact ⟨w, List.mem_cons_self .., rfl, hc.1.1.1, hc.1.1.2, hc.1.2⟩
+      · exact ⟨w, List.mem_cons_self .., rfl, hc.1.1, hc.1.2⟩
       · obtain ⟨v, hv, r⟩ := ih h; exact ⟨v, List.mem_cons_of_mem _ hv, r⟩
     · obtain ⟨v, hv, r⟩ := ih h; exact ⟨v, List.mem_cons_of_mem _ hv, r⟩
 
-/-- One of those who signed is honest: then what was handed over is what the
-    group had come to there. `print` tells the two apart. -/
-theorem one_honest_admin {β : Type} {print : β → Nat} {handed true_ : β} {at_ : Digest}
-    {ws : List Vouch} {x : Ident} (apart : print handed = print true_ → handed = true_)
-    (hx : x ∈ vouched at_ (print handed) ws)
-    (honest : ∀ w ∈ ws, w.signer = x → w.at_ = at_ → w.print = print true_) :
-    handed = true_ := by
-  obtain ⟨w, hw, hs, ha, hp, _⟩ := vouched_wrote hx
-  exact apart (hp.symm.trans (honest w hw hs ha))
+theorem enough_at {c : Digest × Nat} : ∀ {ws : List Vouch}, enoughEver c ws = true →
+    ∃ later w past, ws = later ++ w :: past ∧ enoughNow c (w :: past) = true := by
+  intro ws
+  induction ws with
+  | nil => intro h; cases h
+  | cons w past ih =>
+    intro h
+    simp only [enoughEver, Bool.or_eq_true] at h
+    rcases h with h | h
+    · exact ⟨[], w, past, rfl, h⟩
+    · obtain ⟨l, v, r, rfl, hv⟩ := ih h
+      exact ⟨w :: l, v, r, rfl, hv⟩
 
-/-- More than half have signed, and at most half of those who can be asked would
-    sign for what is false: then it is what the group had come to. -/
-theorem majority_vouched_is_right {β : Type} {print : β → Nat} {handed true_ : β}
-    {at_ : Digest} {w : Vouch} {past : List Vouch} {false_ : Ident → Bool}
-    (apart : print handed = print true_ → handed = true_)
-    (h : vouchedEnough at_ (print handed) (w :: past) = true)
-    (half : let who := vouched at_ (print handed) (w :: past)
-      2 * ((who ++ unvouched who w.admins).filter false_).length
-        ≤ (who ++ unvouched who w.admins).length)
-    (honest : ∀ v ∈ w :: past, false_ v.signer = false → v.at_ = at_ → v.print = print true_) :
-    handed = true_ := by
+/-- Those who could be asked when an action was recorded: who had signed, and the
+    others who were admins. -/
+def couldSign (c : Digest × Nat) (w : Vouch) (past : List Vouch) : List Ident :=
+  let who := vouched c (w :: past)
+  who ++ unvouched who w.admins
+
+/-- Where more have signed than have not, and at most half of those who could
+    would sign for what is false, one who signed is honest. -/
+theorem an_honest_one {c : Digest × Nat} {w : Vouch} {past : List Vouch} {false_ : Ident → Bool}
+    (h : enoughNow c (w :: past) = true)
+    (half : 2 * ((couldSign c w past).filter false_).length ≤ (couldSign c w past).length) :
+    ∃ x ∈ vouched c (w :: past), false_ x = false := by
   have he := of_decide_eq_true h
-  obtain ⟨x, hx, hf⟩ : ∃ x ∈ vouched at_ (print handed) (w :: past), false_ x = false := by
-    apply Classical.byContradiction
-    intro no
-    have all : (vouched at_ (print handed) (w :: past)).filter false_
-        = vouched at_ (print handed) (w :: past) :=
-      List.filter_eq_self.mpr fun x hx => by
-        cases hf : false_ x with
-        | true => rfl
-        | false => exact absurd ⟨x, hx, hf⟩ no
-    simp only [List.filter_append, all, List.length_append] at half
-    omega
-  exact one_honest_admin apart hx fun v hv hs ha => honest v hv (hs ▸ hf) ha
-
-/-- A group given to another server by its checkpoint and what was asked since:
-    where one admin who signed is honest, that server has of the group what one
-    with all the history has. -/
-theorem given_on {skew : Nat} {s : State} (hr : Reachable C skew judge s) {gid : GroupId}
-    {print : Brief K J → Nat} {handed : Brief K J} {at_ : Digest} {ws : List Vouch} {x : Ident}
-    (apart : print handed = print ((s.brief K J skew).only gid) →
-      handed = (s.brief K J skew).only gid)
-    (hx : x ∈ vouched at_ (print handed) ws)
-    (honest : ∀ w ∈ ws, w.signer = x → w.at_ = at_ →
-      w.print = print ((s.brief K J skew).only gid)) :
-    ∀ ops : List Op, (∀ l op r, ops = l ++ op :: r →
-        op.concerns (l.foldl (step C skew judge) s) gid = true) →
-      handed.run skew ops =
-        ((ops.foldl (step C skew judge) s).brief K J skew).only gid := by
-  rw [one_honest_admin apart hx honest]
-  clear honest hx apart handed
-  intro ops
-  induction ops generalizing s with
-  | nil => intro _; rfl
-  | cons op ops ih =>
-    intro hc
-    have h1 := only_the_same K J hr (hc [] op ops rfl)
-    have hs : (((s.brief K J skew).only gid).perform skew op).getD ((s.brief K J skew).only gid) =
-        ((step C skew judge s op).brief K J skew).only gid := by
-      rw [h1, map_getD (Brief.only · gid), same_as_with_the_history, map_getD]
-      cases op <;> rfl
-    simp only [Brief.run, List.foldl_cons, hs]
-    exact ih (hr.tail op) fun l o r e => hc (op :: l) o r (by rw [e]; rfl)
+  apply Classical.byContradiction
+  intro no
+  have all : (vouched c (w :: past)).filter false_ = vouched c (w :: past) :=
+    List.filter_eq_self.mpr fun x hx => by
+      cases hf : false_ x with
+      | true => rfl
+      | false => exact absurd ⟨x, hx, hf⟩ no
+  simp only [couldSign, List.filter_append, all, List.length_append] at half
+  omega
 
 end KelGroups.Sovereign
