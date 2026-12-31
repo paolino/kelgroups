@@ -118,6 +118,76 @@ theorem only_what_was_looked_at (l : Looks κ β ρ) (d d' : Disk κ β)
     rw [← hk]
     exact ih (d k) fun x hx => h x (by simp [Looks.seen, hx])
 
+/-! ## Two at once
+
+Two tabs of one browser have one disk. While one looks at entries the other may
+write, so it can see an entry from before and the next from after. The disk keeps
+the head of the group beside the state, and every action changes it for one that
+was never there. Who has looked writes only if the head is still the one they
+began with; else they begin again on what there is now. That is enough: the head
+is the same only if nobody wrote, and then everything they saw was of one state
+(`seen_of_one_state`), so what they write is the model's step from the state that
+is on the disk (`written_on_what_is_there`). -/
+
+/-- A program run while others write: the entry it looks at first is of the disk
+    at the time `n`, the next one of the disk a moment later. With the answer, the
+    time when it has it. -/
+def Looks.over (at' : Nat → Disk κ β) (n : Nat) : Looks κ β ρ → ρ × Nat
+  | .done r => (r, n)
+  | .look k go => (go (at' n k)).over at' (n + 1)
+
+omit [DecidableEq κ] in
+theorem Looks.over_later (at' : Nat → Disk κ β) (l : Looks κ β ρ) (n : Nat) :
+    n ≤ (l.over at' n).2 := by
+  induction l generalizing n with
+  | done r => exact Nat.le_refl n
+  | look k go ih => exact Nat.le_trans (Nat.le_succ n) (ih (at' n k) (n + 1))
+
+/-- What is on the disk as time goes: the versions come one after the other, and
+    no two of them have the same head. -/
+structure Shared (κ β η : Type) where
+  version : Nat → Nat
+  onward : ∀ {m n}, m ≤ n → version m ≤ version n
+  disk : Nat → Disk κ β
+  head : Nat → η
+  never_again : ∀ {v w}, head v = head w → v = w
+
+omit [DecidableEq κ] in
+/-- **What was seen is of one state** when the head is still the same: nobody can
+    have written in between. -/
+theorem seen_of_one_state {η : Type} (t : Shared κ β η) (l : Looks κ β ρ) (n : Nat)
+    (same : t.head (t.version (l.over (fun i => t.disk (t.version i)) n).2) =
+      t.head (t.version n)) :
+    (l.over (fun i => t.disk (t.version i)) n).1 = l.on (t.disk (t.version n)) := by
+  have still := t.never_again same
+  clear same
+  induction l generalizing n with
+  | done r => rfl
+  | look k go ih =>
+    simp only [Looks.over, Looks.on] at still ⊢
+    have later := Looks.over_later (fun i => t.disk (t.version i))
+      (go (t.disk (t.version n) k)) (n + 1)
+    have up := t.onward (Nat.le_succ n)
+    have last := t.onward later
+    have next : t.version (n + 1) = t.version n :=
+      Nat.le_antisymm (still ▸ last) up
+    have := ih (t.disk (t.version n) k) (n + 1) (by rw [still, next])
+    rw [this, next]
+
+/-- **What is written goes on from what is there**: who looked, and finds the head
+    they began with, writes the model's step from the state now on the disk, or
+    refuses it as the model does. -/
+theorem written_on_what_is_there {η : Type} (p : Program L step) (t : Shared κ β η)
+    (a : α) (n : Nat) (s : σ)
+    (there : t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2) = L.out s)
+    (same : t.head (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2) =
+      t.head (t.version n)) :
+    (((p.take a).over (fun i => t.disk (t.version i)) n).1).map
+        (write (t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2))) =
+      (step s a).map L.out := by
+  rw [seen_of_one_state t (p.take a) n same, ← t.never_again same, there]
+  exact p.right s a
+
 end
 
 end KelGroups.Sovereign.Disk
