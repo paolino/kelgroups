@@ -240,7 +240,7 @@ the text a reader signs.
 | `/groups/<gid>/copy` | GET | The [whole group](moving-a-group.md) in one value, for a current member, also after it has moved |
 | `/groups/<gid>/news` | POST | `{"have": {"<prefix>": <sn>}}`: the [group index](#group-index) and, in `news`, of each history the events after `sn`, or all of it where none is named; for a current member |
 | `/groups/<gid>/checkpoint` | GET | The last [checkpoint](checkpoints.md) left here that enough admins have signed, for a current member; `null` when there is none |
-| `/groups/<gid>/checkpoint` | POST | Leave a checkpoint here, by a current member: 200 when it is of this history and more of its admins have signed for it than have not; one earlier than the one held changes nothing |
+| `/groups/<gid>/checkpoint` | POST | Leave a checkpoint here, by a current member: 200 when it is of this history and more of its admins have signed for it than have not; one of the same action as the one held, or of an earlier one, changes nothing |
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).

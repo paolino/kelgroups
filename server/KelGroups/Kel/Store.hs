@@ -356,8 +356,9 @@ openMemberKelsWith firstKey waiting rules clock path =
                     waited <-
                         Map.fromList <$> traverse (cameFrom chains) expected
                     apps <- traverse (application rules) chains
-                    points <-
-                        Map.fromList <$> traverse (checkpointRow kels chains) shown
+                    -- one that is not of this history any more is no loss: the
+                    -- history is here, and the admins can make another
+                    let points = Map.fromList (mapMaybe (checkpointRow kels chains) shown)
                     pure
                         (
                             ( Hosted
@@ -436,21 +437,21 @@ cameFrom chains (g, a) = do
         Left (T.unpack g <> ": came from another server and is not here")
     (g,) <$> first ((T.unpack g <>) . (": " <>) . T.unpack) (address a)
 
--- | A row of @group_checkpoint@.
+-- | A row of @group_checkpoint@, if it can be held out.
 checkpointRow
     :: Map Text MemberKel
     -> Map Text Chain
     -> (Text, Text)
-    -> Either String (Text, Checkpoint)
+    -> Maybe (Text, Checkpoint)
 checkpointRow kels chains (g, bytes) = do
     c <-
-        first at $
-            eitherDecodeStrict (TE.encodeUtf8 bytes) >>= decodeCheckpoint
-    chain <- maybe (Left (at "no such group")) Right (Map.lookup g chains)
-    first (at . show) (fits kels chain c)
+        rightToMaybe
+            (eitherDecodeStrict (TE.encodeUtf8 bytes) >>= decodeCheckpoint)
+    chain <- Map.lookup g chains
+    rightToMaybe (fits kels chain c)
     pure (g, c)
   where
-    at why = "checkpoint of " <> T.unpack g <> ": " <> why
+    rightToMaybe = either (const Nothing) Just
 
 application :: AppRules s -> Chain -> Either String s
 application rules chain =
@@ -790,7 +791,7 @@ startFrom kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState} here h
 
 {- | Hold this checkpoint out to the members of its group, instead of an earlier
 one. Refused when it is not of the history here, or too few admins have signed
-for it. An earlier one than the one held out changes nothing.
+for it. One that is not of a later action than the one held out changes nothing.
 -}
 holdOut :: MemberKels s -> Text -> Checkpoint -> IO (Either Unfit ())
 holdOut MemberKels{mksConn, mksLock, mksState, mksPoints} g c =

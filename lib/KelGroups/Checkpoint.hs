@@ -172,7 +172,9 @@ data Unfit
 
 {- | Whether a checkpoint is of this history and enough admins have signed for
 it. What is locked in it only the members can tell, and the admins' signatures
-are for that too. The place and the signatures are looked at first, being quick.
+are for that too. The signatures are counted by the state that it brings, so only
+once that is known to be the one of this history: a made-up one could be of any
+size.
 -}
 fits :: Map Text MemberKel -> Chain -> Checkpoint -> Either Unfit ()
 fits kels chain c = do
@@ -183,10 +185,10 @@ fits kels chain c = do
         Left NotOfThisHistory
     unless (all ((== Just (pointHead c)) . prev) (take 1 after)) $
         Left NotOfThisHistory
-    unless vouchedEnough $ Left (NotSignedBy notVouching)
     unless
         (cutAt kels chain (pointCount c) == Just c{pointInside = T.empty})
         $ Left NotOfThisHistory
+    unless vouchedEnough $ Left (NotSignedBy notVouching)
   where
     before = maybe 0 pointCount (chainCheckpoint chain)
 

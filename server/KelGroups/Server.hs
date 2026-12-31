@@ -900,19 +900,19 @@ handlePostCheckpoint access kels g req respond = do
             let member = case held of
                     Just Reader{readerPrefix} -> isJust (memberOf hosted readerPrefix g)
                     Nothing -> False
-            taken <- if member then holdOut kels g c else pure (Right ())
+            taken <- if member then Just <$> holdOut kels g c else pure Nothing
             reading access kels req respond $ \now reader ->
-                case (memberOf now reader g, taken) of
-                    (Nothing, _) -> notAMember
-                    (_, Right ()) ->
+                case memberOf now reader g *> taken of
+                    Nothing -> notAMember
+                    Just (Right ()) ->
                         responseLBS status200 jsonHeaders $
                             encode (object ["checkpoint" .= pointHead c])
-                    (_, Left NotOfThisHistory) ->
+                    Just (Left NotOfThisHistory) ->
                         refusalResponse
                             status422
                             "badCheckpoint"
                             "it is not what the history of the group comes to there"
-                    (_, Left (NotSignedBy who)) ->
+                    Just (Left (NotSignedBy who)) ->
                         refusalResponse status403 "notVouched" (T.unwords who)
 
 {- | The whole group in one value, as a current member could gather it

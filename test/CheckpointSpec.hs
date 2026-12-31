@@ -13,6 +13,7 @@ checkpoint, and nobody can tell the two apart.
 -}
 module CheckpointSpec (spec) where
 
+import Control.Monad (forM_)
 import Data.Aeson (Value (..), decode, encode, object, toJSON, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -24,7 +25,10 @@ import Data.Maybe (fromJust, fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Database.SQLite.Simple (Only (..), execute, withConnection)
 import GroupFixtures (testKey)
+import KelGroups.Address (address)
 import KelGroups.Checkpoint
 import KelGroups.Copy
 import KelGroups.Group hiding (Chain, head)
@@ -37,7 +41,8 @@ import KelGroups.Kel
     )
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
-    ( closeMemberKels
+    ( admitAction
+    , closeMemberKels
     , heldOut
     , holdOut
     , hostedNow
@@ -520,7 +525,7 @@ spec = describe "a group that goes on from a checkpoint" $ do
         either (error . show) id started `shouldBe` chainGroup (chainOf end)
         heldOut kels anna `shouldReturn` Nothing
         -- one that is not of this history, by whoever signed it, or unsigned
-        holdOut kels anna madeUp `shouldReturn` Left (NotSignedBy [bruno])
+        holdOut kels anna madeUp `shouldReturn` Left NotOfThisHistory
         holdOut kels anna c{pointCount = 1}
             `shouldReturn` Left NotOfThisHistory
         holdOut kels bruno c `shouldReturn` Left NotOfThisHistory
@@ -544,6 +549,81 @@ spec = describe "a group that goes on from a checkpoint" $ do
         closeMemberKels again
         removeFile path
 
+    it "is held out as long as it is true, wherever the group has been" $ do
+        Cast{..} <- generate cast
+        next <- generate (genKeySetSized 1)
+        path <- emptySystemTempFile "kelgroups-checkpoint-moving.db"
+        let w = says bruno "one" . does anna (Add bruno) $ world
+            c = ok (cutBy anna w)
+            signed = vouches anna c w
+            left = says anna "last" signed
+            gone = moves anna secondPlace left
+            back =
+                moves
+                    anna
+                    firstPlace
+                    (says bruno "two" (replacesKey bruno next arrived))
+            arrived =
+                gone
+                    { server =
+                        ok . either (Left . show) (Right . startedHosted) $
+                            startGroup
+                                testKey
+                                (clock gone)
+                                (Just secondPlace)
+                                Continue
+                                nowhere
+                                (whole gone)
+                    }
+            whole v = fromJust (copyOf (server v) anna)
+            newIn v =
+                concat
+                    ( Map.elems
+                        ( since
+                            (Map.map (subtract 1 . length . kelEvents) (hostedKels (server v)))
+                            gone
+                        )
+                    )
+            store = openMemberKels nothingInClear (pure (clock back)) path
+            start kels at how v =
+                either (error . show) (const ()) <$> startFrom kels at how (whole v)
+            trueStill kels = do
+                Hosted{hostedKels, hostedChains} <- hostedNow kels
+                heldOut kels anna `shouldReturn` Just c
+                fits hostedKels (hostedChains Map.! anna) c `shouldBe` Right ()
+        -- taken over from a server that is no more, and held out here
+        kels <- store
+        start kels Nothing Recover left
+        holdOut kels anna c `shouldReturn` Right ()
+        trueStill kels
+        -- the group leaves, and comes back with more and with another key
+        forM_ (newIn left) $ admitAction kels
+        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Just secondPlace
+        trueStill kels
+        start kels (Just firstPlace) Continue back
+        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Nothing
+        trueStill kels
+        closeMemberKels kels
+        again <- store
+        trueStill again
+        closeMemberKels again
+        -- one that is damaged is let go, and the group is served all the same
+        withConnection path $ \conn ->
+            execute
+                conn
+                "UPDATE group_checkpoint SET checkpoint = ?"
+                ( Only
+                    ( TE.decodeUtf8
+                        (LB.toStrict (encode (encodeCheckpoint c{pointCount = 1})))
+                    )
+                )
+        after <- store
+        heldOut after anna `shouldReturn` Nothing
+        holdOut after anna c `shouldReturn` Right ()
+        trueStill after
+        closeMemberKels after
+        removeFile path
+
     it "signed by an admin it makes up is not held out" $ do
         Cast{..} <- generate cast
         path <- emptySystemTempFile "kelgroups-checkpoint-made-up.db"
@@ -563,7 +643,7 @@ spec = describe "a group that goes on from a checkpoint" $ do
                 Nothing
                 Recover
                 (fromJust (copyOf (server signed) anna))
-        holdOut kels anna his `shouldReturn` Left (NotSignedBy [bruno])
+        holdOut kels anna his `shouldReturn` Left NotOfThisHistory
         let withHer = his{pointState = state{lastTime = 0}}
             deceived = vouches anna withHer w
         closeMemberKels kels
@@ -571,6 +651,11 @@ spec = describe "a group that goes on from a checkpoint" $ do
         fits (hostedKels (server deceived)) (chainOf deceived) withHer
             `shouldBe` Left NotOfThisHistory
   where
+    firstPlace = ok (address "here.example")
+    secondPlace = ok (address "there.example")
+    moves who to w = does who (Approve (Group.head (chainOf p))) p
+      where
+        p = does who (Propose (MoveTo to testKey)) w
     refusal = either Just (const Nothing)
     notFromThere = \case
         Left (ReplayNotFromThere _) -> True
