@@ -13,16 +13,20 @@ checkpoint, and nobody can tell the two apart.
 -}
 module CheckpointSpec (spec) where
 
-import Data.Aeson (Value (..), decode, encode, toJSON)
+import Control.Monad (forM_)
+import Data.Aeson (Value (..), decode, encode, object, toJSON, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LB
-import Data.Either (isLeft)
+import Data.Either (fromRight, isLeft, isRight)
+import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromJust)
+import Data.Maybe (fromJust, fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Database.SQLite.Simple (Only (..), execute, withConnection)
 import GroupFixtures (testKey)
 import KelGroups.Address (address)
 import KelGroups.Checkpoint
@@ -30,24 +34,32 @@ import KelGroups.Copy
 import KelGroups.Group hiding (Chain, head)
 import KelGroups.Group qualified as Group
 import KelGroups.Kel
-    ( fromStanding
+    ( Standing (..)
     , kelEvents
     , rotate
-    , standingPrefix
     , tip
     )
+import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
     ( admitAction
     , closeMemberKels
+    , heldOut
+    , holdOut
     , hostedNow
     , openMemberKels
     , startFrom
     )
 import KelGroups.Reading
-import Keri.Event (Event (Inception, Rotation), eventPrefix)
+import KelGroups.Replay (From (..), ReplayError (..), lineOf)
+import Keri.Event
+    ( Event (Rotation)
+    , eventPrefix
+    , eventSequenceNumber
+    )
 import Keri.Kel (SignedEvent (..))
 import LockedGroupSpec hiding (spec)
 import MemberKelFixtures (genKeySetSized)
+import ServerFixtures (bearer, getAs, requestWith, serving, signIn)
 import System.Directory (removeFile)
 import System.IO.Temp (emptySystemTempFile)
 import Test.Hspec
@@ -80,24 +92,46 @@ cutBy who w =
 vouches :: Text -> Checkpoint -> World -> World
 vouches who c = does who (Vouch (pointHead c) (checkpointPrint c))
 
--- | On a server that has nothing, by whoever runs it.
-given :: Checkpoint -> World -> Either StartRefusal World
-given c w = do
-    Started{startedHosted} <-
-        startGroup testKey (clock w) Nothing Recover nowhere (shortened c w)
-    pure w{server = startedHosted}
-
-{- | The same, where whoever only waits to be let in has gone too, on their own:
-they are not in a checkpoint.
+{- | Somebody who has nothing but the checkpoint, and asks the server for what
+came after it.
 -}
+begins
+    :: (Checkpoint -> From)
+    -> Checkpoint
+    -> World
+    -> Either ReplayError World
+begins from c w = do
+    let news = since (fromEvents c) w
+        kels = ok (standings c >>= (`withNews` news))
+        g = chainId (chainOf w)
+    chain <- lineOf (from c) kels g (Group.head (chainOf w))
+    pure
+        w
+            { server =
+                nowhere{hostedKels = kels, hostedChains = Map.singleton g chain}
+            }
+
+-- | By the signatures of the admins.
+given :: Checkpoint -> World -> Either ReplayError World
+given = begins Given
+
+-- | From what one has worked out oneself.
 resumed :: Checkpoint -> World -> World
-resumed c w =
-    there{server = h{hostedKels = Map.union (hostedKels h) waiting}}
+resumed c = ok . begins Own c
+
+fromEvents :: Checkpoint -> Map.Map Text Int
+fromEvents c =
+    Map.fromList [(standingPrefix s, standingSn s) | s <- pointPeople c]
+
+-- | What the server has of each history after these events, or all of it.
+since :: Map.Map Text Int -> World -> Map.Map Text [SignedEvent]
+since have w =
+    Map.filter (not . null) $
+        Map.mapWithKey (\x -> after x . kelEvents) (hostedKels (server w))
   where
-    there = ok (given c w)
-    h = server there
-    waiting =
-        Map.withoutKeys (hostedKels (server w)) (chainPeople (chainOf w))
+    after x = case Map.lookup x have of
+        Nothing -> id
+        Just sn -> filter ((> sn) . eventSequenceNumber . event)
 
 -- | What was signed between these two, on a third.
 sentToo :: World -> World -> World -> World
@@ -123,14 +157,14 @@ sentToo from to third = to{server = foldl takes (server third) news}
 nowhere :: Hosted
 nowhere = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
-shortened :: Checkpoint -> World -> Copy
-shortened c = fromJust . copySince c . whole
-
-whole :: World -> Copy
-whole w = fromJust (copyOf (server w) (chainId (chainOf w)))
-
-size :: Copy -> Int
-size = fromIntegral . LB.length . encodingToLazyByteString . encodeCopy
+size :: [Value] -> Map.Map Text [SignedEvent] -> Int
+size more events =
+    sum . map fromIntegral $
+        map (LB.length . encode) more
+            <> [ LB.length (encodingToLazyByteString (encodeSignedEvent e))
+               | es <- Map.elems events
+               , e <- es
+               ]
 
 spec :: Spec
 spec = describe "a group that goes on from a checkpoint" $ do
@@ -201,10 +235,10 @@ spec = describe "a group that goes on from a checkpoint" $ do
             c = ok (cutBy anna w)
             one = vouches anna c w
             both = vouches bruno c one
-        refusal (given c w) `shouldBe` Just (NotVouched [bruno, anna])
-        refusal (given c one) `shouldBe` Just (NotVouched [bruno])
+        refusal (given c w) `shouldBe` Just (ReplayNotVouched [bruno, anna])
+        refusal (given c one) `shouldBe` Just (ReplayNotVouched [bruno])
         refusal (given c (vouches anna c one))
-            `shouldBe` Just (NotVouched [bruno])
+            `shouldBe` Just (ReplayNotVouched [bruno])
         refusal (given c both) `shouldBe` Nothing
         -- and enough once is enough
         refusal (given c (does anna (Add carla) both)) `shouldBe` Nothing
@@ -263,6 +297,133 @@ spec = describe "a group that goes on from a checkpoint" $ do
         either show (const "made") (cutBy anna (does anna Present left))
             `shouldBe` "made"
 
+    it "is not made on a key that somebody was given wrong" $ do
+        cast'@Cast{..} <- generate cast
+        let Changed{good, bad} = changed cast'
+        cutBy bruno good `shouldSatisfy` isRight
+        -- Bruno's own copy is right, Anna's is not
+        cutBy bruno bad `shouldBe` Left KeyToMake
+        cutBy anna bad `shouldBe` Left KeyToMake
+
+    it
+        "is taken by a member for what the admins signed, not for the server's word"
+        $ do
+            Cast{..} <- generate cast
+            let w =
+                    says bruno "one"
+                        . promotes anna anna bruno
+                        . does anna (Add bruno)
+                        $ world
+                c = ok (cutBy anna w)
+                one = vouches anna c w
+                both = says anna "two" (vouches bruno c one)
+                line there from =
+                    lineOf
+                        from
+                        (hostedKels (server there))
+                        anna
+                        (Group.head (chainOf there))
+                early = resumed c both
+                atOnce =
+                    lineOf (Given c) (ok (standings c)) anna (pointHead c)
+            line early (Given c) `shouldBe` Right (chainOf early)
+            -- as the server would give it before anybody has signed
+            atOnce `shouldBe` Left (ReplayNotVouched [bruno, anna])
+            -- the histories and the checkpoint go together
+            line early Founding `shouldSatisfy` notFromThere
+            line both (Given c) `shouldSatisfy` notFromThere
+            line early (Given c{pointPeople = drop 1 (pointPeople c)})
+                `shouldSatisfy` notFromThere
+            -- another state, that nobody signed for
+            line early (Given c{pointCount = 1})
+                `shouldBe` Left (ReplayNotVouched [bruno, anna])
+
+    it "is read over the wire by a member with their keys alone" $ do
+        Cast{..} <- generate cast
+        path <- emptySystemTempFile "kelgroups-checkpoint-wire.db"
+        let w = says bruno "one" . does anna (Add bruno) $ world
+            c = ok (cutBy anna w)
+            end = says anna "two" (vouches anna c w)
+        kels <- openMemberKels nothingInClear (pure (clock w)) path
+        started <-
+            startFrom kels Nothing Recover (fromJust (copyOf (server end) anna))
+        either (error . show) id started
+            `shouldBe` chainGroup (chainOf end)
+        serving kels $ \srv -> do
+            session <- signIn srv (people end Map.! bruno)
+            let path' p = "/groups/" <> T.unpack anna <> p
+                asked :: String -> IO Value
+                asked p = do
+                    (status, body) <- getAs srv session (path' p)
+                    status `shouldBe` 200
+                    pure body
+                sends :: String -> Value -> IO (Int, Value)
+                sends p = requestWith srv [bearer session] "POST" (path' p) . Just . encode
+                fault = field "error" . snd
+            asked "/checkpoint" `shouldReturn` Null
+            sends "/checkpoint" (encodeCheckpoint c{pointCount = 1})
+                >>= (`shouldBe` String "badCheckpoint") . fault
+            sends "/checkpoint" (encodeCheckpoint (ok (cutBy anna end)))
+                >>= (`shouldBe` String "notVouched") . fault
+            sends "/checkpoint" (object [])
+                >>= (`shouldBe` String "notDecodable") . fault
+            nobody <-
+                requestWith srv [] "POST" (path' "/checkpoint") . Just . encode $
+                    encodeCheckpoint c
+            fault nobody `shouldBe` String "notSignedIn"
+            asked "/checkpoint" `shouldReturn` Null
+            sends "/checkpoint" (encodeCheckpoint c) >>= (`shouldBe` 200) . fst
+            index <- asked ""
+            point <- ok . decodeCheckpoint <$> asked "/checkpoint"
+            point `shouldBe` c
+            field "checkpoint" index `shouldBe` String (pointHead c)
+            let news have = do
+                    (status, body) <-
+                        sends "/news" (object ["have" .= (have :: Map.Map Text Int)])
+                    status `shouldBe` 200
+                    pure . Map.map eventsOf $ case field "news" body of
+                        Object o -> KeyMap.toMapText o
+                        other -> error (show other)
+            sinceIt <- news (fromEvents point)
+            let kels' = ok (standings point >>= (`withNews` sinceIt))
+                chain = ok (lineOf (Given point) kels' anna (Group.head (chainOf end)))
+            fmap
+                (fst . readState)
+                (readChain wordsSaid (reader bruno end) kels' Set.empty chain)
+                `shouldBe` Right ["one", "two"]
+            sum (map length (Map.elems sinceIt)) `shouldBe` 2
+            -- the whole of it, to look whether the checkpoint was right
+            everything <- news Map.empty
+            everything
+                `shouldBe` Map.map
+                    kelEvents
+                    (Map.restrictKeys (hostedKels (server end)) (chainPeople (chainOf end)))
+        closeMemberKels kels
+        removeFile path
+
+    it "goes on only with what its people signed" $ do
+        Cast{..} <- generate cast
+        let w = says anna "one" world
+            c = ok (cutBy anna w)
+            news = since (fromEvents c) (says anna "two" (vouches anna c w))
+            goes point more = isRight (standings point >>= (`withNews` more))
+            with f = c{pointPeople = map f (pointPeople c)}
+        goes c news `shouldBe` True
+        goes c Map.empty `shouldBe` True
+        -- one left out, somebody else's, or somebody with no beginning
+        goes c (Map.map (drop 1) news) `shouldBe` False
+        goes c (Map.singleton bruno (news Map.! anna)) `shouldBe` False
+        goes c (Map.insert bruno [] news) `shouldBe` False
+        -- a whole history, under the name of another
+        goes c (Map.singleton bruno (news Map.! bruno)) `shouldBe` True
+        goes c (Map.singleton carla (news Map.! bruno)) `shouldBe` False
+        -- the events after are signed with the keys it names
+        goes (with (\s -> s{standingKeys = standingNextKeys s})) news
+            `shouldBe` False
+        goes (with (\s -> s{standingSn = standingSn s + 1})) news
+            `shouldBe` False
+        goes (with (\s -> s{standingTip = anna})) news `shouldBe` False
+
     it "is written in one way, and read back" $ do
         Cast{..} <- generate cast
         let w = does anna (Propose (Grant bruno)) . does anna (Add bruno) $ world
@@ -283,129 +444,225 @@ spec = describe "a group that goes on from a checkpoint" $ do
         let w = foldr (says anna . T.pack . show) world [1 .. 60 :: Int]
             c = ok (cutBy anna w)
             signed = vouches anna c w
-        (size (whole signed), size (shortened c signed))
+        ( size [] (since Map.empty signed)
+            , size [encodeCheckpoint c] (since (fromEvents c) signed)
+            )
             `shouldSatisfy` \(long, short) -> short * 5 < long
 
-    it "comes to a server at the address its admins say" $ do
+    it "lets a member forget what they have read" $ do
         Cast{..} <- generate cast
-        let here = ok (address "groups.example.org")
-            w = says anna "one" world
-            c = ok (cutBy anna w)
-            copy = shortened c (vouches anna c w)
-            start on = startGroup testKey (clock w) (Just here) Continue on copy
-            waiting = startedHosted (ok (start nowhere))
-            there =
-                ok
-                    ( signs
-                        anna
-                        (Come here testKey)
-                        noLocking
-                        (vouches anna c w){server = waiting}
-                    )
-        Map.elems (hostedWaits waiting) `shouldBe` [here]
-        Map.elems (hostedWaits (server there)) `shouldBe` []
-        hears anna (says anna "two" there) `shouldBe` Right ["one", "two"]
+        steps <- generate (vectorOf 12 doing)
+        let next = oneMore anna [bruno, carla]
+            -- Anna keeps only the last checkpoint she could make
+            forgets (w, c) does1 =
+                let w' = says anna "here" (next w does1)
+                    mine = resumed c w'
+                in  (w', fromRight c (cutBy anna mine), hears anna mine)
+            begun = says anna "one" world
+            run =
+                scanl
+                    (\(w, c, _) -> forgets (w, c))
+                    (begun, ok (cutBy anna begun), Right ["one"])
+                    steps
+        [heard | (_, _, heard) <- run]
+            `shouldBe` [hears anna w | (w, _, _) <- run]
+        let (end, c, _) = last run
+        -- and has it from nobody
+        pointCount c `shouldBe` chainCount (chainOf end)
+        Right c `shouldBe` cutBy anna end
 
-    it "comes back to a server it left, that sees it is the same" $ do
-        Cast{..} <- generate cast
-        let old = says anna "one" world
-            w = says anna "two" old
-            c = ok (cutBy anna old)
-            later = ok (cutBy anna w)
-            back here point end =
-                startGroup
-                    testKey
-                    (clock end)
-                    (Just (ok (address "groups.example.org")))
-                    Continue
-                    here
-                    (shortened point (vouches anna point end))
-            moved =
-                (server w)
-                    { hostedLeft = Set.singleton anna
-                    , hostedWaits = Map.singleton anna elsewhere
-                    }
-            elsewhere = ok (address "other.example.org")
-            -- and loses nothing of what it had
-            kept point = do
-                Started{startedHosted, startedDrops} <- back moved point w
-                pure (startedDrops, chainCheckpoint <$> hostedChains startedHosted)
-        kept c `shouldBe` Right ([], Map.singleton anna Nothing)
-        kept later `shouldBe` Right ([], Map.singleton anna Nothing)
-        -- it cannot say so of one made after all that it has
-        let further = says anna "three" w
-        fmap (const ()) (back moved (ok (cutBy anna further)) further)
-            `shouldBe` Left LacksRecorded
-        -- nor takes one that parts from it
-        let other = says anna "four" old
-        fmap (const ()) (back moved c other) `shouldBe` Left (Diverges anna)
-
-    it "is not taken for this group when somebody has made it up" $ do
+    it "is found true or false by whoever has the history" $ do
         Cast{..} <- generate cast
         let w = says bruno "one" . does anna (Add bruno) $ world
             c = ok (cutBy anna w)
-            state = pointState c
-            -- the true last action, and beside it a group that is Bruno's
-            his = c{pointState = state{groupRoster = Roster [bruno, anna] [bruno]}}
-            h = server w
-            alone =
-                w
-                    { server =
-                        h
-                            { hostedChains =
-                                Map.singleton anna (fromCheckpoint his)
-                            , hostedKels =
-                                Map.fromList
-                                    [ (standingPrefix s, ok (fromStanding s))
-                                    | s <- pointPeople his
-                                    ]
-                            }
-                    }
-            copy = whole (vouches bruno his alone)
-            here = ok (address "groups.example.org")
-            left =
-                h
-                    { hostedWaits = Map.singleton anna here
-                    , hostedLeft = Set.singleton anna
-                    }
-            start on = startGroup testKey (clock w) (Just here) Continue on copy
-        -- who never had the group cannot tell
-        either Just (const Nothing) (start nowhere) `shouldBe` Nothing
-        -- who had it can
-        either Just (const Nothing) (start left)
-            `shouldBe` Just (Diverges anna)
+            other = ok (cutBy anna (says anna "other" world))
+            -- Carla came in after it
+            end = says anna "two" . does anna (Add carla) $ vouches anna c w
+            finds who =
+                checkpointIsTrue
+                    wordsSaid
+                    (reader who end)
+                    (hostedKels (server end))
+                    Set.empty
+                    (chainOf end)
+        map (`finds` c) [anna, bruno, carla]
+            `shouldBe` replicate 3 (Right True)
+        -- the group is right, and the state that is locked beside it is not
+        finds carla c{pointInside = pointInside other} `shouldBe` Right False
+        finds carla c{pointCount = 1} `shouldBe` Right False
+        -- and so is what is locked, but not what is in clear beside it
+        finds carla c{pointPeople = drop 1 (pointPeople c)}
+            `shouldBe` Right False
+        finds
+            carla
+            c
+                { pointState =
+                    (pointState c){groupRoster = Roster [anna, bruno] [bruno]}
+                }
+            `shouldBe` Right False
+        finds carla other `shouldBe` Right False
 
-    it "is there when the server starts again" $ do
+    it "is held out by a server beside the whole history" $ do
         Cast{..} <- generate cast
         path <- emptySystemTempFile "kelgroups-checkpoint.db"
-        let w =
-                says anna "one" . removes anna bruno . does anna (Add bruno) $ world
+        let w = says bruno "one" . does anna (Add bruno) $ world
             c = ok (cutBy anna w)
             signed = vouches anna c w
-            store = openMemberKels nothingInClear (pure (clock w)) path
-            served h = signed{server = h}
-            events h who = kelEvents (hostedKels h Map.! who)
+            further = says anna "two" signed
+            newer = ok (cutBy anna further)
+            end = vouches anna newer further
+            state = pointState c
+            madeUp = c{pointState = state{groupRoster = Roster [bruno, anna] [bruno]}}
+            store = openMemberKels nothingInClear (pure (clock end)) path
+            takes kels world' =
+                startFrom
+                    kels
+                    Nothing
+                    Recover
+                    (fromJust (copyOf (server world') anna))
         kels <- store
-        started <- startFrom kels Nothing Recover (shortened c signed)
-        either (error . show) id started
-            `shouldBe` chainGroup (chainOf signed)
+        started <- takes kels end
+        either (error . show) id started `shouldBe` chainGroup (chainOf end)
+        heldOut kels anna `shouldReturn` Nothing
+        -- one that is not of this history, by whoever signed it, or unsigned
+        holdOut kels anna madeUp `shouldReturn` Left NotOfThisHistory
+        holdOut kels anna c{pointCount = 1}
+            `shouldReturn` Left NotOfThisHistory
+        holdOut kels bruno c `shouldReturn` Left NotOfThisHistory
+        holdOut kels anna (ok (cutBy anna end))
+            `shouldReturn` Left (NotSignedBy [anna])
+        heldOut kels anna `shouldReturn` Nothing
+        holdOut kels anna c `shouldReturn` Right ()
+        heldOut kels anna `shouldReturn` Just c
+        holdOut kels anna newer `shouldReturn` Right ()
+        -- an earlier one changes nothing
+        holdOut kels anna c `shouldReturn` Right ()
+        heldOut kels anna `shouldReturn` Just newer
         now <- hostedNow kels
-        hears anna (served now) `shouldBe` Right ["one"]
-        -- Bruno did nothing since: of him there is the checkpoint alone
-        length (events now bruno) `shouldBe` 0
-        [() | SignedEvent{event = Inception{}} <- events now anna]
-            `shouldBe` []
+        Map.map kelEvents (hostedKels now)
+            `shouldBe` Map.restrictKeys
+                (Map.map kelEvents (hostedKels (server end)))
+                (chainPeople (chainOf end))
         closeMemberKels kels
         again <- store
-        hostedNow again `shouldReturn` now
-        -- and it goes on
-        let next = says anna "two" (served now)
-            newest = last (kelEvents (hostedKels (server next) Map.! anna))
-        admitted <- admitAction again newest
-        fmap admittedHead admitted
-            `shouldBe` Right (Group.head (chainOf next))
-        hostedNow again `shouldReturn` server next
+        heldOut again anna `shouldReturn` Just newer
         closeMemberKels again
         removeFile path
+
+    it "is held out as long as it is true, wherever the group has been" $ do
+        Cast{..} <- generate cast
+        next <- generate (genKeySetSized 1)
+        path <- emptySystemTempFile "kelgroups-checkpoint-moving.db"
+        let w = says bruno "one" . does anna (Add bruno) $ world
+            c = ok (cutBy anna w)
+            signed = vouches anna c w
+            left = says anna "last" signed
+            gone = moves anna secondPlace left
+            back =
+                moves
+                    anna
+                    firstPlace
+                    (says bruno "two" (replacesKey bruno next arrived))
+            arrived =
+                gone
+                    { server =
+                        ok . either (Left . show) (Right . startedHosted) $
+                            startGroup
+                                testKey
+                                (clock gone)
+                                (Just secondPlace)
+                                Continue
+                                nowhere
+                                (whole gone)
+                    }
+            whole v = fromJust (copyOf (server v) anna)
+            newIn v =
+                concat
+                    ( Map.elems
+                        ( since
+                            (Map.map (subtract 1 . length . kelEvents) (hostedKels (server v)))
+                            gone
+                        )
+                    )
+            store = openMemberKels nothingInClear (pure (clock back)) path
+            start kels at how v =
+                either (error . show) (const ()) <$> startFrom kels at how (whole v)
+            trueStill kels = do
+                Hosted{hostedKels, hostedChains} <- hostedNow kels
+                heldOut kels anna `shouldReturn` Just c
+                fits hostedKels (hostedChains Map.! anna) c `shouldBe` Right ()
+        -- taken over from a server that is no more, and held out here
+        kels <- store
+        start kels Nothing Recover left
+        holdOut kels anna c `shouldReturn` Right ()
+        trueStill kels
+        -- the group leaves, and comes back with more and with another key
+        forM_ (newIn left) $ admitAction kels
+        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Just secondPlace
+        trueStill kels
+        start kels (Just firstPlace) Continue back
+        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Nothing
+        trueStill kels
+        closeMemberKels kels
+        again <- store
+        trueStill again
+        closeMemberKels again
+        -- one that is damaged is let go, and the group is served all the same
+        withConnection path $ \conn ->
+            execute
+                conn
+                "UPDATE group_checkpoint SET checkpoint = ?"
+                ( Only
+                    ( TE.decodeUtf8
+                        (LB.toStrict (encode (encodeCheckpoint c{pointCount = 1})))
+                    )
+                )
+        after <- store
+        heldOut after anna `shouldReturn` Nothing
+        holdOut after anna c `shouldReturn` Right ()
+        trueStill after
+        closeMemberKels after
+        removeFile path
+
+    it "signed by an admin it makes up is not held out" $ do
+        Cast{..} <- generate cast
+        path <- emptySystemTempFile "kelgroups-checkpoint-made-up.db"
+        let w = says bruno "one" . does anna (Add bruno) $ world
+            state = pointState (ok (cutBy anna w))
+            his =
+                (ok (cutBy anna w))
+                    { pointState = state{groupRoster = Roster [bruno, anna] [bruno]}
+                    }
+            -- a member of the group, but no admin of it, cannot sign at all;
+            -- so the server is asked with the signature of the true one
+            signed = vouches anna his w
+        kels <- openMemberKels nothingInClear (pure (clock w)) path
+        _ <-
+            startFrom
+                kels
+                Nothing
+                Recover
+                (fromJust (copyOf (server signed) anna))
+        holdOut kels anna his `shouldReturn` Left NotOfThisHistory
+        let withHer = his{pointState = state{lastTime = 0}}
+            deceived = vouches anna withHer w
+        closeMemberKels kels
+        removeFile path
+        fits (hostedKels (server deceived)) (chainOf deceived) withHer
+            `shouldBe` Left NotOfThisHistory
   where
+    firstPlace = ok (address "here.example")
+    secondPlace = ok (address "there.example")
+    moves who to w = does who (Approve (Group.head (chainOf p))) p
+      where
+        p = does who (Propose (MoveTo to testKey)) w
     refusal = either Just (const Nothing)
+    notFromThere = \case
+        Left (ReplayNotFromThere _) -> True
+        _ -> False
+    eventsOf = \case
+        Array es -> map (ok . decodeSignedEvent) (toList es)
+        other -> error (show other)
+    field k = \case
+        Object o -> fromMaybe Null (KeyMap.lookup k o)
+        _ -> Null

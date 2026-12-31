@@ -401,7 +401,7 @@ spec = describe "Moving a group" $ do
         it "tells nothing of this server to somebody without the history" $ do
             Cast{..} <- cast
             let gone = alone 1 alice (MoveTo there testKey) world
-                nothing = Copy (theGroup gone) Nothing []
+                nothing = Copy (theGroup gone) []
             -- made for the group by somebody it never knew
             c <- generate $ startIn (theGroup gone) <$> genKeySet <*> genKeySet
             forM_ [nothing, nothing{copyKels = [chEvents c]}] $ \asked ->

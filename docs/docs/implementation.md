@@ -238,7 +238,9 @@ the text a reader signs.
 | `/groups/<gid>` | GET | The [group index](#group-index), for a current member |
 | `/groups/<gid>/kel/<prefix>[?after=<sn>]` | GET | The history of an identity that is or was in the group, for a current member |
 | `/groups/<gid>/copy` | GET | The [whole group](moving-a-group.md) in one value, for a current member, also after it has moved |
-| `/groups/<gid>/checkpoint` | GET | The [checkpoint](checkpoints.md) the group's history here goes on from, for a current member; `null` when it is here from its founding |
+| `/groups/<gid>/news` | POST | `{"have": {"<prefix>": <sn>}}`: the [group index](#group-index) and, in `news`, of each history the events after `sn`, or all of it where none is named; for a current member |
+| `/groups/<gid>/checkpoint` | GET | The last [checkpoint](checkpoints.md) left here that enough admins have signed, for a current member; `null` when there is none |
+| `/groups/<gid>/checkpoint` | POST | Leave a checkpoint here, by a current member: 200 when it is of this history and more of its admins have signed for it than have not; one of the same action as the one held, or of an earlier one, changes nothing |
 
 A read carries `Authorization: Bearer <session>`; a history answers the events oldest first,
 each with its signatures, and with `?after=<sn>` those whose `s` > `sn` (`[]` past the tip).
@@ -252,6 +254,8 @@ up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip
 | challenge unknown, used or over; reader not hosted; signature not by a current key | 401 | `notProven` |
 | no session, one unknown or over, or keys replaced since sign-in | 401 | `notSignedIn` |
 | signing in under a name that is not the server's | 421 | `wrongServerName` |
+| a checkpoint that is not of the history here | 422 | `badCheckpoint` |
+| a checkpoint that too few admins have signed for, with those who have not | 403 | `notVouched` |
 | no current member of the group, or no such group | 403 | `notAMember` |
 | another identity's history outside a group, hosted or not | 403 | `notYourHistory` |
 | a history of an identity never in the group, hosted or not, unless an admin asks and it was made to join | 404 | `notInThisGroup` |
@@ -346,14 +350,15 @@ that the group has left takes a copy only if it has every action recorded there 
 and goes on saying where the group went while it waits for it again (table `group_waits`, column
 `had_left`). Why, and what a copy cannot prove, is in [Moving a group](moving-a-group.md).
 
-A copy may begin with a [checkpoint](checkpoints.md): `{"copy": "kelgroups 2", "group": id,
-"checkpoint": {..}, "kels": [..]}`, each history from where the checkpoint has it.
-`KelGroups.Reading.checkpointOf` makes the checkpoint of the last action from what a member has
-read, `KelGroups.Checkpoint.checkpointPrint` is what the admins sign with the action
-`{"t": "vouch", "at", "print"}`, and `KelGroups.Copy.copySince` leaves out of a copy what came
-before. The server takes it when more admins of the checkpoint have signed for it, among the
-actions in the copy, than have not. It keeps the checkpoint (table `group_checkpoint`), and the
-histories go on from there also when it opens the database again. `KelGroups.Reading.Program` asks the
+A copy is always a whole history. A [checkpoint](checkpoints.md) is held beside the history and
+never in its place (table `group_checkpoint`): `KelGroups.Kel.Store.holdOut` takes one that fits
+the history here (`KelGroups.Checkpoint.fits`), and looks again when it opens the database. What is
+locked in it the server cannot read; a member who has the history can
+(`KelGroups.Reading.checkpointIsTrue`). `KelGroups.Reading.checkpointOf` makes the checkpoint of the
+last action from what a member has read, and `KelGroups.Checkpoint.checkpointPrint` is what the
+admins sign with the action `{"t": "vouch", "at", "print"}`. A client says to
+`KelGroups.Replay.lineOf` where it begins: at the founding, from its own checkpoint, or from one it
+was given, which more admins must have signed than not. `KelGroups.Reading.Program` asks the
 application for `save` and `load`: the whole state as a value, and back. What `save` leaves out
 is lost.
 
@@ -379,7 +384,6 @@ action that creates a group: the group's id is its founder's identifier.
 | an admin has said here that the group comes: no other copy is taken | 409 | `signedToComeHere` |
 | a history other than the one recorded here, or a copy that parts from the one waiting here, with the identifier | 409 | `diverges` |
 | the group has left this server, and the copy lacks actions that are recorded of it here | 409 | `lacksRecorded` |
-| too few admins have signed for the checkpoint, with those who have not | 403 | `notVouched` |
 
 `stillServed`, `signedToComeHere`, `diverges` and `lacksRecorded` are answered only for a copy that
 some server would take, so that nobody learns from them which groups are here.
@@ -510,8 +514,8 @@ and re-checks everything.
 `movedTo` is the address the group has [moved to](moving-a-group.md), null while it is served here.
 `waits` is the address this server waits for the group at, null when it serves it; `coming` is
 what admins have said so far about where the group comes. A server that the group left and that
-waits for it again says both, until the group has arrived. `checkpoint` is the action whose
-[checkpoint](checkpoints.md) the history here goes on from, null when it is here from its founding.
+waits for it again says both, until the group has arrived. `checkpoint` is the action of the
+[checkpoint](checkpoints.md) that is held here, null when there is none.
 
 An admin says it with the payload `{"t": "come", "to": "<address>", "key": "<server key>"}`. Its
 anchor carries nothing beside it, also in a [group that has a key](locked-groups.md). It opens no
@@ -731,7 +735,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `MoveSpec` | A copy of a group, the server a group left, the one that starts it, and `POST /groups` |
 | `InterruptionSpec` | An admission stopped at named points, by killing the program and by an exception |
 | `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
-| `CheckpointSpec` | A group on two servers, one with everything and one given a checkpoint, over generated runs: nobody can tell them apart; who has to sign, and what is refused |
+| `CheckpointSpec` | A member who has everything and one who begins from a checkpoint, over generated runs: nobody can tell them apart; who has to sign, what a server holds out, and what is refused |
 | `WaitingSpec` | What is kept of identities that are in no group |
 | `VoteGroupViewSpec`, `VotePropertySpec`, `VoteWitnessSpec` | The vote machine for applications (`KelGroups.Vote.*`): the roster it reads, the Lean theorems as properties, the Lean examples |
 | `GroupIndexServerSpec` | The group index and `?after=<sn>` over generated membership runs |

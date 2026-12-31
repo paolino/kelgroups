@@ -76,9 +76,8 @@ after it. So a server tells three things apart:
 
 ## What a server checks
 
-- Every history of the copy follows the KERI rules, from its first event on, or
-  from what a [checkpoint](checkpoints.md) that enough admins have signed says
-  of it.
+- Every history of the copy follows the KERI rules, from its first event on. A
+  [checkpoint](checkpoints.md) does not do in its place.
 - Every action is performed again under the same rules, times included, and the
   application judges its own data again.
 - All of it is stored, or nothing.
