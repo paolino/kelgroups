@@ -170,8 +170,8 @@ import Data.Maybe
     , isJust
     , isNothing
     , listToMaybe
-    , maybeToList
     , mapMaybe
+    , maybeToList
     )
 import Data.Sequence (Seq, ViewR (..), viewr, (|>))
 import Data.Sequence qualified as Seq
