@@ -32,6 +32,7 @@ import KelGroups.Sovereign.CheckpointKeys
 import KelGroups.Sovereign.CheckpointCut
 import KelGroups.Sovereign.CheckpointGiven
 import KelGroups.Sovereign.Disk
+import KelGroups.Sovereign.DiskTable
 import KelGroups.Sovereign.CheckpointAlways
 import KelGroups.Sovereign.CheckpointExample
 import KelGroups.Sovereign.Axioms

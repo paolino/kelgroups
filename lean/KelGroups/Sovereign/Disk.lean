@@ -51,19 +51,26 @@ variable [DecidableEq κ]
 def write (d : Disk κ β) (cs : Changes κ β) : Disk κ β :=
   cs.foldl (fun d c k => if k = c.1 then c.2 else d k) d
 
-/-- How a state is written out, and that nothing of it is lost. -/
+/-- When a disk holds a state. One state can be written in more than one way, as
+    a list whose lines are numbered can be numbered otherwise; but a disk holds
+    one state at most, so nothing of it is lost. -/
 structure Layout (κ β σ : Type) where
-  out : σ → Disk κ β
-  back : Disk κ β → σ
-  whole : ∀ s, back (out s) = s
+  holds : Disk κ β → σ → Prop
+  one : ∀ {d s t}, holds d s → holds d t → s = t
 
-/-- A program that takes actions from the disk, and is right: on the disk of a
-    state it refuses what the model refuses, for the same reason, and else the
-    disk with its changes is the disk of the state the model comes to. -/
+/-- What came of an action on the disk is what came of it in the model: both
+    refused, for the same reason, or the disk holds the state after it. -/
+def Agree (L : Layout κ β σ) : Except ε (Disk κ β) → Except ε σ → Prop
+  | .ok d, .ok s => L.holds d s
+  | .error e, .error e' => e = e'
+  | _, _ => False
+
+/-- A program that takes actions from the disk, and is right: on a disk that holds
+    a state it refuses what the model refuses, for the same reason, and else the
+    disk with its changes holds the state the model comes to. -/
 structure Program (L : Layout κ β σ) (step : σ → α → Except ε σ) where
   take : α → Looks κ β (Except ε (Changes κ β))
-  right : ∀ s a,
-    ((take a).on (L.out s)).map (write (L.out s)) = (step s a).map L.out
+  right : ∀ d s a, L.holds d s → Agree L (((take a).on d).map (write d)) (step s a)
 
 variable {L : Layout κ β σ} {step : σ → α → Except ε σ}
 
@@ -76,34 +83,40 @@ def actions (f : σ → α → Except ε σ) (s : σ) : List α → Except ε σ
   | [] => .ok s
   | a :: rest => (f s a).bind (actions f · rest)
 
-/-- **The disk is the state.** From the disk of a state, any actions leave the
-    disk of the state the model comes to, or are refused as the model refuses. -/
-theorem disk_is_the_state (p : Program L step) (as : List α) (s : σ) :
-    actions p.act (L.out s) as = (actions step s as).map L.out := by
-  induction as generalizing s with
-  | nil => rfl
+/-- **The disk is the state.** From a disk that holds a state, any actions leave a
+    disk that holds the state the model comes to, or are refused as the model
+    refuses. -/
+theorem disk_is_the_state (p : Program L step) (as : List α) (d : Disk κ β) (s : σ)
+    (h : L.holds d s) : Agree L (actions p.act d as) (actions step s as) := by
+  induction as generalizing d s with
+  | nil => exact h
   | cons a rest ih =>
-    have h : p.act (L.out s) a = (step s a).map L.out := p.right s a
-    simp only [actions, h]
-    cases step s a with
-    | error e => rfl
-    | ok t => exact ih t
+    have r : Agree L (p.act d a) (step s a) := p.right d s a h
+    simp only [actions]
+    cases hd : p.act d a <;> cases hs : step s a <;> rw [hd, hs] at r
+    · exact r
+    · exact r.elim
+    · exact r.elim
+    · exact ih _ _ r
 
-/-- What is read back is the model's state itself. -/
-theorem read_back (p : Program L step) (as : List α) (s t : σ)
-    (h : actions step s as = .ok t) :
-    (actions p.act (L.out s) as).map L.back = .ok t := by
-  rw [disk_is_the_state, h]; simp [Except.map, L.whole]
+/-- Whatever state is read from the disk afterwards is the model's. -/
+theorem read_back (p : Program L step) (as : List α) (d d' : Disk κ β) (s t u : σ)
+    (h : L.holds d s) (hd : actions p.act d as = .ok d')
+    (hs : actions step s as = .ok t) (hu : L.holds d' u) : u = t := by
+  have r := disk_is_the_state p as d s h
+  rw [hd, hs] at r
+  exact L.one hu r
 
 /-- What the model refuses is refused for the same reason, and there is nothing
     to write. -/
-theorem refused_writes_nothing (p : Program L step) (s : σ) (a : α) (e : ε)
-    (h : step s a = .error e) : (p.take a).on (L.out s) = .error e := by
-  have r := p.right s a
+theorem refused_writes_nothing (p : Program L step) (d : Disk κ β) (s : σ) (a : α)
+    (e : ε) (hd : L.holds d s) (h : step s a = .error e) :
+    (p.take a).on d = .error e := by
+  have r := p.right d s a hd
   rw [h] at r
-  cases hx : (p.take a).on (L.out s) with
-  | error e' => rw [hx] at r; simpa [Except.map] using r
-  | ok cs => rw [hx] at r; simp [Except.map] at r
+  cases hx : (p.take a).on d with
+  | error e' => rw [hx] at r; exact congrArg _ r
+  | ok cs => rw [hx] at r; exact r.elim
 
 omit [DecidableEq κ] in
 /-- Entries that were not looked at can be anything: the answer is the same. So
@@ -179,14 +192,15 @@ theorem seen_of_one_state {η : Type} (t : Shared κ β η) (l : Looks κ β ρ)
     refuses it as the model does. -/
 theorem written_on_what_is_there {η : Type} (p : Program L step) (t : Shared κ β η)
     (a : α) (n : Nat) (s : σ)
-    (there : t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2) = L.out s)
+    (there : L.holds
+      (t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2)) s)
     (same : t.head (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2) =
       t.head (t.version n)) :
-    (((p.take a).over (fun i => t.disk (t.version i)) n).1).map
-        (write (t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2))) =
-      (step s a).map L.out := by
-  rw [seen_of_one_state t (p.take a) n same, ← t.never_again same, there]
-  exact p.right s a
+    Agree L ((((p.take a).over (fun i => t.disk (t.version i)) n).1).map
+        (write (t.disk (t.version ((p.take a).over (fun i => t.disk (t.version i)) n).2))))
+      (step s a) := by
+  rw [seen_of_one_state t (p.take a) n same, ← t.never_again same]
+  exact p.right _ s a there
 
 end
 
