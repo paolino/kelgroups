@@ -47,6 +47,7 @@ def encPayload : Payload → Nat
   | .present => encList [5]
   | .app d => encList [6, d]
   | .come a k => encList [7, a, k]
+  | .vouch a p => encList [9, a, p]
 
 /-- Events are told apart by list length (4, 3, 7); digest-valued fields come
     first, where they are squared least, to keep codes small. -/

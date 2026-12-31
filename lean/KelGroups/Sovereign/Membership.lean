@@ -356,6 +356,7 @@ def direct (id : Digest) (g : Group) (a : Action) : Group :=
   | .present => g
   | .app _ => g
   | .come _ _ => g
+  | .vouch _ _ => g
 
 /-- What the direct effect is to the application. -/
 def directHappening (g g' : Group) (a : Action) : List Happening :=
@@ -488,6 +489,8 @@ def membershipOk (skew : Nat) (ours : Ident → Bool) (g : Group) (a : Action) :
     | some p => a.signer == p.proposer
   | .leave => guardOk (direct 0 g a).roster
   | .present => true
+  -- an admin; whoever has the history can tell whether it is right
+  | .vouch _ _ => g.admins.contains a.signer
   | .app _ => true
   -- an admin, once for each place, and not for where the group already is
   | .come to key =>
