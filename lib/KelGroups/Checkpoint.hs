@@ -305,14 +305,15 @@ parseCheckpoint = withObject "checkpoint" $ \o -> do
     let people = map standingPrefix pointPeople
         there = Set.fromList people
         Roster{members, admins} = groupRoster pointState
+        inIt = Set.fromList members
     unless (ordered people) $
         fail "people: not in the order of the identifiers, each once"
     unless (ordered (map fst pointMadeFor)) $
         fail "madeFor: not in the order of the identifiers, each once"
     unless
         ( all (`Set.member` there) (members <> map fst pointMadeFor)
-            && all (`elem` members) admins
-            && Set.size (Set.fromList members) == length members
+            && all (`Set.member` inIt) admins
+            && Set.size inIt == length members
             && Set.size (Set.fromList admins) == length admins
         )
         $ fail "state: a member who is not among the people, or twice"
