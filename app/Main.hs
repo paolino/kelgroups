@@ -6,7 +6,8 @@ License     : Apache-2.0
 
 Serves "KelGroups.Server" over the member KEL store of one database
 file, with the static files of the client as the fallback. It keeps
-no application state and accepts any application data.
+no application state and accepts any application data. It checks every history
+when it starts.
 
 A reader signs the host name the request is sent to, and the server
 takes only its own: the names given with @--name@, or without any the
@@ -21,7 +22,11 @@ import Data.Text qualified as T
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import KelGroups.Access (defaultLimits, newAccess)
 import KelGroups.App (noApp)
-import KelGroups.Kel.Store (closeMemberKels, openMemberKels)
+import KelGroups.Kel.Store
+    ( Opening (Checking)
+    , closeMemberKels
+    , openMemberKels
+    )
 import KelGroups.Server (kelApp)
 import Network.Wai.Application.Static
     ( defaultFileServerSettings
@@ -81,4 +86,4 @@ runServer port dbPath names =
         Warp.run port (kelApp access kels (Just fallback))
   where
     clock = floor <$> getPOSIXTime
-    open = openMemberKels noApp clock dbPath
+    open = openMemberKels (Checking "kelgroups-server") noApp clock dbPath

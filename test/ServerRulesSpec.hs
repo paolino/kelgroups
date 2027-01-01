@@ -12,7 +12,8 @@ only the fetched KELs.
 module ServerRulesSpec (spec) where
 
 import Control.Exception (SomeException, try)
-import Data.Aeson (Value (..), object, (.=))
+import Control.Monad ((>=>))
+import Data.Aeson (FromJSON, ToJSON, Value (..), object, (.=))
 import Data.Aeson.Encoding (encodingToLazyByteString)
 import Data.Either (isLeft)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
@@ -23,8 +24,10 @@ import Data.Text (Text)
 import Database.SQLite.Simple (withConnection)
 import GroupFixtures
     ( actWith
+    , closeTestKels
     , genMemberOf
     , groupOf
+    , openCheckedKels
     , openTestKels
     , testKey
     )
@@ -51,7 +54,6 @@ import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
     , admitAction
-    , closeMemberKels
     , lookupApplication
     , lookupMemberKel
     , submitMemberEvent
@@ -71,6 +73,7 @@ import MemberKelStoreSpec (dumpTables, withDb)
 import Network.HTTP.Client qualified as HC
 import Network.Wai.Handler.Warp qualified as Warp
 import ServerFixtures (testAccess, withoutSaid)
+import System.Directory (copyFile)
 import Test.Hspec
     ( Spec
     , describe
@@ -135,7 +138,7 @@ withBench k = withDb $ \path -> do
         (\se -> submitMemberEvent kels se >>= either (fail . show) pure)
         (chEvents (alice cast) <> chEvents (bob cast) <> chEvents (carol cast))
     r <- k (Bench kels clock path) cast
-    closeMemberKels kels
+    closeTestKels kels
     pure r
 
 -- | A member's KEL extended with an action signed at @t@.
@@ -277,7 +280,7 @@ spec = describe "server rules" $ do
             live <- lookupApplication (bKels b) gid
             again <- openTestKels rules (pure 1000000) (bPath b)
             reopened <- lookupApplication again gid
-            closeMemberKels again
+            closeTestKels again
             fmap snd reopened `shouldBe` fmap snd live
             fmap fst reopened `shouldBe` fmap fst live
 
@@ -289,7 +292,7 @@ spec = describe "server rules" $ do
                         { appJudge = \_ _ _ _ _ _ ->
                             Left (AppRefusal "never" "never")
                         }
-            opened strict b >>= (`shouldFailWith` "never")
+            opened strict (bPath b) >>= (`shouldFailWith` "never")
 
     it
         "tells the application the time the action was signed at, the same \
@@ -320,16 +323,16 @@ spec = describe "server rules" $ do
             let (onTime, a') = order closes hd (alice cast')
             taken <- submit live onTime >>= either (fail . show) pure
             said <- stateOf live
-            closeMemberKels live
+            closeTestKels live
             again <- openTestKels dated (pure 1000000) (bPath b)
             stateOf again >>= (`shouldBe` said)
-            closeMemberKels again
+            closeTestKels again
             -- the late one, taken by a server that asks no time
             lenient <- openTestKels rules (readIORef (bClock b)) (bPath b)
             let (late, _) = order (closes + 1) (admittedHead taken) a'
             _ <- submit lenient late >>= either (fail . show) pure
-            closeMemberKels lenient
-            opened dated b >>= (`shouldFailWith` "closed")
+            closeTestKels lenient
+            opened dated (bPath b) >>= (`shouldFailWith` "closed")
 
     it "refuses to open on actions recorded without a time" $
         withBench $ \b cast -> do
@@ -337,9 +340,7 @@ spec = describe "server rules" $ do
                     object
                         ["payload" .= object ["t" .= ("genesis" :: Text)]]
                 (se, _) = actWith [old] (alice cast)
-            table <- withConnection (bPath b) memberTable
-            withConnection (bPath b) $ \c -> insertRow c table se
-            opened noApp b >>= (`shouldFailWith` "without a time")
+            withRow b se (opened noApp >=> (`shouldFailWith` "without a time"))
 
     it "shows later silences without recording them" $
         withBench $ \b cast -> do
@@ -377,9 +378,7 @@ spec = describe "server rules" $ do
                             (eventDigest (event se))
                         )
                         `shouldSatisfy` isLeft
-                    table <- withConnection (bPath b) memberTable
-                    withConnection (bPath b) $ \c -> insertRow c table se
-                    opened rules b >>= (`shouldFailWith` word)
+                    withRow b se (opened rules >=> (`shouldFailWith` word))
             stored "a founder who founds again" "founded twice" $
                 \cast _ -> (alice cast, False, founds)
             stored "somebody made for the group who founds" "NotAFounder" $
@@ -405,11 +404,20 @@ spec = describe "server rules" $ do
                 Left (ReplayGap _) -> pure ()
                 other' -> expectationFailure (show (() <$ other'))
   where
-    opened :: AppRules s -> Bench -> IO (Either SomeException ())
-    opened r b =
+    -- a copy of the file with one row more that no server took
+    withRow b se k = withDb $ \copy -> do
+        copyFile (bPath b) copy
+        withConnection copy $ \c -> do
+            table <- memberTable c
+            insertRow c table se
+        k copy
+    opened
+        :: (ToJSON s, FromJSON s)
+        => AppRules s -> FilePath -> IO (Either SomeException ())
+    opened r path =
         try $
-            openTestKels r (pure 1000) (bPath b)
-                >>= closeMemberKels
+            openCheckedKels r (pure 1000) path
+                >>= closeTestKels
     shouldFailWith result word =
         either (Just . show) (const Nothing) result
             `shouldSatisfy` maybe False (word `isInfixOf`)

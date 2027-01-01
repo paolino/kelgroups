@@ -22,6 +22,7 @@ import Data.Maybe (fromJust, isJust, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import GroupFixtures (closeTestKels)
 import KelGroups.Checkpoint (standings, withNews)
 import KelGroups.Copy (How (..), copyOf)
 import KelGroups.Group hiding (Chain, head)
@@ -29,7 +30,7 @@ import KelGroups.Group qualified as Group
 import KelGroups.Kel (Standing (..), kelEvents)
 import KelGroups.Kel.Codec (decodeSignedEvent)
 import KelGroups.Kel.Store
-    ( closeMemberKels
+    ( Opening (GoingOn)
     , openMemberKels
     , startFrom
     )
@@ -182,7 +183,8 @@ spec = describe "a history read in pieces" $ do
                         (\x n -> says anna (T.pack (show n)) x)
                         (says bruno "one" (does anna (Add bruno) world))
                         [1 :: Int .. 5]
-            kels <- openMemberKels nothingInClear (pure (clock w)) path
+            kels <-
+                openMemberKels (GoingOn "test") nothingInClear (pure (clock w)) path
             started <-
                 startFrom kels Nothing Recover (fromJust (copyOf (server w) anna))
             either (error . show) id started `shouldBe` chainGroup (chainOf w)
@@ -231,5 +233,5 @@ spec = describe "a history read in pieces" $ do
                 none' `shouldBe` 400
                 (more, _) <- asked ["have" .= none, "other" .= True]
                 more `shouldBe` 400
-            closeMemberKels kels
+            closeTestKels kels
             removeFile path

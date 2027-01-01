@@ -43,6 +43,7 @@ import Database.SQLite.Simple
 import GroupFixtures
     ( actWith
     , actionAnchor
+    , closeTestKels
     , genMember
     , genMemberOf
     , genesisOf
@@ -57,7 +58,6 @@ import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Store
     ( MemberKels
     , admitAction
-    , closeMemberKels
     , lookupChain
     , lookupMemberKel
     , submitMemberEvent
@@ -242,7 +242,7 @@ killedAt point path r = do
         writeIORef armed True
         answer <- admitAction kels (action r)
         when (point == BeforeTheAnswer && isStored answer) stop
-        closeMemberKels kels
+        closeTestKels kels
     let reached = case statementAt point of
             Just _ -> grownBeyond path size
             Nothing -> doesFileExist marker
@@ -282,7 +282,7 @@ spec = describe "INV-39-ATOMIC/store: an admission that is stopped" $ do
                         when now $ putMVar there () >> takeMVar never
                         pure testTime
                 kels <- openTestKels noApp clock path
-                flip finally (closeMemberKels kels) $ do
+                flip finally (closeTestKels kels) $ do
                     writeIORef armed True
                     done <- newEmptyMVar
                     tid <- forkFinally (admitAction kels (action r)) (putMVar done)
@@ -305,7 +305,7 @@ spec = describe "INV-39-ATOMIC/store: an admission that is stopped" $ do
                 holdAt path "AFTER INSERT ON member_kel_events" (Just 3)
                 size <- getFileSize path
                 kels <- openTestKels noApp (pure testTime) path
-                flip finally (closeMemberKels kels) $ do
+                flip finally (closeTestKels kels) $ do
                     done <- newEmptyMVar
                     tid <- forkFinally (admitAction kels (action r)) (putMVar done)
                     waitFor "inside the transaction" (grownBeyond path size)

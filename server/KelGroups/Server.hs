@@ -22,13 +22,14 @@ a session; reads send it back as @Authorization: Bearer <session>@.
   everyone who signed an action of the group or was added to it) and the
   group as of its last action, for a current member.
 * @GET /groups/<gid>/kel/<prefix>[?after=<sn>]@: the history of one of
-  those identities as a current member of the group reads it
-  ("KelGroups.History").
+  those identities, whole, for a current member of the group.
 * @POST /groups/<gid>/news@: the group index with what a current member has
   not yet of those histories, in one answer.
 * @GET /groups/<gid>/checkpoint@: the latest checkpoint the admins have signed
   for ("KelGroups.Checkpoint"), for a current member; null when there is none.
   Any of them sends one with @POST@. The history stays whole beside it.
+
+Histories are read from the disk and sent as they are read.
 
 The reads are not evidence; a client re-checks every event it fetches.
 Every refusal answers its status and
@@ -44,7 +45,7 @@ module KelGroups.Server
     ( kelApp
     ) where
 
-import Control.Monad (guard)
+import Control.Monad (forM_, guard, when)
 import Data.Aeson
     ( Value (..)
     , eitherDecode
@@ -63,9 +64,9 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-
+import Data.ByteString.Builder (Builder)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -91,9 +92,7 @@ import KelGroups.Copy
     ( Copy (..)
     , How (Continue)
     , StartRefusal (..)
-    , copyOf
     , decodeCopy
-    , encodeCopy
     )
 import KelGroups.Group
     ( Admission (..)
@@ -110,12 +109,12 @@ import KelGroups.Group
     , Roster (..)
     , ThresholdRule (..)
     , chainGroup
+    , chainPeople
     , encodePayload
     , groupIndex
     , silentMembers
     , whereItWent
     )
-import KelGroups.History (historyShown)
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
@@ -127,26 +126,31 @@ import KelGroups.Kel
 import KelGroups.Kel qualified as Kel
 import KelGroups.Kel.Codec
     ( decodeSignedEvent
-    , encodeSignedEvent
     , exactKeys
     )
 import KelGroups.Kel.Store
     ( MemberKels
+    , Range (..)
     , StoreRefusal (..)
     , deliverAction
+    , eachOf
+    , groupNow
     , heldOut
     , holdOut
-    , hostedNow
+    , keysNow
+    , newsAfter
     , ownKey
+    , personNow
+    , pieceNow
     , sayNow
     , startFrom
     , submitMemberEvent
     )
-import KelGroups.Pieces (Piece (..), encodeKeyTold, keysTold, pieceOf)
+import KelGroups.Pieces (encodeKeyTold)
 import KelGroups.ReadProof (readProof)
 import KelGroups.Said (Said (..))
 import KelGroups.ServerKey (ServerKey, serverKeyText)
-import Keri.Event (eventDigest, eventSequenceNumber)
+import Keri.Event (eventSequenceNumber)
 import Keri.Kel (SignedEvent (..))
 import Network.HTTP.Types
     ( HeaderName
@@ -179,6 +183,7 @@ import Network.Wai
     , requestHeaders
     , requestMethod
     , responseLBS
+    , responseStream
     , strictRequestBody
     )
 import Numeric.Natural (Natural)
@@ -642,7 +647,7 @@ signIn
 signIn access kels host Proof{proofReader, proofChallenge, proofSignature} =
     do
         standing <- standingChallenge access proofChallenge
-        hosted <- hostedNow kels
+        hosted <- personNow kels proofReader
         case Map.lookup proofReader (hostedKels hosted) of
             Just kel
                 | standing
@@ -672,8 +677,9 @@ signIn access kels host Proof{proofReader, proofChallenge, proofSignature} =
 -- Reading: GET /kel/<prefix>, GET /groups/<gid> and its histories
 -- --------------------------------------------------------
 
-{- | Answer a read for whoever the session stands for, from one committed
-state, so that the check and the answer see the same members and keys.
+{- | Answer a read for whoever the session stands for, from the group they are
+in as committed at one moment, so that the check and the answer see the same
+members and keys.
 401 @notSignedIn@ without a session that lasts, or once the reader's
 keys are no longer those it signed in with. No answer is to be kept:
 the next read is checked again.
@@ -683,32 +689,60 @@ reading
     -> MemberKels s
     -> Request
     -> (Response -> IO b)
-    -> (Hosted -> Text -> Response)
+    -> (Hosted -> Text -> IO Response)
     -> IO b
 reading access kels req respond answer =
-    readingWith access ((,()) <$> hostedNow kels) req respond $
+    readingWith access kels (pure (Nothing, ())) req respond $
         \hosted () -> answer hosted
 
--- | The same, from a state read with something more.
-readingWith
+-- | The same of a group, as committed at one moment.
+readingGroup
     :: Access
-    -> IO (Hosted, a)
+    -> MemberKels s
+    -> Text
     -> Request
     -> (Response -> IO b)
-    -> (Hosted -> a -> Text -> Response)
+    -> (Hosted -> Text -> IO Response)
     -> IO b
-readingWith access now req respond answer = do
+readingGroup access kels g req respond answer =
+    readingWith access kels ((,()) . Just <$> groupNow kels g) req respond $
+        \hosted () -> answer hosted
+
+{- | The same, from a group read with something more; without any, from the one
+the reader is in. A reader of another group is only told that they are not in
+this one.
+-}
+readingWith
+    :: Access
+    -> MemberKels s
+    -> IO (Maybe Hosted, a)
+    -> Request
+    -> (Response -> IO b)
+    -> (Hosted -> a -> Text -> IO Response)
+    -> IO b
+readingWith access kels now req respond answer = do
     held <- maybe (pure Nothing) (sessionReader access) (bearer req)
-    (hosted, more) <- now
-    respond . noStore $ case held of
-        Just Reader{readerPrefix, readerKeys}
-            | stillKeys hosted readerPrefix == Just readerKeys ->
-                answer hosted more readerPrefix
-        _ ->
-            refusalResponse
-                status401
-                "notSignedIn"
-                "sign a new challenge to read"
+    (group, more) <- now
+    allowed <- case held of
+        Nothing -> pure Nothing
+        Just Reader{readerPrefix, readerKeys} -> do
+            own <- case group of
+                Just hosted
+                    | Map.member readerPrefix (hostedKels hosted) -> pure hosted
+                _ -> personNow kels readerPrefix
+            pure $
+                if stillKeys own readerPrefix == Just readerKeys
+                    then Just (fromMaybe own group, readerPrefix)
+                    else Nothing
+    response <- case allowed of
+        Just (hosted, reader) -> answer hosted more reader
+        Nothing ->
+            pure $
+                refusalResponse
+                    status401
+                    "notSignedIn"
+                    "sign a new challenge to read"
+    respond (noStore response)
   where
     stillKeys hosted pfx =
         currentKeys <$> Map.lookup pfx (hostedKels hosted)
@@ -733,10 +767,9 @@ handleGetKel
 handleGetKel access kels pfx req respond =
     withAfter req respond $ \after ->
         reading access kels req respond $ \hosted reader ->
-            case Map.lookup pfx (hostedKels hosted) of
+            pure $ case Map.lookup pfx (hostedKels hosted) of
                 Just kel
-                    | pfx == reader ->
-                        events after (Kel.kelEvents kel)
+                    | pfx == reader -> events kels after kel
                 _ ->
                     refusalResponse
                         status403
@@ -754,38 +787,32 @@ moved to, null while it is served here; and the head, signed.
 handleGetGroup
     :: Access -> MemberKels s -> Text -> Application
 handleGetGroup access kels g req respond =
-    readingWith access (nowWith kels g) req respond $ \hosted (said, point) reader ->
-        case memberOf hosted reader g of
+    readingWith access kels (nowWith kels g) req respond $ \hosted (said, point) reader ->
+        pure $ case memberOf hosted reader g of
             Nothing -> notAMember
             Just chain ->
                 responseLBS status200 jsonHeaders . encode . object $
-                    indexFields hosted point g reader chain <> saidField said
+                    indexFields hosted point g chain <> saidField said
 
-{- | What the server says of a group now, and the checkpoint it holds out. That
-one is read first, so that it is never of an action after the head.
+{- | A group now, what the server says of it, and the action of the checkpoint it
+holds out, all of one moment.
 -}
 nowWith
-    :: MemberKels s -> Text -> IO (Hosted, (Maybe Said, Maybe Checkpoint))
+    :: MemberKels s -> Text -> IO (Maybe Hosted, (Maybe Said, Maybe Text))
 nowWith kels g = do
-    point <- heldOut kels g
-    (hosted, said) <- sayNow kels g
-    pure (hosted, (said, point))
+    (hosted, point, said) <- sayNow kels g
+    pure (Just hosted, (said, point))
 
-indexFields
-    :: Hosted -> Maybe Checkpoint -> Text -> Text -> Chain -> [Pair]
-indexFields hosted point g reader chain =
+indexFields :: Hosted -> Maybe Text -> Text -> Chain -> [Pair]
+indexFields hosted point g chain =
     [ "head" .= indexHead
     , "kels"
-        .= [ object
-                [ "prefix" .= kelPrefix kel
-                , "tip" .= shownTip chain reader kel
-                ]
-           | (pfx, _) <- indexKels
-           , Just kel <- [Map.lookup pfx (hostedKels hosted)]
+        .= [ object ["prefix" .= pfx, "tip" .= tip]
+           | (pfx, tip) <- indexKels
            ]
     , "movedTo" .= (addressText <$> whereItWent hosted g)
     , "waits" .= (addressText <$> Map.lookup g (hostedWaits hosted))
-    , "checkpoint" .= (pointHead <$> point)
+    , "checkpoint" .= point
     ]
         <> groupFields (chainGroup chain)
   where
@@ -808,33 +835,43 @@ handlePostNews access kels g req respond = do
         Left err ->
             respond $ refusalResponse status400 "notDecodable" (T.pack err)
         Right (have, most, keys) ->
-            readingWith access (nowWith kels g) req respond $ \hosted (said, point) reader ->
+            readingWith access kels (nowWith kels g) req respond $ \hosted (said, point) reader ->
                 case memberOf hosted reader g of
-                    Nothing -> notAMember
+                    Nothing -> pure notAMember
                     Just chain -> do
-                        let piece =
+                        let had' = toInteger <$> have
+                            whole = newsAfter had' (peopleOfGroup hosted chain)
+                        piece <-
+                            maybe
+                                (pure Nothing)
+                                (pieceNow kels hosted g had' . fromIntegral)
                                 most
-                                    >>= pieceOf (hostedKels hosted) chain (toInteger <$> have)
-                                        . fromIntegral
-                            cut Piece{pieceEnd} =
-                                ("cut" .= pieceEnd)
-                                    : [ "keys" .= map encodeKeyTold (keysTold reader chain)
-                                      | keys
-                                      ]
-                        responseLBS status200 jsonHeaders $
-                            Encoding.encodingToLazyByteString $
-                                Encoding.pairs $
-                                    foldMap
-                                        (\(k, v) -> Encoding.pair k (toEncoding v))
-                                        ( indexFields hosted point g reader chain
-                                            <> saidField said
-                                            <> foldMap cut piece
-                                        )
-                                        <> Encoding.pair
-                                            "news"
-                                            ( asNews
-                                                (maybe (new have hosted reader chain) (Map.toList . pieceEvents) piece)
-                                            )
+                        told <-
+                            if keys && isJust piece
+                                then keysNow kels hosted g reader
+                                else pure []
+                        let cut (end, _) =
+                                ("cut" .= end)
+                                    : ["keys" .= map encodeKeyTold told | keys]
+                            fields =
+                                indexFields hosted point g chain
+                                    <> saidField said
+                                    <> foldMap cut piece
+                        pure . sending $ \send -> do
+                            send "{"
+                            forM_ fields $ \(k, v) ->
+                                send $
+                                    Encoding.fromEncoding (toEncoding k)
+                                        <> ":"
+                                        <> Encoding.fromEncoding (toEncoding v)
+                                        <> ","
+                            send "\"news\":{"
+                            separated send (maybe whole snd piece) $ \range -> do
+                                send $
+                                    Encoding.fromEncoding (toEncoding (rangeOf range))
+                                        <> ":"
+                                sendEvents kels send range
+                            send "}}"
   where
     had = withObject "news" $ \o -> do
         exactKeys
@@ -849,21 +886,6 @@ handlePostNews access kels g req respond = do
     some n
         | n > 0 && n <= 1000000 = pure (n :: Natural)
         | otherwise = fail "most: from 1 to 1000000"
-    asNews = Encoding.pairs . foldMap one
-    one (pfx, events') =
-        Encoding.pair
-            (Key.fromText pfx)
-            (Encoding.list encodeSignedEvent events')
-    new have hosted reader chain =
-        [ (pfx, events')
-        | (pfx, _) <- indexKels (groupIndex (hostedKels hosted) chain)
-        , Just kel <- [Map.lookup pfx (hostedKels hosted)]
-        , let events' =
-                since
-                    (toInteger <$> Map.lookup pfx have)
-                    (historyShown chain reader kel)
-        , not (null events')
-        ]
 
 {- | The history of an identity of the group as a current member reads
 it, with @?after=<sn>@ as for one's own. An admin also reads the one of
@@ -876,13 +898,13 @@ handleGetHistory
     :: Access -> MemberKels s -> Text -> Text -> Application
 handleGetHistory access kels g pfx req respond =
     withAfter req respond $ \after ->
-        reading access kels req respond $ \hosted reader ->
-            case memberOf hosted reader g of
+        readingGroup access kels g req respond $ \hosted reader ->
+            pure $ case memberOf hosted reader g of
                 Nothing -> notAMember
                 Just chain ->
                     case involvedKel (hostedKels hosted) reader chain of
                         Just kel ->
-                            events after (historyShown chain reader kel)
+                            events kels after kel
                         Nothing ->
                             refusalResponse
                                 status404
@@ -908,12 +930,12 @@ handleGetHistory access kels g pfx req respond =
 handleGetCheckpoint
     :: Access -> MemberKels s -> Text -> Application
 handleGetCheckpoint access kels g req respond =
-    readingWith access (nowWith kels g) req respond $ \hosted (_, point) reader ->
+    readingGroup access kels g req respond $ \hosted reader ->
         case memberOf hosted reader g of
-            Nothing -> notAMember
+            Nothing -> pure notAMember
             Just _ ->
-                responseLBS status200 jsonHeaders . encode $
-                    encodeCheckpoint <$> point
+                responseLBS status200 jsonHeaders . encode . fmap encodeCheckpoint
+                    <$> heldOut kels g
 
 {- | Hold a checkpoint out to the members, sent by any of them: 200 with the
 digest it stands at. 422 @badCheckpoint@ when it is not of the history here, 403
@@ -928,14 +950,14 @@ handlePostCheckpoint access kels g req respond = do
             respond $ refusalResponse status400 "notDecodable" (T.pack err)
         Right c -> do
             held <- maybe (pure Nothing) (sessionReader access) (bearer req)
-            hosted <- hostedNow kels
+            hosted <- groupNow kels g
             -- who may not read the group learns nothing of it
             let member = case held of
                     Just Reader{readerPrefix} -> isJust (memberOf hosted readerPrefix g)
                     Nothing -> False
             taken <- if member then Just <$> holdOut kels g c else pure Nothing
-            reading access kels req respond $ \now reader ->
-                case memberOf now reader g *> taken of
+            readingGroup access kels g req respond $ \now reader ->
+                pure $ case memberOf now reader g *> taken of
                     Nothing -> notAMember
                     Just (Right ()) ->
                         responseLBS status200 jsonHeaders $
@@ -955,12 +977,17 @@ anybody else, whether the group exists or not.
 handleGetCopy
     :: Access -> MemberKels s -> Text -> Application
 handleGetCopy access kels g req respond =
-    reading access kels req respond $ \hosted reader ->
-        case memberOf hosted reader g *> copyOf hosted g of
+    readingGroup access kels g req respond $ \hosted reader ->
+        pure $ case memberOf hosted reader g of
             Nothing -> notAMember
-            Just copy ->
-                responseLBS status200 jsonHeaders $
-                    Encoding.encodingToLazyByteString (encodeCopy copy)
+            Just chain -> sending $ \send -> do
+                send $
+                    "{\"copy\":\"kelgroups 1\",\"group\":"
+                        <> Encoding.fromEncoding (toEncoding g)
+                        <> ",\"kels\":["
+                separated send (newsAfter Map.empty (peopleOfGroup hosted chain)) $
+                    sendEvents kels send
+                send "]}"
 
 {- | Take a group from its copy, sent by anybody: 200 with its id when its
 history ends with the move to this server, under the name the request was
@@ -983,7 +1010,7 @@ handlePostGroup access kels req respond = do
                 r <- startFrom kels (rightToMaybe (address host)) Continue copy
                 waited <-
                     Map.lookup (copyGroup copy) . hostedWaits
-                        <$> hostedNow kels
+                        <$> groupNow kels (copyGroup copy)
                 respond $ case r of
                     Right _ ->
                         responseLBS
@@ -1059,12 +1086,13 @@ memberOf hosted reader g = do
     guard (reader `elem` members (groupRoster (chainGroup chain)))
     pure chain
 
--- | The digest of the last event the reader is shown of a history.
-shownTip :: Chain -> Text -> MemberKel -> Text
-shownTip chain reader kel =
-    case reverse (historyShown chain reader kel) of
-        se : _ -> eventDigest (event se)
-        [] -> Kel.tip kel
+{- | Everybody who ever was in a group. A current member reads the whole history
+of each, later key replacements included: a person has a separate identity in
+each group, so a history holds what that identity did in this one.
+-}
+peopleOfGroup :: Hosted -> Chain -> [MemberKel]
+peopleOfGroup hosted chain =
+    Map.elems (Map.restrictKeys (hostedKels hosted) (chainPeople chain))
 
 notAMember :: Response
 notAMember =
@@ -1089,17 +1117,44 @@ withAfter req respond continue =
                     "after: not a canonical decimal sequence number"
         Just after -> continue after
 
--- | 200 with these events, or those of them whose @s@ is above @after@.
-events :: Maybe Int -> [SignedEvent] -> Response
-events after =
-    responseLBS status200 jsonHeaders
-        . Encoding.encodingToLazyByteString
-        . Encoding.list encodeSignedEvent
-        . since (toInteger <$> after)
+-- | 200 with the events of a history, or those of them whose @s@ is above @after@.
+events :: MemberKels s -> Maybe Int -> MemberKel -> Response
+events kels after kel =
+    sending $ \send ->
+        sendEvents
+            kels
+            send
+            (Range (kelPrefix kel) (fromMaybe (-1) after) (Kel.lastSn kel))
 
-since :: Maybe Integer -> [SignedEvent] -> [SignedEvent]
-since = maybe id $ \sn ->
-    filter ((> sn) . toInteger . eventSequenceNumber . event)
+{- | 200 with JSON that is sent as it is read, so that no history is ever whole
+in memory. Where something cannot be read any more the answer breaks off.
+-}
+sending :: ((Builder -> IO ()) -> IO ()) -> Response
+sending body =
+    responseStream status200 jsonHeaders (\send _ -> body send)
+
+-- | These events as a JSON array, each as it is stored.
+sendEvents :: MemberKels s -> (Builder -> IO ()) -> Range -> IO ()
+sendEvents kels send range = do
+    send "["
+    eachOf kels range $ \some ->
+        send . mconcat $
+            [ (if sn == rangeAfter range + 1 then "" else ",")
+                <> "{\"event\":"
+                <> TE.encodeUtf8Builder bytes
+                <> ",\"signatures\":"
+                <> TE.encodeUtf8Builder signed
+                <> "}"
+            | (sn, bytes, signed) <- some
+            ]
+    send "]"
+
+-- | Send each, with a comma between one and the next.
+separated :: (Builder -> IO ()) -> [a] -> (a -> IO ()) -> IO ()
+separated send xs one =
+    forM_ (zip (False : repeat True) xs) $ \(later, x) -> do
+        when later (send ",")
+        one x
 
 -- --------------------------------------------------------
 -- Helpers

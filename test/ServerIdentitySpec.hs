@@ -20,7 +20,13 @@ import Data.List (isInfixOf)
 import Data.Text qualified as T
 import Database.SQLite.Simple qualified as SQL
 import Keri.Crypto.Ed25519 qualified as Ed25519
-import MemberKelStoreSpec (dumpTables, tableNames, withDb, withKels)
+import MemberKelStoreSpec
+    ( dumpTables
+    , followingTables
+    , tableNames
+    , withDb
+    , withKels
+    )
 import System.Exit (ExitCode)
 import System.IO (hClose)
 import System.IO.Temp (withSystemTempFile)
@@ -59,7 +65,8 @@ spec = describe "no server identity" $ do
         $ \path -> withKels path $ \_ -> SQL.withConnection path $ \conn -> do
             names <- tableNames conn
             rows <- dumpTables conn
-            filter keyish names `shouldBe` ["server_key"]
+            filter keyish (filter (`notElem` followingTables) names)
+                `shouldBe` ["server_key"]
             [(n, length rs) | (n, rs) <- rows, not (null rs)]
                 `shouldBe` [("server_key", 1)]
 

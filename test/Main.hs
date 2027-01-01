@@ -7,6 +7,7 @@ License     : Apache-2.0
 module Main (main) where
 
 import CheckpointSpec qualified
+import DiskSpec qualified
 import GroupIndexServerSpec qualified
 import GroupMembershipServerSpec qualified
 import GroupMembershipSpec qualified
@@ -60,6 +61,7 @@ main = hspec $ do
     LeaveSpec.spec
     LockedGroupSpec.spec
     CheckpointSpec.spec
+    DiskSpec.spec
     LockedSpec.spec
     MlKemSpec.spec
     NewerKindSpec.spec

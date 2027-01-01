@@ -29,6 +29,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import GroupFixtures
     ( actWith
+    , closeTestKels
     , openTestKels
     , otherKey
     , testKey
@@ -73,11 +74,11 @@ import KelGroups.Kel (replayKel, rotate)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
     ( MemberKels
+    , Opening (GoingOn)
     , StoreRefusal (..)
     , Waiting (..)
     , admitAction
-    , closeMemberKels
-    , hostedNow
+    , hostedWhole
     , openMemberKelsWith
     , publicWaiting
     , startFrom
@@ -718,11 +719,11 @@ spec = describe "Leaving a server that does not help" $ do
                     start kels w
                         `shouldReturn` Left (CopyRefused LacksRecorded)
                     start kels gone >>= (`shouldSatisfy` isRight)
-                back <- withStore path hostedNow
+                back <- withStore path hostedWhole
                 whereItWent back (theGroup w) `shouldBe` Just elsewhere
                 Map.elems (hostedWaits back) `shouldBe` [there]
                 withStore path $ \kels -> do
-                    hostedNow kels `shouldReturn` back
+                    hostedWhole kels `shouldReturn` back
                     start kels w
                         `shouldReturn` Left (CopyRefused LacksRecorded)
 
@@ -762,16 +763,16 @@ spec = describe "Leaving a server that does not help" $ do
                     start kels gone >>= (`shouldSatisfy` isRight)
                     submitMemberEvent kels turned
                         >>= (`shouldSatisfy` isRight)
-                before <- withStore path hostedNow
+                before <- withStore path hostedWhole
                 withStore path $ \kels -> do
                     start kels back >>= (`shouldSatisfy` isRight)
-                    after <- hostedNow kels
+                    after <- hostedWhole kels
                     hostedWaits after `shouldBe` Map.empty
                     whereItWent after (theGroup w) `shouldBe` Nothing
                     Map.lookup elena (hostedKels after)
                         `shouldBe` Map.lookup elena (hostedKels before)
                 withStore path $ \kels -> do
-                    hostedWaits <$> hostedNow kels `shouldReturn` Map.empty
+                    hostedWaits <$> hostedWhole kels `shouldReturn` Map.empty
                     start kels w `shouldReturn` Left (CopyRefused StillServed)
 
         it "counts nobody as removed by the clock while it waits" $ do
@@ -791,6 +792,7 @@ spec = describe "Leaving a server that does not help" $ do
                     openMemberKelsWith
                         (pure testSigner)
                         publicWaiting{waitingAfterRemoval = 1}
+                        (GoingOn "test")
                         noApp
                         (pure 5000)
                         path
@@ -798,7 +800,7 @@ spec = describe "Leaving a server that does not help" $ do
                     >>= (`shouldSatisfy` isRight)
                 forM_ [first, second, third] $ \se ->
                     submitMemberEvent kels se >>= (`shouldSatisfy` isRight)
-                closeMemberKels kels
+                closeTestKels kels
 
         it "keeps what it was told over a restart, and serves after" $ do
             c@Cast{..} <- cast
@@ -814,21 +816,21 @@ spec = describe "Leaving a server that does not help" $ do
                     start kels >>= (`shouldSatisfy` isRight)
                     admitAction kels (signedBy alice held)
                         >>= (`shouldSatisfy` isRight)
-                before <- withStore path hostedNow
+                before <- withStore path hostedWhole
                 Map.elems (hostedWaits before) `shouldBe` [there]
                 withStore path $ \kels -> do
-                    hostedNow kels `shouldReturn` before
+                    hostedWhole kels `shouldReturn` before
                     fmap void (admitAction kels (signedBy alice one))
                         `shouldReturn` Left AlreadySaid
                     start kels
                         `shouldReturn` Left (CopyRefused SignedToComeHere)
                     admitAction kels (signedBy bob one)
                         >>= (`shouldSatisfy` isRight)
-                served <- withStore path hostedNow
+                served <- withStore path hostedWhole
                 hostedWaits served `shouldBe` Map.empty
                 Map.elems (hostedSince served) `shouldBe` [there]
                 withStore path $ \kels ->
-                    hostedNow kels `shouldReturn` served
+                    hostedWhole kels `shouldReturn` served
 
         it "keeps a change of key made while it waits" $ do
             c@Cast{..} <- cast
@@ -842,10 +844,10 @@ spec = describe "Leaving a server that does not help" $ do
                     start kels >>= (`shouldSatisfy` isRight)
                     submitMemberEvent kels turned
                         >>= (`shouldSatisfy` isRight)
-                before <- withStore path hostedNow
+                before <- withStore path hostedWhole
                 withStore path $ \kels -> do
                     start kels >>= (`shouldSatisfy` isRight)
-                    hostedNow kels `shouldReturn` before
+                    hostedWhole kels `shouldReturn` before
 
         it "starts as before for whoever runs it, waiting or not" $ do
             c <- cast
@@ -856,9 +858,9 @@ spec = describe "Leaving a server that does not help" $ do
                         >>= (`shouldSatisfy` isRight)
                     startFrom kels Nothing Recover (copied w)
                         >>= (`shouldSatisfy` isRight)
-                    hostedWaits <$> hostedNow kels `shouldReturn` Map.empty
+                    hostedWaits <$> hostedWhole kels `shouldReturn` Map.empty
                 withStore path $ \kels ->
-                    hostedWaits <$> hostedNow kels `shouldReturn` Map.empty
+                    hostedWaits <$> hostedWhole kels `shouldReturn` Map.empty
 
     describe "over HTTP" $ do
         it "says diverges for a true copy that parts from the one waiting" $
@@ -996,5 +998,5 @@ withStore :: FilePath -> (MemberKels () -> IO a) -> IO a
 withStore path act = do
     kels <- openTestKels noApp (pure testTime) path
     r <- act kels
-    closeMemberKels kels
+    closeTestKels kels
     pure r

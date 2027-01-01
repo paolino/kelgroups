@@ -126,6 +126,7 @@ module KelGroups.Group
     , chainCheckpoint
     , chainCount
     , fromCheckpoint
+    , restingChain
     , Vouching (..)
     , vouching
     , cutAt
@@ -142,6 +143,7 @@ module KelGroups.Group
     , admit
     , asksForRules
     , retried
+    , retriedAs
     , movedAway
     , whereItWent
     , chainFrom
@@ -1443,6 +1445,29 @@ fromCheckpoint :: Checkpoint -> Chain
 fromCheckpoint c =
     Chain (Left c) Seq.empty (pointState c) (Just (pointMadeFor c))
 
+{- | A group as its last action left it, and nothing of how it came there: with
+this group identifier, last action, number of actions, and everybody who ever
+took part. It takes the next action as the whole chain does (Lean
+@same_as_with_the_history@). It is for who has the history elsewhere: no
+'Checkpoint' can be made of it, and no change of key is found in it.
+-}
+restingChain
+    :: Text -> Text -> Int -> Group -> Maybe [Holder] -> [Standing] -> Chain
+restingChain pointGroup pointHead pointCount g holders pointPeople =
+    Chain (Left resting) Seq.empty g holders
+  where
+    resting =
+        Checkpoint
+            { pointGroup
+            , pointHead
+            , pointCount
+            , pointState = g
+            , pointMadeFor = fromMaybe [] holders
+            , pointPeople
+            , pointKey = KeyThen T.empty T.empty T.empty []
+            , pointInside = T.empty
+            }
+
 -- | The identifier of the group.
 chainId :: Chain -> Text
 chainId (Chain begun _ _ _) = either pointGroup gid begun
@@ -2010,10 +2035,18 @@ retried Hosted{hostedKels} se = do
         find
             ((== eventSequenceNumber (event se)) . eventSequenceNumber . event)
             $ kelEvents kel
-    guard $
-        serializeEvent (event stored) == serializeEvent (event se)
-            && signatures stored == signatures se
-    pure (answer a)
+    retriedAs stored a
+
+-- | The same, given what is stored with its number in its signer's history.
+retriedAs :: SignedEvent -> Action -> Maybe Admission
+retriedAs stored a =
+    answer a
+        <$ guard
+            ( serializeEvent (event stored) == serializeEvent (event se)
+                && signatures stored == signatures se
+            )
+  where
+    se = signed a
 
 {- | The chain of a line of actions, oldest first, genesis included,
 each meeting the group conditions of admission at its position, the

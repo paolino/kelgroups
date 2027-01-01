@@ -41,6 +41,12 @@ module KelGroups.Checkpoint
     , checkpointPrint
     , canonicalJson
 
+      -- * Its parts
+    , encodeGroup
+    , parseGroup
+    , encodePerson
+    , parsePerson
+
       -- * Going on from one
     , standings
     , withNews
@@ -223,41 +229,13 @@ encodeCheckpoint
             , "group" .= pointGroup
             , "head" .= pointHead
             , "count" .= pointCount
-            , "state" .= state pointState
+            , "state" .= encodeGroup pointState
             , "madeFor" .= pointMadeFor
             , "people" .= map encodePerson pointPeople
             , "key" .= key pointKey
             , "inside" .= pointInside
             ]
       where
-        state g =
-            object
-                [ "members" .= members (groupRoster g)
-                , "admins" .= admins (groupRoster g)
-                , "seen" .= Map.toAscList (seen g)
-                , "here" .= Set.toAscList (here g)
-                , "settings" .= encodeConfig (config g)
-                , "proposals" .= map proposal (proposals g)
-                , "time" .= lastTime g
-                , "server" .= serverKeyText (acceptedKey g)
-                , "place" .= fmap addressText (place g)
-                , "coming" .= map comes (coming g)
-                ]
-        proposal Proposal{proposalId, proposer, mutation, approvals, due} =
-            object
-                [ "id" .= proposalId
-                , "proposer" .= proposer
-                , "mutation" .= encodeMutation mutation
-                , "approvals" .= approvals
-                , "due" .= due
-                ]
-        comes Coming{comer, comeTo, comeKey} =
-            object
-                [ "admin" .= comer
-                , "to" .= addressText comeTo
-                , "key" .= serverKeyText comeKey
-                ]
-
         key KeyThen{keyThenAt, keyThenPrev, keyThenPrint, keyThenCopies} =
             object
                 [ "at" .= keyThenAt
@@ -268,6 +246,37 @@ encodeCheckpoint
                        | KeyCopy{copyMember, copyWith, copyLocked} <- keyThenCopies
                        ]
                 ]
+
+-- | A group as of one action.
+encodeGroup :: Group -> Value
+encodeGroup g =
+    object
+        [ "members" .= members (groupRoster g)
+        , "admins" .= admins (groupRoster g)
+        , "seen" .= Map.toAscList (seen g)
+        , "here" .= Set.toAscList (here g)
+        , "settings" .= encodeConfig (config g)
+        , "proposals" .= map proposal (proposals g)
+        , "time" .= lastTime g
+        , "server" .= serverKeyText (acceptedKey g)
+        , "place" .= fmap addressText (place g)
+        , "coming" .= map comes (coming g)
+        ]
+  where
+    proposal Proposal{proposalId, proposer, mutation, approvals, due} =
+        object
+            [ "id" .= proposalId
+            , "proposer" .= proposer
+            , "mutation" .= encodeMutation mutation
+            , "approvals" .= approvals
+            , "due" .= due
+            ]
+    comes Coming{comer, comeTo, comeKey} =
+        object
+            [ "admin" .= comer
+            , "to" .= addressText comeTo
+            , "key" .= serverKeyText comeKey
+            ]
 
 {- | Refused when it is not written as 'encodeCheckpoint' does, or says what no
 group comes to. That it is the checkpoint of a history is only for its signers

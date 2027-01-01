@@ -8,29 +8,34 @@ License     : Apache-2.0
 
 The hosted member KELs, one row per event in the
 @member_kel_events@ table of the server database file, which this
-store opens and closes itself; it creates only that table and
-neither reads nor drops any other table the file holds, but
-@group_since@, @group_waits@, @waiting_since@, @removed_history@,
-@server_key@, @last_answer@ and @group_checkpoint@: prefix, sequence
+store opens and closes itself: prefix, sequence
 number, canonical event bytes, indexed signatures and digest,
 unique on (prefix, sequence number). Group actions are interaction
-rows of those KELs; the group chains, their groups and the state of
-the application are derived from them in memory and never stored
-apart.
+rows of those KELs. What the groups have come to is kept beside them
+("KelGroups.Kel.Disk") and follows from them. It reads no other table the file
+holds, but @group_since@, @group_waits@, @waiting_since@, @removed_history@,
+@server_key@, @last_answer@ and @group_checkpoint@.
 
-Stored KELs are not trusted: opening re-checks every stored KEL
-with the KERI rule of "KelGroups.Kel", rebuilds every chain with
-"KelGroups.Group", replays the application over it and refuses to
-open on a violation. A database holding group actions from before
+The store works from the disk. To take an action or to answer a read it reads
+what the group has come to, never its history; the groups used last stay in
+memory, no more than 'inMemory' of them. So the memory it needs grows neither
+with the age of the groups nor with how many they are.
+
+Opening goes on from what is kept, when that is of the histories that are
+there and this program kept it. Otherwise, and when opened 'Checking', every stored KEL
+is checked again with the KERI rule of "KelGroups.Kel", every chain is rebuilt
+with "KelGroups.Group", a group at a time, the application is replayed over it,
+and opening is refused on a violation. A database holding group actions from before
 actions carried a time is refused: there is no migration. A group that came from
 another server also has a row in @group_since@: the address its admins
 had last moved it to by then. A group this server does not serve yet has
 a row in @group_waits@: the address it waits for the admins at. The latest
 checkpoint its admins have signed for is in @group_checkpoint@, beside the
 history, which stays whole. Member
-events and group actions are decided against the in-memory state
+events and group actions are decided against the state as committed
 and persisted under one lock: a refusal writes nothing, an
-acceptance is one SQLite transaction and the state in
+acceptance is one SQLite transaction, with the event and what it leads to, and
+the state in
 memory is replaced only after it succeeds, in one step no
 asynchronous exception can split.
 
@@ -50,12 +55,13 @@ module KelGroups.Kel.Store
     ( MemberKels
     , openMemberKels
     , openMemberKelsWith
+    , Opening (..)
     , Waiting (..)
     , publicWaiting
+    , inMemory
     , closeMemberKels
     , withRules
     , submitMemberEvent
-    , lookupMemberKel
     , admitAction
     , deliverAction
     , startFrom
@@ -64,37 +70,53 @@ module KelGroups.Kel.Store
     , heldOut
     , StoreRefusal (..)
     , ownKey
-    , hostedNow
+
+      -- * What a group has come to
+    , groupNow
+    , personNow
     , sayNow
-    , lookupChain
     , lookupGroup
     , lookupIndexed
     , lookupApplication
+
+      -- * Histories, read from the disk
+    , Range (..)
+    , newsAfter
+    , pieceNow
+    , keysNow
+    , eachOf
+    , lookupMemberKel
+    , lookupChain
+    , hostedWhole
+    , keptWrongly
     ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM
-    ( TVar
+    ( STM
+    , TVar
     , atomically
     , modifyTVar'
     , newTVarIO
-    , readTVarIO
+    , readTVar
     , writeTVar
     )
-import Control.Exception (bracketOnError, uninterruptibleMask_)
+import Control.Exception
+    ( bracketOnError
+    , uninterruptibleMask_
+    )
 import Control.Monad (forM, forM_, guard, unless, when)
-import Data.Aeson (eitherDecodeStrict)
-import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Aeson (FromJSON, ToJSON, eitherDecodeStrict, toJSON)
+import Data.Aeson.Types (parseEither, parseJSON)
 import Data.Bifunctor (first)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Either (partitionEithers)
 import Data.Foldable (for_)
-import Data.Function (on)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (groupBy, sortOn)
+import Data.List (minimumBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Ord (comparing)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -110,7 +132,7 @@ import Database.SQLite.Simple
     , query_
     , withImmediateTransaction
     )
-import KelGroups.Address (Address, address, addressText)
+import KelGroups.Address (Address, addressText)
 import KelGroups.App (AppRefusal, AppRules (..))
 import KelGroups.Checkpoint
     ( Checkpoint (..)
@@ -145,7 +167,7 @@ import KelGroups.Group
     , admit
     , advance
     , asksForRules
-    , chainActions
+    , chainCount
     , chainGroup
     , chainPeople
     , decodeAction
@@ -153,26 +175,44 @@ import KelGroups.Group
     , groupIndex
     , head
     , movedAway
-    , rebuildChains
-    , retried
+    , retriedAs
     )
 import KelGroups.Kel
     ( KelRefusal (..)
     , MemberKel
     , host
-    , kelEvents
     , kelHome
     , kelPrefix
-    , newerKindReason
-    , replayKel
     , rotate
     )
 import KelGroups.Kel qualified as Kel
-import KelGroups.Kel.Codec
-    ( decodeEvent
-    , decodeSignatures
-    , encodeSignatures
+import KelGroups.Kel.Disk
+    ( Here (..)
+    , Range (..)
+    , Written (..)
+    , actionAt
+    , agrees
+    , createTables
+    , differs
+    , forgetMember
+    , homeOf
+    , homes
+    , insertEvent
+    , keyChanges
+    , newsAfter
+    , pieceAfter
+    , readEvent
+    , readHere
+    , readMember
+    , readRange
+    , readWhole
+    , rebuild
+    , resting
+    , writeAction
+    , writeMember
+    , writeWhole
     )
+import KelGroups.Pieces (KeyTold)
 import KelGroups.Replay (applyStep, replayChain)
 import KelGroups.Said (Answer (..), Said, say)
 import KelGroups.ServerKey
@@ -186,7 +226,6 @@ import KelGroups.ServerKey
 import Keri.Crypto.SAID (verifySaid)
 import Keri.Event
     ( Event (..)
-    , eventDigest
     , eventPrefix
     , eventSequenceNumber
     , eventType
@@ -196,8 +235,8 @@ import Keri.Kel (SignedEvent (..))
 import Numeric.Natural (Natural)
 import Prelude hiding (head)
 
-{- | The hosted member KELs, the group chains derived from them and the
-application state of each group.
+{- | The hosted member KELs, the groups they make and the application state of
+each group.
 -}
 data MemberKels s = MemberKels
     { mksConn :: Connection
@@ -216,24 +255,44 @@ data MemberKels s = MemberKels
     it never has an earlier time, whatever the clock does. Used under the
     lock
     -}
-    , mksState :: TVar (Hosted, Map Text s)
-    -- ^ KELs, chains and application states, as committed
-    , mksPoints :: TVar (Map Text Checkpoint)
-    -- ^ The latest checkpoint held out of each group, as committed
+    , mksWritten :: Written s
+    -- ^ How the state of the application is kept
+    , mksHere :: TVar (Int, Map Text (Int, Here s))
+    {- ^ The groups used last, as committed, each with when it was used, in
+    uses. Written under the lock
+    -}
     }
 
--- | A stored event row: prefix, sn, event bytes, signatures, digest.
-type Row = (Text, Int, Text, Text, Text)
+-- | How many groups stay in memory.
+inMemory :: Int
+inMemory = 32
 
-{- | Open the database file, create the member KEL table if absent,
-load every stored KEL, re-checking each with the KERI rule, rebuild
+{- | What opening does with what is kept beside the histories, by a program that
+calls itself so. Another one may read the same histories otherwise, so what it
+kept is made again: the name must change with every build that could.
+-}
+data Opening
+    = -- | Go on from what this program kept, if it is of these histories
+      GoingOn Text
+    | -- | Check every history from its first event, and make it again
+      Checking Text
+    deriving stock (Show, Eq)
+
+{- | Open the database file, create its tables if absent, and go on from what
+the groups had come to; where that is not kept, or 'Checking', re-check each
+stored KEL with the KERI rule, rebuild
 every group chain with the admission conditions and replay the
-application over it. Fails, with the file closed, if any stored KEL
+application over it. Fails, with the file closed and as it was, if any stored KEL
 breaks the rule, any chain is not one line of admissible actions from
 its genesis, or the application refuses one of them.
 -}
 openMemberKels
-    :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
+    :: (ToJSON s, FromJSON s)
+    => Opening
+    -> AppRules s
+    -> IO Integer
+    -> FilePath
+    -> IO (MemberKels s)
 openMemberKels = openMemberKelsWith newSigner publicWaiting
 
 -- | What is kept of identities that are in no group.
@@ -268,13 +327,15 @@ publicWaiting =
 the file holds none.
 -}
 openMemberKelsWith
-    :: IO ServerSigner
+    :: (ToJSON s, FromJSON s)
+    => IO ServerSigner
     -> Waiting
+    -> Opening
     -> AppRules s
     -> IO Integer
     -> FilePath
     -> IO (MemberKels s)
-openMemberKelsWith firstKey waiting rules clock path =
+openMemberKelsWith firstKey waiting opening rules clock path =
     bracketOnError (open path) close $ \conn -> do
         -- Somebody may be reading the file while it is served, as who
         -- copies it: a write waits for them instead of failing
@@ -332,65 +393,36 @@ openMemberKelsWith firstKey waiting rules clock path =
             \( group_id TEXT PRIMARY KEY \
             \, checkpoint TEXT NOT NULL \
             \)"
+        createTables conn
         signer <- keptSigner conn firstKey
-        shown <-
-            query_ conn "SELECT group_id, checkpoint FROM group_checkpoint"
-        came <-
-            query_ conn "SELECT group_id, address FROM group_since"
-        expected <-
-            query_ conn "SELECT group_id, address FROM group_waits"
-        departed <-
-            Set.fromList . map fromOnly
-                <$> query_
-                    conn
-                    "SELECT group_id FROM group_waits WHERE had_left = 1"
-        rows <-
+        let codec = Written{written = toJSON, unwritten = parseEither parseJSON}
+            refuses = fail . ("member KEL store refuses to open: " <>)
+        (program, right) <- case opening of
+            GoingOn p -> (p,) <$> agrees conn p
+            Checking p -> pure (p, False)
+        unless right $
+            withImmediateTransaction conn $
+                rebuild conn program rules codec >>= either refuses pure
+        astray <-
             query_
                 conn
-                "SELECT prefix, sn, event_bytes, signatures, digest \
-                \FROM member_kel_events ORDER BY prefix, sn"
-        (state, points) <-
-            either
-                (fail . ("member KEL store refuses to open: " <>))
-                pure
-                $ do
-                    kels <- loadKels rows
-                    chains <- rebuildChains kels
-                    since <- Map.fromList <$> traverse (cameFrom chains) came
-                    waited <-
-                        Map.fromList <$> traverse (cameFrom chains) expected
-                    apps <- traverse (application rules) chains
-                    -- one that is not of this history any more is no loss: the
-                    -- history is here, and the admins can make another
-                    let points = Map.fromList (mapMaybe (checkpointRow kels chains) shown)
-                    pure
-                        (
-                            ( Hosted
-                                { hostedKels = kels
-                                , hostedChains = chains
-                                , hostedSince = since
-                                , hostedWaits = waited
-                                , hostedLeft = departed
-                                }
-                            , apps
-                            )
-                        , points
-                        )
-        known <-
-            Set.fromList . map fromOnly
-                <$> query_ conn "SELECT prefix FROM waiting_since"
-        let hosted = fst state
-            unknown =
-                Map.withoutKeys
-                    (Map.filter (waits hosted) (hostedKels hosted))
-                    known
-        unless (Map.null unknown) $ do
+                "SELECT group_id FROM group_since WHERE group_id NOT IN \
+                \(SELECT group_id FROM group_now) UNION ALL \
+                \SELECT group_id FROM group_waits WHERE group_id NOT IN \
+                \(SELECT group_id FROM group_now)"
+        forM_ astray $ \(Only g) ->
+            refuses (T.unpack g <> ": came from another server and is not here")
+        unknown <-
+            query_
+                conn
+                "SELECT prefix FROM identity_now WHERE joined IS NULL \
+                \AND prefix NOT IN (SELECT prefix FROM waiting_since)"
+        unless (null unknown) $ do
             now <- clock
             withImmediateTransaction conn $
-                forM_ (Map.keys unknown) (arrived conn now)
+                forM_ unknown (arrived conn now . fromOnly)
         lock <- newMVar ()
-        var <- newTVarIO state
-        out <- newTVarIO points
+        here <- newTVarIO (0, Map.empty)
         answered <- query_ conn "SELECT time FROM last_answer"
         said <- newIORef (maybe 0 fromOnly (listToMaybe answered))
         pure
@@ -403,8 +435,8 @@ openMemberKelsWith firstKey waiting rules clock path =
                 , mksClock = clock
                 , mksSigner = signer
                 , mksSaidAt = said
-                , mksState = var
-                , mksPoints = out
+                , mksWritten = codec
+                , mksHere = here
                 }
 
 {- | The same, for an application that has these versions of its rules and no
@@ -433,36 +465,73 @@ keptSigner conn firstKey = do
                 (Only (signerSeed signer))
             pure signer
 
--- | A row of @group_since@; its group must be here.
-cameFrom
-    :: Map Text Chain -> (Text, Text) -> Either String (Text, Address)
-cameFrom chains (g, a) = do
-    unless (Map.member g chains) $
-        Left (T.unpack g <> ": came from another server and is not here")
-    (g,) <$> first ((T.unpack g <>) . (": " <>) . T.unpack) (address a)
+-- --------------------------------------------------------
+-- What is in memory
+-- --------------------------------------------------------
 
--- | A row of @group_checkpoint@, if it can be held out.
-checkpointRow
-    :: Map Text MemberKel
-    -> Map Text Chain
-    -> (Text, Text)
-    -> Maybe (Text, Checkpoint)
-checkpointRow kels chains (g, bytes) = do
-    c <-
-        rightToMaybe
-            (eitherDecodeStrict (TE.encodeUtf8 bytes) >>= decodeCheckpoint)
-    chain <- Map.lookup g chains
-    rightToMaybe (fits kels chain c)
-    pure (g, c)
-  where
-    rightToMaybe = either (const Nothing) Just
+{- | A group as committed, from memory or else from the disk. Called under the
+lock. Of an identifier that is no group here only those who are for it are
+found, and they do not stay in memory.
+-}
+hereOf :: MemberKels s -> Text -> IO (Here s)
+hereOf kels@MemberKels{mksConn, mksWritten} g =
+    inUse kels g >>= \case
+        Just here -> pure here
+        Nothing -> do
+            here <- readHere mksConn mksWritten g
+            atomically $ staying kels g here
+            pure here
 
-application :: AppRules s -> Chain -> Either String s
-application rules chain =
-    first refused $ snd <$> replayChain rules chain
-  where
-    refused (d, r) =
-        T.unpack d <> ": the application refuses it, " <> show r
+-- | The same, called without the lock.
+hereNow :: MemberKels s -> Text -> IO (Here s)
+hereNow kels@MemberKels{mksLock} g =
+    inUse kels g >>= \case
+        Just here -> pure here
+        Nothing -> withMVar mksLock $ \() -> hereOf kels g
+
+-- | A group that is in memory, which is used now.
+inUse :: MemberKels s -> Text -> IO (Maybe (Here s))
+inUse MemberKels{mksHere} g = atomically $ do
+    (uses, groups) <- readTVar mksHere
+    forM (Map.lookup g groups) $ \(_, here) -> do
+        writeTVar mksHere (uses + 1, Map.insert g (uses, here) groups)
+        pure here
+
+-- | Keep a group in memory as it is now, instead of the one not used longest.
+staying :: MemberKels s -> Text -> Here s -> STM ()
+staying MemberKels{mksHere} g here = modifyTVar' mksHere $ \(uses, groups) ->
+    let others = Map.delete g groups
+        fewer
+            | Map.size others < inMemory = others
+            | otherwise =
+                Map.delete
+                    (fst (minimumBy (comparing (fst . snd)) (Map.toList others)))
+                    others
+    in  ( uses + 1
+        , if isNothing (hereApp here)
+            then others
+            else Map.insert g (uses, here) fewer
+        )
+
+-- | Read these groups from the disk when they are needed again.
+leaving :: MemberKels s -> [Text] -> STM ()
+leaving MemberKels{mksHere} gs =
+    modifyTVar' mksHere $
+        fmap (`Map.withoutKeys` Set.fromList gs)
+
+-- | One and the other, of different groups.
+joined :: Hosted -> Hosted -> Hosted
+joined a b =
+    Hosted
+        { hostedKels = Map.union (hostedKels a) (hostedKels b)
+        , hostedChains = Map.union (hostedChains a) (hostedChains b)
+        , hostedSince = Map.union (hostedSince a) (hostedSince b)
+        , hostedWaits = Map.union (hostedWaits a) (hostedWaits b)
+        , hostedLeft = Set.union (hostedLeft a) (hostedLeft b)
+        }
+
+nobody :: Hosted
+nobody = Hosted Map.empty Map.empty Map.empty Map.empty Set.empty
 
 -- | Close the database file.
 closeMemberKels :: MemberKels s -> IO ()
@@ -480,71 +549,84 @@ submitMemberEvent
     :: MemberKels s
     -> SignedEvent
     -> IO (Either KelRefusal MemberKel)
-submitMemberEvent kels@MemberKels{mksConn, mksLock, mksState, mksClock, mksWaiting} se =
+submitMemberEvent kels@MemberKels{mksConn, mksLock, mksClock, mksWaiting} se =
     withMVar mksLock $ \() -> do
-        (before, apps) <- readTVarIO mksState
         now <- mksClock
-        old <-
-            Set.fromList . map fromOnly
+        old :: [Text] <-
+            map fromOnly
                 <$> query
                     mksConn
                     "SELECT prefix FROM waiting_since WHERE time < ?"
                     (Only (now - waitingSeconds mksWaiting))
-        let gone =
-                Map.keysSet
-                    (Map.filter (waits before) (hostedKels before `Map.restrictKeys` old))
-            hosted = before{hostedKels = hostedKels before `Map.withoutKeys` gone}
-            -- Store it, forgetting who is too old and who gives way
-            accept kel gives more = do
-                let others =
-                        hostedKels hosted `Map.withoutKeys` Set.fromList gives
-                    state =
-                        hosted{hostedKels = Map.insert (kelPrefix kel) kel others}
-                    also conn = do
-                        forM_ (Set.toList gone <> gives) $ forget conn
+        gone <- do
+            never <- forM old $ \x ->
+                query
+                    mksConn
+                    "SELECT prefix, home FROM identity_now \
+                    \WHERE prefix = ? AND joined IS NULL"
+                    (Only x)
+            pure (Map.fromList (concat never))
+        home <-
+            if Map.member (eventPrefix (event se)) gone
+                then pure Nothing
+                else homeOf mksConn (eventPrefix (event se))
+        hosted <- maybe (pure nobody) (fmap hereHosted . hereOf kels) home
+        -- Store it, forgetting who is too old and who gives way
+        let accept kel gives more = do
+                uninterruptibleMask_ $ do
+                    withImmediateTransaction mksConn $ do
+                        forM_ (Map.keys gone <> map fst gives) $ forget mksConn
                         forM_ old $
-                            execute conn "DELETE FROM waiting_since WHERE prefix = ?" . Only
+                            execute mksConn "DELETE FROM waiting_since WHERE prefix = ?" . Only
                         when (isInception (event se)) $
-                            arrived conn now (kelPrefix kel)
-                        more conn
-                commitWith also kels se (state, apps)
+                            arrived mksConn now (kelPrefix kel)
+                        () <- more
+                        insertEvent mksConn se
+                        writeMember mksConn kel
+                    atomically . leaving kels $
+                        kelHome kel : Map.elems gone <> map snd gives
                 pure (Right kel)
-            plainly kel gives = accept kel gives (const (pure ()))
         case decide hosted se of
             Left r -> pure (Left r)
-            Right kel -> case groupOfPerson hosted kel of
-                Nothing -> do
-                    order <-
-                        map fromOnly
-                            <$> query_
+            Right kel -> do
+                group <-
+                    if isJust home
+                        then pure (groupOfPerson hosted kel)
+                        else pure Nothing
+                case group of
+                    Nothing -> do
+                        room <-
+                            roomFor
+                                mksWaiting
                                 mksConn
-                                "SELECT prefix FROM waiting_since ORDER BY time, rowid"
-                    let longest = mapMaybe (`Map.lookup` hostedKels hosted) order
-                        newcomer = isInception (event se)
-                    case roomFor mksWaiting hosted longest newcomer kel of
-                        Just gives -> plainly kel gives
-                        Nothing -> pure (Left TooManyWaiting)
-                Just group
-                    | kelPrefix kel `elem` membersNow hosted now (kelHome kel) group ->
-                        plainly kel []
-                    | otherwise -> do
-                        kept <-
-                            query
-                                mksConn
-                                "SELECT events FROM removed_history WHERE prefix = ?"
-                                (Only (kelPrefix kel))
-                        -- The first rotation after the removal says how long
-                        -- the history was then
-                        let held = length (kelEvents kel)
-                            atRemoval = maybe (held - 1) fromOnly (listToMaybe kept)
-                        if held - atRemoval > waitingAfterRemoval mksWaiting
-                            then pure (Left TooManyAfterRemoval)
-                            else accept kel [] $ \conn ->
-                                execute
-                                    conn
-                                    "INSERT OR IGNORE INTO removed_history \
-                                    \(prefix, events) VALUES (?, ?)"
-                                    (kelPrefix kel, atRemoval)
+                                (Map.keysSet gone)
+                                (isInception (event se))
+                                kel
+                        case room of
+                            Just gives -> accept kel gives (pure ())
+                            Nothing -> pure (Left TooManyWaiting)
+                    Just g
+                        | kelPrefix kel `elem` membersNow hosted now (kelHome kel) g ->
+                            accept kel [] (pure ())
+                        | otherwise -> do
+                            kept <-
+                                query
+                                    mksConn
+                                    "SELECT events FROM removed_history WHERE prefix = ?"
+                                    (Only (kelPrefix kel))
+                            -- The first rotation after the removal says how long
+                            -- the history was then
+                            let held = Kel.lastSn kel + 1
+                                atRemoval = maybe (held - 1) fromOnly (listToMaybe kept)
+                            if held - atRemoval > waitingAfterRemoval mksWaiting
+                                then pure (Left TooManyAfterRemoval)
+                                else
+                                    accept kel [] $
+                                        execute
+                                            mksConn
+                                            "INSERT OR IGNORE INTO removed_history \
+                                            \(prefix, events) VALUES (?, ?)"
+                                            (kelPrefix kel, atRemoval)
   where
     -- while a group is waited for its time does not run
     membersNow hosted now home group =
@@ -582,17 +664,8 @@ forget conn pfx = do
         "DELETE FROM member_kel_events WHERE prefix = ?"
         (Only pfx)
     execute conn "DELETE FROM waiting_since WHERE prefix = ?" (Only pfx)
+    forgetMember conn pfx
     counted conn pfx
-
--- | Whether an identity never was in its group, if there is one here.
-waits :: Hosted -> MemberKel -> Bool
-waits Hosted{hostedChains} = \kel ->
-    maybe
-        True
-        (Set.notMember (kelPrefix kel))
-        (Map.lookup (kelHome kel) people)
-  where
-    people = Map.map chainPeople hostedChains
 
 isInception :: Event -> Bool
 isInception = \case
@@ -600,49 +673,58 @@ isInception = \case
     _ -> False
 
 {- | Who gives way so that there is room for one event more of this
-identity, which never was in a group; 'Nothing' if there is none. A
+identity, which never was in a group, each with the group they are for;
+'Nothing' if there is none. A
 newcomer takes the place of those who have waited longest in the same
 room; who is there already takes nobody's.
 -}
 roomFor
     :: Waiting
-    -> Hosted
-    -> [MemberKel]
-    -- ^ Those who wait, the longest first
+    -> Connection
+    -> Set Text
+    -- ^ Those who are forgotten anyhow
     -> Bool
     -- ^ Whether this identity is new here
     -> MemberKel
-    -> Maybe [Text]
-roomFor Waiting{waitingForGroup, waitingElsewhere} hosted longest newcomer kel
-    | over <= 0 = Just []
-    | newcomer = givingWay over (filter inRoom longest)
-    | otherwise = Nothing
-  where
-    chains = hostedChains hosted
-    (limit, inRoom) = case Map.lookup (kelHome kel) chains of
-        Just chain ->
-            let people = chainPeople chain
-            in  ( waitingForGroup
-                , \k ->
-                    kelHome k == kelHome kel && Set.notMember (kelPrefix k) people
+    -> IO (Maybe [(Text, Text)])
+roomFor Waiting{waitingForGroup, waitingElsewhere} conn gone newcomer kel = do
+    there <-
+        query
+            conn
+            "SELECT 1 FROM group_now WHERE group_id = ?"
+            (Only (kelHome kel))
+    let (limit, room) = case there :: [Only Int] of
+            _ : _ ->
+                ( waitingForGroup
+                , query conn (everyone <> "i.home = ?" <> order) (Only (kelHome kel))
                 )
-        Nothing ->
-            (waitingElsewhere, \k -> Map.notMember (kelHome k) chains)
-    over =
-        1
-            - limit
-            + sum
-                [ length (kelEvents k)
-                | k <- Map.elems (hostedKels hosted)
-                , inRoom k
-                ]
+            [] ->
+                ( waitingElsewhere
+                , query_
+                    conn
+                    (everyone <> "i.home NOT IN (SELECT group_id FROM group_now)" <> order)
+                )
+    inRoom <-
+        filter (\(x, _, _, _ :: Maybe Integer) -> Set.notMember x gone)
+            <$> room
+    let over = 1 - limit + sum [n | (_, _, n, _) <- inRoom]
+        longest = [(x, home, n) | (x, home, n, Just _) <- inRoom]
+    pure $ case () of
+        _
+            | over <= 0 -> Just []
+            | newcomer -> givingWay over longest
+            | otherwise -> Nothing
+  where
+    everyone =
+        "SELECT i.prefix, i.home, i.events, w.time FROM identity_now AS i \
+        \LEFT JOIN waiting_since AS w ON w.prefix = i.prefix \
+        \WHERE i.joined IS NULL AND "
+    order = " ORDER BY w.time, w.rowid"
     givingWay need waiting
         | need <= (0 :: Int) = Just []
         | otherwise = case waiting of
             [] -> Nothing
-            k : more ->
-                (kelPrefix k :)
-                    <$> givingWay (need - length (kelEvents k)) more
+            (x, home, n) : more -> ((x, home) :) <$> givingWay (need - n) more
 
 {- | Admit a group action at the current time: appended to its signer's
 KEL and to its group's chain, or refused with nothing stored. The
@@ -667,11 +749,31 @@ deliverAction
     -> SignedEvent
     -> IO (Either GroupRefusal Admission, Maybe Said)
 deliverAction
-    kels@MemberKels{mksLock, mksRules, mksHas, mksClock, mksState}
+    kels@MemberKels{mksConn, mksLock, mksRules, mksHas, mksClock, mksWritten}
     se =
         withMVar mksLock $ \() -> do
-            (hosted, apps) <- readTVarIO mksState
-            case retried hosted se of
+            home <- homeOf mksConn (eventPrefix (event se))
+            own <- traverse (hereOf kels) home
+            -- The rule also looks at the group it names, which a wrong action
+            -- has other than its signer's, and at who is added, who may have
+            -- been made for another
+            others <- case action of
+                Nothing -> pure []
+                Just a -> do
+                    added <- case payload a of
+                        Add x -> homeOf mksConn x
+                        _ -> pure Nothing
+                    traverse (hereOf kels) . Set.toList . Set.fromList $
+                        filter ((/= home) . Just) (gid a : maybe [] pure added)
+            let hosted = foldr (joined . hereHosted) nobody (maybe id (:) own others)
+                app = own >>= hereApp
+            again <- case action of
+                Just a | isJust home -> do
+                    stored <-
+                        readEvent mksConn (signer a) (eventSequenceNumber (event se))
+                    pure (stored >>= (`retriedAs` a))
+                _ -> pure Nothing
+            case again of
                 Just answered ->
                     (Right answered,)
                         <$> if inGroup hosted answered
@@ -682,21 +784,35 @@ deliverAction
                 Nothing -> do
                     -- the time it is judged at is the time of the answer
                     now <- mksClock
-                    case judged hosted apps now of
+                    case (,)
+                        <$> judged hosted app now
+                        <*> maybe (Left NoSuchGroup) Right action of
                         Left r -> (Left r,) <$> sayRefused kels now hosted se
-                        Right (state, answered) -> do
+                        Right ((after, app', answered), a) -> do
                             let g = admittedGroup answered
                                 arrives =
                                     Map.member g (hostedWaits hosted)
-                                        && Map.notMember g (hostedWaits (fst state))
-                                noted conn = do
-                                    addedAgain conn
-                                    when arrives $ stopsWaiting conn g
-                            commitWith noted kels se state
-                            said <-
-                                sayLast kels now (fst state) (admittedGroup answered)
+                                        && Map.notMember g (hostedWaits after)
+                            rested <- either fail pure (resting g a after)
+                            uninterruptibleMask_ $ do
+                                withImmediateTransaction mksConn $ do
+                                    addedAgain a
+                                    when arrives $ stopsWaiting mksConn g
+                                    insertEvent mksConn se
+                                    writeAction mksConn mksWritten g a after app'
+                                atomically $
+                                    staying
+                                        kels
+                                        g
+                                        Here
+                                            { hereHosted = rested
+                                            , hereApp = Just app'
+                                            , herePoint = own >>= herePoint
+                                            }
+                            said <- sayLast kels now after g
                             pure (Right answered, said)
       where
+        action = either (const Nothing) Just (decodeAction se)
         -- Who has left learns nothing of the group by sending an old action
         inGroup hosted answered =
             maybe
@@ -708,12 +824,10 @@ deliverAction
                 )
                 (Map.lookup (admittedGroup answered) (hostedChains hosted))
         -- Who is added again adds to their history as any member does
-        addedAgain conn =
-            forM_ (decodeAction se) $ \a ->
-                case payload a of
-                    Add x -> counted conn x
-                    _ -> pure ()
-        judged hosted apps now = do
+        addedAgain a = case payload a of
+            Add x -> counted mksConn x
+            _ -> pure ()
+        judged hosted app now = do
             Admitted
                 { admittedState
                 , admission
@@ -725,16 +839,14 @@ deliverAction
                 standing = maybe emptyGroup chainGroup (Map.lookup g (hostedChains hosted))
             for_ (asksForRules standing (moved admittedMove)) $ \asked ->
                 unless (mksHas asked) $ Left (RulesNotHere asked)
-            let before =
-                    Map.findWithDefault (appStart mksRules) g apps
             after <-
                 first ApplicationRefused $
                     applyStep
                         mksRules
                         admittedMove
                         admittedStep
-                        before
-            pure ((admittedState, Map.insert g after apps), admission)
+                        (fromMaybe (appStart mksRules) app)
+            pure (admittedState, after, admission)
 
 {- | Start a group from a copy at the current time, on the server reached
 at the given address: all of it is stored, or nothing.
@@ -767,9 +879,9 @@ startWith
     -> Maybe (Copy -> IO ())
     -> Copy
     -> IO (Either StoreRefusal Group)
-startWith kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState, mksPoints} here how keep copy =
+startWith kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksWritten} here how keep copy =
     withMVar mksLock $ \() -> do
-        (held, apps) <- readTVarIO mksState
+        held <- readWhole mksConn g >>= either fail pure
         now <- mksClock
         let (hosted, gone)
                 | isJust keep = putAway g held
@@ -810,9 +922,8 @@ startWith kels@MemberKels{mksConn, mksLock, mksRules, mksClock, mksState, mksPoi
                                     , addressText a
                                     , Set.member g (hostedLeft startedHosted)
                                     )
-                        atomically $ do
-                            writeTVar mksState (startedHosted, Map.insert g app apps)
-                            unless (null keep) $ modifyTVar' mksPoints (Map.delete g)
+                            writeWhole mksConn mksWritten g startedHosted (Just app)
+                        atomically $ leaving kels [g]
                     pure (Right (chainGroup startedChain))
   where
     g = copyGroup copy
@@ -830,32 +941,63 @@ one. Refused when it is not of the history here, or too few admins have signed
 for it. One that is not of a later action than the one held out changes nothing.
 -}
 holdOut :: MemberKels s -> Text -> Checkpoint -> IO (Either Unfit ())
-holdOut MemberKels{mksConn, mksLock, mksState, mksPoints} g c =
-    withMVar mksLock $ \() -> do
-        (Hosted{hostedKels, hostedChains}, _) <- readTVarIO mksState
-        points <- readTVarIO mksPoints
-        case (Map.lookup g hostedChains, Map.lookup g points) of
-            (Nothing, _) -> pure (Left NotOfThisHistory)
-            (Just chain, before) -> case fits hostedKels chain c of
-                Left why -> pure (Left why)
-                Right ()
-                    | any ((>= pointCount c) . pointCount) before -> pure (Right ())
-                    | otherwise -> do
-                        uninterruptibleMask_ $ do
-                            withImmediateTransaction mksConn $
-                                execute
-                                    mksConn
-                                    "INSERT OR REPLACE INTO group_checkpoint \
-                                    \(group_id, checkpoint) VALUES (?, ?)"
-                                    ( g
-                                    , TE.decodeUtf8 (canonicalJson (encodeCheckpoint c))
-                                    )
-                            atomically $ writeTVar mksPoints (Map.insert g c points)
-                        pure (Right ())
+holdOut kels@MemberKels{mksConn, mksLock} g c = do
+    held <- heldOut kels g
+    Here{hereHosted = now} <- hereNow kels g
+    case Map.lookup g (hostedChains now) of
+        Nothing -> pure (Left NotOfThisHistory)
+        Just _ | held == Just c -> pure (Right ())
+        Just _ -> do
+            -- The history only grows, so what is said of it holds also when it
+            -- was read before the lock. One that names another action than the
+            -- history has in that place needs no history to be refused
+            there <- withMVar mksLock (\() -> actionAt mksConn g (pointCount c))
+            if there /= Just (pointHead c)
+                then pure (Left NotOfThisHistory)
+                else do
+                    whole <-
+                        withMVar mksLock (\() -> readWhole mksConn g) >>= either fail pure
+                    case Map.lookup g (hostedChains whole) of
+                        Nothing -> pure (Left NotOfThisHistory)
+                        Just all' -> case fits (hostedKels whole) all' c of
+                            Left why -> pure (Left why)
+                            Right () -> withMVar mksLock $ \() -> Right <$> put
+  where
+    put = do
+        before <- hereOf kels g
+        unless (any ((>= pointCount c) . snd) (herePoint before)) $
+            uninterruptibleMask_ $ do
+                withImmediateTransaction mksConn $
+                    execute
+                        mksConn
+                        "INSERT OR REPLACE INTO group_checkpoint \
+                        \(group_id, checkpoint) VALUES (?, ?)"
+                        ( g
+                        , TE.decodeUtf8 (canonicalJson (encodeCheckpoint c))
+                        )
+                atomically $
+                    staying kels g before{herePoint = Just (pointHead c, pointCount c)}
 
 -- | The latest checkpoint held out of a group.
 heldOut :: MemberKels s -> Text -> IO (Maybe Checkpoint)
-heldOut MemberKels{mksPoints} g = Map.lookup g <$> readTVarIO mksPoints
+heldOut MemberKels{mksConn, mksLock} g = withMVar mksLock $ \() -> do
+    found <-
+        query
+            mksConn
+            "SELECT checkpoint FROM group_checkpoint WHERE group_id = ?"
+            (Only g)
+    pure $
+        listToMaybe
+            [ c
+            | Only bytes <- found
+            , Right c <-
+                [eitherDecodeStrict (TE.encodeUtf8 bytes) >>= decodeCheckpoint]
+            ]
+
+-- | Everybody who ever was in a group.
+peopleHere :: Hosted -> Chain -> [MemberKel]
+peopleHere Hosted{hostedKels} chain =
+    Map.elems (Map.restrictKeys hostedKels (chainPeople chain))
 
 -- | Forget the address a group was waited for at.
 stopsWaiting :: Connection -> Text -> IO ()
@@ -869,26 +1011,37 @@ data StoreRefusal
       AppRefusedCopy Text AppRefusal
     deriving stock (Show, Eq)
 
-{- | The hosted KELs and chains as committed now, one consistent state
-to decide and answer a read from.
+{- | A group and who is for it as committed now, one consistent state
+to decide and answer a read from. The histories are not in it: what it says of
+one is where it stands.
 -}
-hostedNow :: MemberKels s -> IO Hosted
-hostedNow MemberKels{mksState} = fst <$> readTVarIO mksState
+groupNow :: MemberKels s -> Text -> IO Hosted
+groupNow kels g = hereHosted <$> hereNow kels g
+
+{- | The group that an identity is for and who is for it, as 'groupNow' has
+them; nothing when the identity is not here.
+-}
+personNow :: MemberKels s -> Text -> IO Hosted
+personNow kels@MemberKels{mksConn, mksLock} pfx =
+    withMVar mksLock $ \() ->
+        homeOf mksConn pfx
+            >>= maybe (pure nobody) (fmap hereHosted . hereOf kels)
 
 -- | The key this server signs its answers with.
 ownKey :: MemberKels s -> ServerKey
 ownKey = signerKey . mksSigner
 
-{- | The state as committed now, and what the server says of a group in it,
+{- | A group as committed now ('groupNow'), the action of the checkpoint held
+out of it, and what the server says of it,
 signed: nothing for one that is not here. Under the lock, so that no answer
 has a time at which the group already had more.
 -}
-sayNow :: MemberKels s -> Text -> IO (Hosted, Maybe Said)
-sayNow kels@MemberKels{mksLock, mksClock, mksState} g =
+sayNow :: MemberKels s -> Text -> IO (Hosted, Maybe Text, Maybe Said)
+sayNow kels@MemberKels{mksLock, mksClock} g =
     withMVar mksLock $ \() -> do
-        hosted <- fst <$> readTVarIO mksState
+        Here{hereHosted, herePoint} <- hereOf kels g
         now <- mksClock
-        (hosted,) <$> sayLast kels now hosted g
+        (hereHosted,fst <$> herePoint,) <$> sayLast kels now hereHosted g
 
 -- | Lean @Server.tells@. Called under the lock.
 sayLast
@@ -896,7 +1049,7 @@ sayLast
 sayLast kels now Hosted{hostedChains} g =
     forM (Map.lookup g hostedChains) $ \chain ->
         saying kels now $
-            Last g (length (chainActions chain)) (head chain)
+            Last g (chainCount chain) (head chain)
 
 {- | That an action is refused. The last action of the group is told only to
 who is in it. Called under the lock.
@@ -937,16 +1090,6 @@ saying MemberKels{mksConn, mksSigner, mksSaidAt} now answer = do
         writeIORef mksSaidAt now
     pure (say mksSigner (answer (max now latest)))
 
--- | The hosted KEL of a prefix.
-lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)
-lookupMemberKel MemberKels{mksState} pfx =
-    Map.lookup pfx . hostedKels . fst <$> readTVarIO mksState
-
--- | The chain of a group id.
-lookupChain :: MemberKels s -> Text -> IO (Maybe Chain)
-lookupChain MemberKels{mksState} g =
-    Map.lookup g . hostedChains . fst <$> readTVarIO mksState
-
 {- | The index of a group id, its head and tips read from one
 committed state.
 -}
@@ -956,49 +1099,102 @@ lookupGroup kels g = fmap fst <$> lookupIndexed kels g
 -- | The index and the group of an id, from one committed state.
 lookupIndexed
     :: MemberKels s -> Text -> IO (Maybe (GroupIndex, Group))
-lookupIndexed MemberKels{mksState} g = do
-    (Hosted{hostedKels, hostedChains}, _) <- readTVarIO mksState
+lookupIndexed kels g = do
+    Hosted{hostedKels, hostedChains} <- groupNow kels g
     pure $ indexed hostedKels <$> Map.lookup g hostedChains
   where
-    indexed kels chain = (groupIndex kels chain, chainGroup chain)
+    indexed people chain = (groupIndex people chain, chainGroup chain)
 
 {- | The group and the application state of a group id, as they were
 after its last action, from one committed state.
 -}
 lookupApplication
     :: MemberKels s -> Text -> IO (Maybe (Group, s))
-lookupApplication MemberKels{mksState} g = do
-    (Hosted{hostedChains}, apps) <- readTVarIO mksState
-    let group = chainGroup <$> Map.lookup g hostedChains
-    pure $ (,) <$> group <*> Map.lookup g apps
+lookupApplication kels g = do
+    Here{hereHosted = Hosted{hostedChains}, hereApp} <- hereNow kels g
+    pure $ (,) . chainGroup <$> Map.lookup g hostedChains <*> hereApp
 
-{- | Store an accepted event, and whatever else goes with it, and
-publish the state it leads to. Called under the lock with a state
-decided from the published one.
+-- --------------------------------------------------------
+-- Histories, read from the disk
+-- --------------------------------------------------------
+
+{- | The next actions of a group, no more than this many, for who has of its
+histories the events up to these numbers: the last of them and where the
+events are. Nothing when no more than that are left. Of the group as it was
+when this state of it was read.
 -}
-commitWith
-    :: (Connection -> IO ())
-    -> MemberKels s
-    -> SignedEvent
-    -> (Hosted, Map Text s)
-    -> IO ()
-commitWith more MemberKels{mksConn, mksState} se state =
-    -- commit and publish are one step: no asynchronous
-    -- exception may leave the row on disk but not in memory
-    uninterruptibleMask_ $ do
-        withImmediateTransaction mksConn $ do
-            more mksConn
-            insertEvent mksConn se
-        atomically $ writeTVar mksState state
+pieceNow
+    :: MemberKels s
+    -> Hosted
+    -> Text
+    -> Map Text Integer
+    -> Int
+    -> IO (Maybe (Text, [Range]))
+pieceNow MemberKels{mksConn, mksLock} hosted g have most =
+    case Map.lookup g (hostedChains hosted) of
+        Nothing -> pure Nothing
+        Just chain -> withMVar mksLock $ \() ->
+            pieceAfter
+                mksConn
+                g
+                (chainCount chain)
+                (peopleHere hosted chain)
+                have
+                most
 
-insertEvent :: Connection -> SignedEvent -> IO ()
-insertEvent conn =
-    execute
-        conn
-        "INSERT INTO member_kel_events \
-        \(prefix, sn, event_bytes, signatures, digest) \
-        \VALUES (?, ?, ?, ?, ?)"
-        . toRow
+-- | Every change of key of that group, as it is told to this member.
+keysNow :: MemberKels s -> Hosted -> Text -> Text -> IO [KeyTold]
+keysNow MemberKels{mksConn, mksLock} hosted g who =
+    case Map.lookup g (hostedChains hosted) of
+        Nothing -> pure []
+        Just chain -> withMVar mksLock $ \() ->
+            keyChanges mksConn g (chainCount chain) who
+
+{- | Hand over these events in order, some at a time: the number of each, how it
+is written and its signatures. Fails when one is no longer here: its group was put
+away meanwhile.
+-}
+eachOf
+    :: MemberKels s -> Range -> ([(Int, Text, Text)] -> IO ()) -> IO ()
+eachOf MemberKels{mksConn, mksLock} range act = go range
+  where
+    go r@Range{rangeOf, rangeAfter, rangeUpTo}
+        | rangeAfter >= rangeUpTo = pure ()
+        | otherwise = do
+            some <- withMVar mksLock $ \() -> readRange mksConn atOnce r
+            when (length some < min atOnce (rangeUpTo - rangeAfter)) $
+                fail (T.unpack rangeOf <> ": its history is not here any more")
+            act some
+            go r{rangeAfter = rangeAfter + length some}
+    atOnce = 200
+
+-- | The hosted KEL of a prefix, whole.
+lookupMemberKel :: MemberKels s -> Text -> IO (Maybe MemberKel)
+lookupMemberKel MemberKels{mksConn, mksLock} pfx =
+    withMVar mksLock $ \() -> readMember mksConn pfx
+
+-- | The chain of a group id, whole.
+lookupChain :: MemberKels s -> Text -> IO (Maybe Chain)
+lookupChain MemberKels{mksConn, mksLock} g =
+    withMVar mksLock $ \() ->
+        either fail (pure . Map.lookup g . hostedChains)
+            =<< readWhole mksConn g
+
+{- | Everything that is here with its whole history, each event judged again. It
+takes the memory and the time that the server itself does without.
+-}
+hostedWhole :: MemberKels s -> IO Hosted
+hostedWhole MemberKels{mksConn, mksLock} =
+    withMVar mksLock $ \() -> do
+        each <- homes mksConn >>= traverse (readWhole mksConn)
+        either fail (pure . foldr joined nobody) (sequence each)
+
+{- | The groups of which something else is kept than what follows from their
+histories: none, unless this program is wrong.
+-}
+keptWrongly :: MemberKels s -> IO [Text]
+keptWrongly MemberKels{mksConn, mksLock, mksRules, mksWritten} =
+    withMVar mksLock $ \() -> differs mksConn mksRules mksWritten
 
 decide
     :: Hosted -> SignedEvent -> Either KelRefusal MemberKel
@@ -1013,63 +1209,3 @@ decide hosted@Hosted{hostedKels = kels} se@SignedEvent{event} = case event of
     other -> Left (UnexpectedEventKind (eventType other))
   where
     pfx = eventPrefix event
-
-toRow :: SignedEvent -> Row
-toRow SignedEvent{event, signatures} =
-    ( eventPrefix event
-    , eventSequenceNumber event
-    , TE.decodeUtf8 (serializeEvent event)
-    , TE.decodeUtf8
-        . LBS.toStrict
-        . encodingToLazyByteString
-        $ encodeSignatures signatures
-    , eventDigest event
-    )
-
-{- | Rebuild every stored KEL through the rule. A history that is only newer
-does not hide a fault in another one: the fault is what is said.
--}
-loadKels :: [Row] -> Either String (Map Text MemberKel)
-loadKels rows =
-    case partitionEithers (map loadKel (groupBy ((==) `on` rowPrefix) rows)) of
-        (unread, kels) -> case sortOn fst unread of
-            (_, why) : _ -> Left why
-            [] -> Right (Map.fromList kels)
-  where
-    rowPrefix (p, _, _, _, _) = p
-
--- | A history, or whether it is only newer and why it was not read.
-loadKel :: [Row] -> Either (Bool, String) (Text, MemberKel)
-loadKel rows = do
-    ses <- traverse (first (False,) . fromRow) rows
-    case ses of
-        [] -> Left (False, "empty KEL")
-        e : es -> do
-            kel <- either (Left . refused) Right (replayKel e es)
-            pure (kelPrefix kel, kel)
-  where
-    refused r = (r == NewerKind, "KEL " <> T.unpack pfx <> ": " <> why r)
-    why = \case
-        NewerKind -> T.unpack newerKindReason
-        r -> show r
-    pfx = case rows of
-        (p, _, _, _, _) : _ -> p
-        [] -> T.empty
-
--- | Decode a row; its columns must be those of the event it holds.
-fromRow :: Row -> Either String SignedEvent
-fromRow (pfx, sn, bytes, sigs, dg) = do
-    let raw = TE.encodeUtf8 bytes
-    evt <- eitherDecodeStrict raw >>= decodeEvent
-    unless (serializeEvent evt == raw) $
-        Left (at "event bytes are not canonical")
-    unless
-        ( eventPrefix evt == pfx
-            && eventSequenceNumber evt == sn
-            && eventDigest evt == dg
-        )
-        $ Left (at "row columns disagree with the event")
-    ss <- eitherDecodeStrict (TE.encodeUtf8 sigs) >>= decodeSignatures
-    pure SignedEvent{event = evt, signatures = ss}
-  where
-    at msg = T.unpack pfx <> " sn " <> show sn <> ": " <> msg
