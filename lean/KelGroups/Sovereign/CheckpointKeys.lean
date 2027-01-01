@@ -72,6 +72,41 @@ theorem same_key_in_force (as : Nat → Holder) (since early : List Entry) :
     obtain ⟨y, ys, ht⟩ := List.exists_cons_of_ne_nil hne
     rw [ht] at h; exact absurd h (trailFrom_some L _ y as since)
 
+/-! ## A history read some actions at a time
+
+  Whoever came in later has no copy of the keys of the first actions. They find
+  them from the last change on, back from link to link, before they read the
+  first piece; and read each piece with all the keys they found. -/
+
+theorem present_early {as : Nat → Holder} {early : List Entry} :
+    ∀ {since : List Entry}, Present as (since ++ early) → Present as early := by
+  intro since
+  induction since with
+  | nil => exact id
+  | cons _ _ ih => exact fun h => ih h.2
+
+/-- A key had early is still there later. -/
+theorem trail_stays (as : Nat → Holder) (early : List Entry) :
+    ∀ since : List Entry, ∀ x ∈ trail L as early, x ∈ trail L as (since ++ early) := by
+  intro since
+  induction since with
+  | nil => exact fun _ h => h
+  | cons e past ih =>
+    intro x hx
+    simp only [List.cons_append, trail]
+    split
+    · exact List.mem_cons_of_mem _ (ih x hx)
+    · exact ih x hx
+
+/-- With the keys found in all of a history, any first part of it is read as
+    those who were there read it: whoever tells the keys can add wrong ones, and
+    that changes nothing. -/
+theorem a_piece_is_read_the_same {as : Nat → Holder} {found : List Held}
+    {since early : List Entry} (hp : Present as (since ++ early))
+    (hf : ∀ x ∈ trail L as (since ++ early), x ∈ found) :
+    judged L found early = trail L as early :=
+  judged_same L (present_early hp) fun x hx => hf x (trail_stays L as early since x hx)
+
 /-- The keys that somebody finds who has only what is written since a checkpoint
     and is given one key: back from link to link, to the checkpoint's. -/
 def walkFrom (n : Nat) : List Entry → Held → List Held

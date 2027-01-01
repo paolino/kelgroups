@@ -652,6 +652,9 @@ info: 'KelGroups.Sovereign.a_first_start_says_nothing_of_having_left' depends on
 /-- info: 'KelGroups.Sovereign.Locked.keys_go_on' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Locked.keys_go_on
 
+/-- info: 'KelGroups.Sovereign.Locked.a_piece_is_read_the_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Locked.a_piece_is_read_the_same
+
 /-- info: 'KelGroups.Sovereign.Locked.same_key_in_force' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Locked.same_key_in_force
 

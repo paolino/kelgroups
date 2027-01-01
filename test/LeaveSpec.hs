@@ -512,9 +512,9 @@ spec = describe "Leaving a server that does not help" $ do
             knows w =
                 Known
                     (admins' w)
-                    (map (Group.actionDigest . arrival) (arrivals (chainOf w)))
+                    (map (arrival) (arrivals (chainOf w)))
             wouldAsk who k =
-                fmap (Group.actionDigest . arrival) . asks who k . arrivals . chainOf
+                fmap (arrival) . asks who k . arrivals . chainOf
             -- another history from the same place, with keys of its own
             whole c@Cast{..} = does 1 bob Present (does 0 alice (Add franco) (three c))
             late c@Cast{..} = does 2 elena (App "8") (does 2 alice (App "7") (whole c))

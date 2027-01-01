@@ -239,7 +239,7 @@ chainOf :: World -> Group.Chain
 chainOf = snd . fromJust . Map.lookupMin . hostedChains . server
 
 reader :: Text -> World -> Reader
-reader who w = Reader who (seeds w Map.! who)
+reader who w = Reader who (seeds w Map.! who) Map.empty
 
 reads' :: Text -> World -> Either Stopped (Reading ([Text], [Text]))
 reads' who w =

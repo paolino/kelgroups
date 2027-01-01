@@ -52,7 +52,9 @@ import Data.Aeson
     , object
     , toEncoding
     , withObject
+    , (.!=)
     , (.:)
+    , (.:?)
     , (.=)
     )
 import Data.Aeson.Encoding qualified as Encoding
@@ -140,6 +142,7 @@ import KelGroups.Kel.Store
     , startFrom
     , submitMemberEvent
     )
+import KelGroups.Pieces (Piece (..), encodeKeyTold, keysTold, pieceOf)
 import KelGroups.ReadProof (readProof)
 import KelGroups.Said (Said (..))
 import KelGroups.ServerKey (ServerKey, serverKeyText)
@@ -793,6 +796,10 @@ body is @{"have": {<id>: <s of the last event they have>, ..}}@, and whoever
 is not named in it is answered whole. All of it is of one moment, and who has
 everything is answered nothing but the index. What it is joined to must be
 checked as ever: a reader whose events are of another history finds out by that.
+
+With @"most": n@, of a history that has more actions after those only the next n
+are answered, and their last as @cut@ ("KelGroups.Pieces"); with @"keys": true@
+too, every change of key of the group as @keys@.
 -}
 handlePostNews :: Access -> MemberKels s -> Text -> Application
 handlePostNews access kels g req respond = do
@@ -800,37 +807,63 @@ handlePostNews access kels g req respond = do
     case eitherDecode body >>= parseEither had of
         Left err ->
             respond $ refusalResponse status400 "notDecodable" (T.pack err)
-        Right have ->
+        Right (have, most, keys) ->
             readingWith access (nowWith kels g) req respond $ \hosted (said, point) reader ->
                 case memberOf hosted reader g of
                     Nothing -> notAMember
-                    Just chain ->
+                    Just chain -> do
+                        let piece =
+                                most
+                                    >>= pieceOf (hostedKels hosted) chain (toInteger <$> have)
+                                        . fromIntegral
+                            cut Piece{pieceEnd} =
+                                ("cut" .= pieceEnd)
+                                    : [ "keys" .= map encodeKeyTold (keysTold reader chain)
+                                      | keys
+                                      ]
                         responseLBS status200 jsonHeaders $
                             Encoding.encodingToLazyByteString $
                                 Encoding.pairs $
                                     foldMap
                                         (\(k, v) -> Encoding.pair k (toEncoding v))
-                                        (indexFields hosted point g reader chain <> saidField said)
-                                        <> Encoding.pair "news" (news have hosted reader chain)
+                                        ( indexFields hosted point g reader chain
+                                            <> saidField said
+                                            <> foldMap cut piece
+                                        )
+                                        <> Encoding.pair
+                                            "news"
+                                            ( asNews
+                                                (maybe (new have hosted reader chain) (Map.toList . pieceEvents) piece)
+                                            )
   where
     had = withObject "news" $ \o -> do
-        exactKeys "news" ["have"] o
-        o .: "have" :: Parser (Map.Map Text Natural)
-    news have hosted reader chain =
-        Encoding.pairs $
-            foldMap
-                ( \(pfx, new) ->
-                    Encoding.pair (Key.fromText pfx) (Encoding.list encodeSignedEvent new)
-                )
-                [ (pfx, new)
-                | (pfx, _) <- indexKels (groupIndex (hostedKels hosted) chain)
-                , Just kel <- [Map.lookup pfx (hostedKels hosted)]
-                , let new =
-                        since
-                            (toInteger <$> Map.lookup pfx have)
-                            (historyShown chain reader kel)
-                , not (null new)
-                ]
+        exactKeys
+            "news"
+            ("have" : filter ((`KeyMap.member` o) . Key.fromText) ["most", "keys"])
+            o
+        (,,)
+            <$> (o .: "have" :: Parser (Map.Map Text Natural))
+            <*> (o .:? "most" >>= traverse some)
+            <*> o .:? "keys" .!= False
+    -- of a history this long no number is ever asked for
+    some n
+        | n > 0 && n <= 1000000 = pure (n :: Natural)
+        | otherwise = fail "most: from 1 to 1000000"
+    asNews = Encoding.pairs . foldMap one
+    one (pfx, events') =
+        Encoding.pair
+            (Key.fromText pfx)
+            (Encoding.list encodeSignedEvent events')
+    new have hosted reader chain =
+        [ (pfx, events')
+        | (pfx, _) <- indexKels (groupIndex (hostedKels hosted) chain)
+        , Just kel <- [Map.lookup pfx (hostedKels hosted)]
+        , let events' =
+                since
+                    (toInteger <$> Map.lookup pfx have)
+                    (historyShown chain reader kel)
+        , not (null events')
+        ]
 
 {- | The history of an identity of the group as a current member reads
 it, with @?after=<sn>@ as for one's own. An admin also reads the one of
