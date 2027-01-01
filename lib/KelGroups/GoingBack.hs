@@ -55,8 +55,12 @@ data Known = Known
 
 -- | A group come to a server by its admins' own signatures.
 data Arrived = Arrived
-    { arrival :: Action
-    -- ^ The signature that made more than half of the admins of that history
+    { arrival :: Text
+    {- ^ The signature that made more than half of the admins of that history,
+    by its digest
+    -}
+    , arrivedOn :: Integer
+    -- ^ When that was signed
     , arrivedAt :: Address
     , cameWith :: [Text]
     -- ^ Who said that the group comes there
@@ -86,7 +90,13 @@ arrivals chain
                 Come to _
                     | null (coming g') ->
                         Just
-                            (Arrived a to (map comer (coming g) <> [signer a]) (map signer after))
+                            Arrived
+                                { arrival = actionDigest a
+                                , arrivedOn = time a
+                                , arrivedAt = to
+                                , cameWith = map comer (coming g) <> [signer a]
+                                , signedSince = map signer after
+                                }
                 _ -> Nothing
             )
 
@@ -100,7 +110,7 @@ asks :: Text -> Known -> [Arrived] -> Maybe Arrived
 asks me Known{knownAdmins, knownArrivals} = find may
   where
     may a =
-        actionDigest (arrival a) `notElem` knownArrivals
+        arrival a `notElem` knownArrivals
             && length knownAdmins
                 < 2
                     * length

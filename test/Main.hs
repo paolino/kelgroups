@@ -25,6 +25,7 @@ import MlKemSpec qualified
 import MoveSpec qualified
 import NeverStallsSpec qualified
 import NewerKindSpec qualified
+import PiecesSpec qualified
 import ReadAccessServerSpec qualified
 import SaidSpec qualified
 import ServerIdentitySpec qualified
@@ -62,6 +63,7 @@ main = hspec $ do
     LockedSpec.spec
     MlKemSpec.spec
     NewerKindSpec.spec
+    PiecesSpec.spec
     ServerRulesSpec.spec
     WaitingSpec.spec
     WeakKeySpec.spec

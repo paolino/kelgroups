@@ -112,6 +112,7 @@ module KelGroups.Group
     , chainActions
     , chainGroup
     , chainPeople
+    , peopleOf
     , chainId
     , chainLocked
     , Holder
@@ -1576,7 +1577,11 @@ chainPeople :: Chain -> Set Text
 chainPeople chain =
     Set.fromList $
         foldMap (map standingPrefix . pointPeople) (chainCheckpoint chain)
-            <> concatMap involved (chainActions chain)
+            <> toList (peopleOf (chainActions chain))
+
+-- | Who signed one of these actions, or was let in by one.
+peopleOf :: [Action] -> Set Text
+peopleOf = Set.fromList . concatMap involved
   where
     involved a = case payload a of
         Add x -> [signer a, x]

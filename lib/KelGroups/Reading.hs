@@ -51,6 +51,7 @@ module KelGroups.Reading
     , Stopped (..)
     , readChain
     , readOn
+    , keysFrom
     , readAt
     , nothingInClear
 
@@ -90,7 +91,13 @@ import Data.Foldable (find, for_)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Maybe
+    ( fromMaybe
+    , isJust
+    , isNothing
+    , listToMaybe
+    , mapMaybe
+    )
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -141,6 +148,7 @@ import KelGroups.Kel
     )
 import KelGroups.Kel.Codec (exactKeys)
 import KelGroups.Locked
+import KelGroups.Pieces (KeyTold (..), toldBy)
 import Keri.Cesr.Decode qualified as Cesr
 import Keri.Cesr.Primitive (Primitive (raw))
 import Numeric.Natural (Natural)
@@ -166,6 +174,12 @@ data Reader = Reader
     { readerId :: Text
     , readerSeeds :: Map Text ByteString
     -- ^ By public key
+    , readerFound :: Map Text GroupKey
+    {- ^ The keys found beforehand ('keysFrom'), by the action that brought
+    each, of who reads a piece of the history that is not its end
+    ("KelGroups.Pieces"): in it nobody asks whether they were in the group.
+    None for who reads to the end
+    -}
     }
 
 -- | Lean @Held@: a key, and the action that brought it.
@@ -317,11 +331,9 @@ unopened c = [copyMember x | x <- keyCopies c, copyLocked x == nothing]
   where
     nothing = text64 (B.replicate copySize 0)
 
--- | The key in the reader's copy, whatever the rest of the change is.
-mine :: Reader -> Action -> Maybe GroupKey
-mine me a = keyChange (locking a) >>= myCopy me (placeOf a) . keyCopies
-
--- | The key in the reader's copy among these, made in this place.
+{- | The key in the reader's copy among these, made in this place, whatever the
+rest of the change is (Lean @mine@).
+-}
 myCopy :: Reader -> Place -> [KeyCopy] -> Maybe GroupKey
 myCopy Reader{readerId, readerSeeds} at copies = do
     KeyCopy{copyWith, copyLocked} <-
@@ -385,10 +397,12 @@ fingerprint in its action is not the one it brought. Of a history that goes on
 from a checkpoint the first is the one in force there (Lean @trailFrom@).
 -}
 gathered
-    :: Reader -> Maybe Checkpoint -> [Action] -> Map Text GroupKey
-gathered me point actions = List.foldl' own atPoint actions
+    :: Reader -> Text -> Maybe Checkpoint -> [KeyTold] -> Map Text GroupKey
+gathered me g point changes =
+    -- the newest first: nearly all the others are found from it
+    List.foldl' own (Map.union (readerFound me) atPoint) (reverse changes)
   where
-    byDigest = Map.fromList [(actionDigest a, a) | a <- actions]
+    byDigest = Map.fromList [(toldAt k, k) | k <- changes]
     atPoint = fromMaybe Map.empty $ do
         c <- point
         k <- myCopy me (placeThen c) (keyThenCopies (pointKey c))
@@ -397,23 +411,33 @@ gathered me point actions = List.foldl' own atPoint actions
     thatOne c k known =
         Map.insert (keyThenAt (pointKey c)) k known
             <$ guard (keyThenPrint (pointKey c) == printOf (placeThen c) k)
-    own known a = maybe known (from known a) (mine me a)
-    from known a k = case keyChange (locking a) of
-        Just c
-            | keyPrint c == printOf (placeOf a) k
-            , at `Map.notMember` known ->
-                fromMaybe (Map.insert at k known) $ do
-                    KeyBack{backAt, backLocked} <- keyBack c
-                    before <- bytes64 backLocked >>= openBefore (placeOf a) k
-                    case (Map.lookup backAt byDigest, point) of
-                        (Just b, _) -> pure (from (Map.insert at k known) b before)
-                        (Nothing, Just c')
-                            | backAt == keyThenAt (pointKey c') ->
-                                thatOne c' before (Map.insert at k known)
-                        _ -> Nothing
-        _ -> known
+    own known it@KeyTold{toldAt, toldPrev, toldCopies}
+        | toldAt `Map.member` known = known
+        | otherwise =
+            maybe known (from known it) $
+                myCopy me (Place g toldPrev) toldCopies
+    from known KeyTold{toldAt, toldPrev, toldPrint, toldBack} k
+        | toldPrint == printOf at k
+        , toldAt `Map.notMember` known =
+            fromMaybe (Map.insert toldAt k known) $ do
+                KeyBack{backAt, backLocked} <- toldBack
+                before <- bytes64 backLocked >>= openBefore at k
+                case (Map.lookup backAt byDigest, point) of
+                    (Just b, _) ->
+                        pure (from (Map.insert toldAt k known) b before)
+                    (Nothing, Just c')
+                        | backAt == keyThenAt (pointKey c') ->
+                            thatOne c' before (Map.insert toldAt k known)
+                    _ -> Nothing
+        | otherwise = known
       where
-        at = actionDigest a
+        at = Place g toldPrev
+
+{- | The keys a member of this group finds in what is told of all its changes,
+to read a piece of the history with.
+-}
+keysFrom :: Reader -> Text -> [KeyTold] -> Map Text GroupKey
+keysFrom me g = gathered me g Nothing
 
 {- | The keys in force at the end, newest first, and whether the last change
 was right. Nobody keeps to what they were told when they came in: with every
@@ -428,15 +452,16 @@ trail
     -> Chain
     -> ([Held], Bool, Set Text)
 trail me kels known chain
-    | any
-        ((`elem` (atPoint <> map actionDigest sinceIn)) . heldAt)
-        (take 1 held) =
+    | not (Map.null (readerFound me))
+        || any
+            ((`elem` (atPoint <> map actionDigest sinceIn)) . heldAt)
+            (take 1 held) =
         (held, good, checked)
     | otherwise = ([], False, checked)
   where
     actions = chainActions chain
     point = chainCheckpoint chain
-    keys = gathered me point actions
+    keys = gathered me (chainId chain) point (mapMaybe toldBy actions)
     -- a checkpoint is made only where the last change was right
     begun = do
         KeyThen{keyThenAt} <- maybe [] (pure . pointKey) point

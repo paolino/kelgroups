@@ -85,6 +85,23 @@ entries an action is about (Lean `KelGroups.Sovereign.Disk`): the changes of an 
 are written together or not at all, and only on the action they were worked out for,
 so that two windows on one disk leave a state of the model. No program does it yet.
 
+## A long history in pieces
+
+Who reads a group for the first time has all of its history to check. They can
+ask for it some actions at a time: each piece is read, its checkpoint is kept,
+the piece is forgotten, and the next one goes on from there. Nothing is taken on
+trust. The last piece ends where the group is now, and the same signatures are
+checked as when the history is read at once.
+
+A piece alone does not hold the keys that were made after it, and the key of an
+action is found from the ones after it. So the server also tells every change of
+the group's key: where it is, the locked copies for the reader and what goes
+back to the key before. A wrong one is found out, as each key is checked against
+the print that the signed action holds.
+
+What only the whole history can say is said at the last piece: whether something
+seen before is missing, and what there is to ask about it.
+
 ## Who has to sign
 
 An admin signs only a checkpoint that their own program has made from the history.
@@ -115,4 +132,5 @@ is handed. A silent admin is one who has not signed. Once enough, it stays so.
 | Every group can make one, whatever happened in it | `can_be_cut` | `CheckpointAlways` |
 | Given with enough signatures, it is the group | `given_is_the_group`, `one_you_trust` | `CheckpointGiven` |
 | The members come to the same keys and the same state | `keys_go_on`, `reads_on` | `CheckpointKeys` |
+| A piece is read as it is in the whole history | `a_piece_is_read_the_same` | `CheckpointKeys` |
 | Who is let in later can open it | `newcomer_opens_it` | `CheckpointKeys` |

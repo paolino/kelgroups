@@ -53,6 +53,7 @@ library pure
     KelGroups.Kel
     KelGroups.Kel.Codec
     KelGroups.Locked
+    KelGroups.Pieces
     KelGroups.Reading
     KelGroups.ReadProof
     KelGroups.Replay
@@ -146,6 +147,7 @@ test-suite invariants
     MoveSpec
     NeverStallsSpec
     NewerKindSpec
+    PiecesSpec
     ReadAccessServerSpec
     SaidSpec
     ServerFixtures
