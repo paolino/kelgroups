@@ -1,0 +1,996 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://paolino.github.io/kelgroups/checkpoints/">
+      
+      
+        <link rel="prev" href="../locked-groups/">
+      
+      
+        <link rel="next" href="../security-design/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Checkpoints - kelgroups</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#checkpoints" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="kelgroups" class="md-header__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            kelgroups
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Checkpoints
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="kelgroups" class="md-nav__button md-logo" aria-label="kelgroups" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    kelgroups
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/paolino/kelgroups" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    paolino/kelgroups
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../moving-a-group/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a Group
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../locked-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups Only Members Read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-goes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it goes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-in-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is in it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-is-cut" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it is cut
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-on-from-ones-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on from one's own
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-long-history-in-pieces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A long history in pieces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-has-to-sign" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who has to sign
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-give" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it does not give
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-the-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the model
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../implementation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../key-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Old roadmap (history)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-get" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you get
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-goes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it goes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-in-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is in it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-is-cut" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it is cut
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-on-from-ones-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on from one's own
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-long-history-in-pieces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A long history in pieces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-has-to-sign" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who has to sign
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-give" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it does not give
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-the-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the model
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="checkpoints">Checkpoints</h1>
+<p>!!! note
+    This is proved in the model, and the library and the server here do it for
+    groups whose content is locked. An application can have its members' devices
+    go on from their own checkpoint; none begins yet from one that others signed,
+    and the browser client here reads a group only from its whole history.</p>
+<p>The history of a group is the proof of everything in it: who the members and the
+admins are, and what they came to. It only grows, and nothing is ever taken out
+of it. The server keeps all of it, and a group goes to another server with all of it.</p>
+<p>A checkpoint is what the group has come to at one action, written out whole. It
+lets a device show the group before it has read the history, and forget the
+history once it has read it. It never stands in for the history: who has not
+checked the one has only the word of those who signed the other.</p>
+<h2 id="what-you-get">What you get</h2>
+<table>
+<thead>
+<tr>
+<th>You are</th>
+<th>You want to</th>
+<th>What you get</th>
+<th>What you see when it is refused</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A newcomer, or on a new device</td>
+<td>see the group at once</td>
+<td>the last checkpoint enough admins have signed, and what came after; the history follows, and says whether the checkpoint was right</td>
+<td>it says which admins have not signed</td>
+</tr>
+<tr>
+<td>A member</td>
+<td>keep little on your device</td>
+<td>read the history once, keep what it came to and the last hash, and from then on ask only for what is new</td>
+<td>the news do not go on from what you have</td>
+</tr>
+<tr>
+<td>An admin</td>
+<td>let others begin early</td>
+<td>sign the checkpoint your own device has made, and leave it at the server</td>
+<td>it is not of this history, or more admins must sign</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-it-goes">How it goes</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant A as Admins
+    participant S as Server
+    participant N as New device
+    A-&gt;&gt;A: each makes the checkpoint from the history
+    A-&gt;&gt;S: sign its hash and its print
+    A-&gt;&gt;S: leave the checkpoint
+    S-&gt;&gt;S: is it of this history, and have more signed than not?
+    N-&gt;&gt;S: ask for the checkpoint and what came after it
+    S--&gt;&gt;N: both
+    N-&gt;&gt;N: show the group, not yet checked
+    N-&gt;&gt;S: ask for the whole history
+    S--&gt;&gt;N: every action since the founding
+    N-&gt;&gt;N: perform it all, and compare with the checkpoint
+    Note over N: keep what it came to, forget the rest</code></pre>
+<h2 id="what-is-in-it">What is in it</h2>
+<ul>
+<li>The hash of the action it stands at. The next action goes on from it, so the
+  line is not broken.</li>
+<li>The group: members, admins, settings, open proposals and approvals, who is
+  silent, the server it is on.</li>
+<li>Of everybody who ever took part: the group they are for, the hash of their last
+  event, and the keys they can change to. Of who left too. Forgotten, their first
+  event would be taken again as of somebody new, and whoever has stolen a key that
+  they had since replaced would come back in their name.</li>
+<li>For the members, locked: what the application has come to, the group's key with
+  its place, and for whom it was last made.</li>
+</ul>
+<h2 id="where-it-is-cut">Where it is cut</h2>
+<p>The actions of a group are one line. A member's change of keys is only in their own
+history, and nobody can say whether it came before or after somebody else's action.
+Two admins could therefore make two different checkpoints of the same action.</p>
+<p>So of each person the checkpoint has their history up to their last action in the
+group, or their first event if they never acted. A change of keys after that is told
+after the checkpoint, with what came later. Who only waits to be let in is not in it.
+Cut this way there is one checkpoint for each action, whoever makes it.</p>
+<h2 id="going-on-from-ones-own">Going on from one's own</h2>
+<p>A device that keeps its own checkpoint asks nobody to sign it: it is what its own
+program came to. It asks the server only for what came after, reads it, makes the
+next checkpoint, and forgets what it read. What it comes to is what the whole
+history comes to (Lean <code>KelGroups.Sovereign.Checkpoint</code>), and so is what it says to a
+newcomer of the admins who signed for the keys they were handed: the earlier
+signatures are counted with the later ones.</p>
+<p>There is no checkpoint just after the members changed, until somebody signs: the
+group's next key is made with that action. The device then keeps the one before, and
+reads what came after it once more.</p>
+<p>What a group has come to can also stay on the disk, and a program look only at the
+entries an action is about (Lean <code>KelGroups.Sovereign.Disk</code>): the changes of an action
+are written together or not at all, and only on the action they were worked out for,
+so that two windows on one disk leave a state of the model. No program does it yet.</p>
+<h2 id="a-long-history-in-pieces">A long history in pieces</h2>
+<p>Who reads a group for the first time has all of its history to check. They can
+ask for it some actions at a time: each piece is read, its checkpoint is kept,
+the piece is forgotten, and the next one goes on from there. Nothing is taken on
+trust. The last piece ends where the group is now, and the same signatures are
+checked as when the history is read at once.</p>
+<p>A piece alone does not hold the keys that were made after it, and the key of an
+action is found from the ones after it. So the server also tells every change of
+the group's key: where it is, the locked copies for the reader and what goes
+back to the key before. A wrong one is found out, as each key is checked against
+the print that the signed action holds.</p>
+<p>What only the whole history can say is said at the last piece: whether something
+seen before is missing, and what there is to ask about it.</p>
+<h2 id="who-has-to-sign">Who has to sign</h2>
+<p>An admin signs only a checkpoint that their own program has made from the history.
+It is enough when more admins have signed than have not, as for the keys a newcomer
+is handed. A silent admin is one who has not signed. Once enough, it stays so.</p>
+<h2 id="what-it-does-not-give">What it does not give</h2>
+<ul>
+<li><strong>It does not prove who the admins are.</strong> The checkpoint itself names them, and
+  somebody who makes up a whole group makes up its admins too. More admins signing
+  than not is enough to show it, not to believe it. The history proves it: performed
+  from the founding, it gives the admins even if all of them say otherwise.</li>
+<li><strong>The history does not prove that it is the latest.</strong> A server can stop at
+  yesterday's action, and an admin of long ago can sign another way on from their
+  own time. Both are found by comparing the last hash with that of somebody you know.</li>
+<li>A device that has forgotten the history cannot show it to anybody. An admin's
+  device keeps it, so that the group can always leave its server.</li>
+<li>It is only as small as what the group has come to. What can be added and never taken
+  off is in every checkpoint. What is taken off stays in the history, locked.</li>
+</ul>
+<h2 id="in-the-model">In the model</h2>
+<table>
+<thead>
+<tr>
+<th>What holds</th>
+<th>Theorem</th>
+<th>File in <code>lean/KelGroups/Sovereign</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Who goes on from the checkpoint accepts and refuses what one with the history does</td>
+<td><code>same_as_with_the_history</code>, <code>goes_on_the_same</code></td>
+<td><code>Checkpoint</code></td>
+</tr>
+<tr>
+<td>So does one that has this group alone</td>
+<td><code>only_the_same</code></td>
+<td><code>Checkpoint</code></td>
+</tr>
+<tr>
+<td>One action, one checkpoint</td>
+<td><code>one_checkpoint</code></td>
+<td><code>CheckpointCut</code></td>
+</tr>
+<tr>
+<td>Every group can make one, whatever happened in it</td>
+<td><code>can_be_cut</code></td>
+<td><code>CheckpointAlways</code></td>
+</tr>
+<tr>
+<td>Given with enough signatures, it is the group</td>
+<td><code>given_is_the_group</code>, <code>one_you_trust</code></td>
+<td><code>CheckpointGiven</code></td>
+</tr>
+<tr>
+<td>The members come to the same keys and the same state</td>
+<td><code>keys_go_on</code>, <code>reads_on</code></td>
+<td><code>CheckpointKeys</code></td>
+</tr>
+<tr>
+<td>A piece is read as it is in the whole history</td>
+<td><code>a_piece_is_read_the_same</code></td>
+<td><code>CheckpointKeys</code></td>
+</tr>
+<tr>
+<td>Who is let in later can open it</td>
+<td><code>newcomer_opens_it</code></td>
+<td><code>CheckpointKeys</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mermaid.mjs" type="module"></script>
+      
+    
+  </body>
+</html>
