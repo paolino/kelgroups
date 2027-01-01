@@ -20,7 +20,13 @@ import Database.SQLite.Simple
     , query
     , withConnection
     )
-import GroupFixtures (actWith, groupOf, testKey, testSigner)
+import GroupFixtures
+    ( actWith
+    , closeTestKels
+    , groupOf
+    , testKey
+    , testSigner
+    )
 import KelGroups.App (noApp)
 import KelGroups.Copy (Copy (..), How (..), StartRefusal (..), copyOf)
 import KelGroups.Group
@@ -68,6 +74,7 @@ withGroup act = withDb $ \path -> do
         openMemberKelsWith
             (pure testSigner)
             small
+            (GoingOn "test")
             noApp
             (readIORef clock)
             path
@@ -81,7 +88,7 @@ withGroup act = withDb $ \path -> do
     Right founded <- admitAction kels g
     r <-
         act (Bench kels clock path (groupOf g) (admittedHead founded) alice')
-    closeMemberKels kels
+    closeTestKels kels
     pure r
 
 says :: Maybe (Text, Text) -> Payload -> Chain -> (SignedEvent, Chain)
@@ -181,11 +188,12 @@ spec = describe "identities that are in no group" $ do
                 openMemberKelsWith
                     (pure testSigner)
                     small
+                    (GoingOn "test")
                     noApp
                     (readIORef (bClock b))
                     (bPath b)
             submit again third `shouldReturn` Just TooManyAfterRemoval
-            closeMemberKels again
+            closeTestKels again
             -- Members go on as before
             alice' <- rotations b 4 alice
             -- Added again, the count starts over at the next removal
@@ -224,6 +232,7 @@ spec = describe "identities that are in no group" $ do
                 openMemberKelsWith
                     (pure testSigner)
                     small
+                    (GoingOn "test")
                     noApp
                     (readIORef (bClock b))
                     (bPath b)
@@ -231,7 +240,7 @@ spec = describe "identities that are in no group" $ do
                 `shouldReturn` [True, False, True, True]
             modifyIORef' (bClock b) (+ 100)
             host again (js !! 1) `shouldReturn` Nothing
-            closeMemberKels again
+            closeTestKels again
 
     it "are forgotten also while there is room" $
         withGroup $ \b -> do
@@ -252,6 +261,7 @@ spec = describe "identities that are in no group" $ do
                 openMemberKelsWith
                     (pure testSigner)
                     small
+                    (GoingOn "test")
                     noApp
                     (readIORef (bClock b))
                     (bPath b)
@@ -263,17 +273,18 @@ spec = describe "identities that are in no group" $ do
                 `shouldReturn` [False, True, True]
             -- The founder, whom no row names either, stays
             isJust <$> lookupMemberKel again (bGroup b) `shouldReturn` True
-            closeMemberKels again
+            closeTestKels again
 
     it "come with no copy, and can come back after one" $
         withGroup $ \b -> do
             j <- head' <$> joiners (bGroup b) 1
-            whole <- fromJust . (`copyOf` bGroup b) <$> hostedNow (bKels b)
+            whole <- fromJust . (`copyOf` bGroup b) <$> hostedWhole (bKels b)
             withDb $ \path -> do
                 there <-
                     openMemberKelsWith
                         (pure testSigner)
                         small
+                        (GoingOn "test")
                         noApp
                         (readIORef (bClock b))
                         path
@@ -285,7 +296,7 @@ spec = describe "identities that are in no group" $ do
                 isJust <$> lookupMemberKel there (chPrefix j)
                     `shouldReturn` False
                 host there j `shouldReturn` Nothing
-                closeMemberKels there
+                closeTestKels there
 
     it "count in the room of their group from when it is founded" $
         withDb $ \path -> do
@@ -294,6 +305,7 @@ spec = describe "identities that are in no group" $ do
                 openMemberKelsWith
                     (pure testSigner)
                     (Waiting 2 9 10 2)
+                    (GoingOn "test")
                     noApp
                     (readIORef clock)
                     path
@@ -311,7 +323,7 @@ spec = describe "identities that are in no group" $ do
             host kels (js !! 3) `shouldReturn` Nothing
             mapM (fmap isJust . lookupMemberKel kels . chPrefix) js
                 `shouldReturn` [False, False, True, True]
-            closeMemberKels kels
+            closeTestKels kels
   where
     head' = (!! 0)
     rowsOf b c = withConnection (bPath b) $ \conn -> do

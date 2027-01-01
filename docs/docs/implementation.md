@@ -60,9 +60,9 @@ and is told every change to the members.
 | `KelGroups.X25519` | pure | What two X25519 keys agree on |
 | `KelGroups.ServerKey` | pure | The key a server signs with, as it is written |
 | `KelGroups.Said` | pure | What a server signs of its answers, and when two of them, or one and a history, cannot both be true |
-| `KelGroups.Kel.Store` | main | The database file: member KELs, re-checked on open; action admission |
+| `KelGroups.Kel.Store` | main | The server's state in the database file; action admission |
+| `KelGroups.Kel.Disk` | main | The tables beside the histories: what each group has come to, and where its actions are |
 | `KelGroups.Access` | main | Challenges and sessions of readers, in memory |
-| `KelGroups.History` | main | How much of a history a member of a group reads |
 | `KelGroups.Server` | main | WAI application: hosting, admission, signing in and the reads of members |
 
 ### Server
@@ -136,20 +136,52 @@ The rule (`KelGroups.Kel`, pure, over keri-hs events) accepts an event only if:
 `Keri.Kel.Append` is not used: it checks a rotation against the prior keys and does not require
 a next-key commitment.
 
-`KelGroups.Kel.Store` opens the database file itself and keeps seven tables: `server_key`, the
+`KelGroups.Kel.Store` opens the database file itself and keeps what nothing else there says in eight tables: `server_key`, the
 secret of [the key the server signs with](#what-the-server-signs); `last_answer`, the time of the
 latest thing it signed; `member_kel_events`,
 one row per event (prefix, sequence number, canonical event bytes, signatures, digest; unique on
 prefix and sequence number); `group_since`, which holds for a group that came from another
 server the address its admins had last moved it to; `waiting_since`, when an identity that
 may still be forgotten arrived; `removed_history`, how long the history of one removed from
-a group was at their first rotation after that; and `group_waits`, the groups it
-[waits for](moving-a-group.md#leaving-a-server-that-does-not-help). It neither reads nor drops any other table the
+a group was at their first rotation after that; `group_checkpoint`, the latest
+[checkpoint](checkpoints.md) the admins have signed for; and `group_waits`, the groups it
+[waits for](moving-a-group.md#leaving-a-server-that-does-not-help). Four more tables hold what
+follows from the histories ([below](#working-from-the-disk)). It neither reads nor drops any other table the
 file holds. A
 submission is decided under an append lock: a refusal writes nothing but the time of its answer; an acceptance is one
 transaction, which also forgets who has waited too long, and memory is updated after it commits.
-Opening the database replays every stored KEL through the rule and refuses to open on a violation.
 Interactions are group actions, admitted only through `POST /actions` (below).
+
+#### Working from the disk
+
+The server answers and decides from what each group has come to, and never needs its history for it.
+Beside the histories, in the same file and in the same transaction as the event that changes them,
+it keeps:
+
+| Table | One row for | Holds |
+|---|---|---|
+| `group_now` | each group | its head, how many actions it has, its state and the application's, as JSON |
+| `identity_now` | each identity | whom it is for, since which action it is in the group, how many events it has and the last, and its keys as of the last action it signed |
+| `group_line` | each action | its place in the group, and the signer and number of the event it is in |
+| `now_format` | the file | how these are written, and by which program |
+
+An action is decided on the light state of its signer's group: the one of a history that was all
+read says nothing else (`same_as_with_the_history` of the Lean model, by which a phone goes on from
+a checkpoint). The groups used last stay in memory, up to 32. Histories are
+read only to be handed over, a few hundred events at a time, and sent as they are read. So the
+memory the server needs depends on how big the groups are now, and not on how old they are or how
+many.
+
+All of it follows from the histories, which stay whole. `openMemberKels` goes on from it
+(`GoingOn`) only when it was made by the program of the same name and is of the same histories:
+for each identity as many events and the same last one. Otherwise, or when asked (`Checking`), it
+makes it again: every stored KEL is replayed through the rule, every chain rebuilt and the
+application replayed, one group at a time, and the file is refused on a violation and left as it
+was. So a file of a program that kept the histories only is taken over when it is opened, and one
+that such a program has written to since is noticed. What nobody checks when going on is whether
+the bytes of an old event were changed on the disk; who reads them checks each. `keptWrongly`
+names the groups of which something else is kept than a replay gives; every test that closes a
+store expects none.
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -261,9 +293,10 @@ up to `sn` fetches only `?after=<sn>` and checks that the answer extends its tip
 | a history of an identity never in the group, hosted or not, unless an admin asks and it was made to join | 404 | `notInThisGroup` |
 
 `KelGroups.Access` makes challenges and keeps sessions in memory (`newAccess` takes the `Limits`, the
-predicate saying which host names are the server's, and the clock). `KelGroups.History.historyShown`
-alone says how much of a history a member of a group reads. Each read is decided and answered from
-one committed state (`hostedNow`), and every answer carries `Cache-Control: no-store`.
+predicate saying which host names are the server's, and the clock). Each read is decided and answered
+from one committed state of the group (`groupNow`), and every answer carries `Cache-Control: no-store`.
+A history only grows, so what is sent of it after that is the history of that state. Should the group
+be put away meanwhile, the answer breaks off.
 
 ### Group actions
 
@@ -328,11 +361,12 @@ lookupApplication :: MemberKels s -> Text -> IO (Maybe (Group, s))
 [Group rules](group-rules.md).
 
 `KelGroups.Kel.Store` admits under the same lock as `POST /kel`, so a rotation and an action
-of one member never interleave. An admission is one INSERT of the interaction row, then the
+of one member never interleave. An admission is one transaction, with the interaction row and
+what the group comes to, then the
 in-memory value is replaced, so the KEL tip and the group head advance together or not at all.
 A submission whose event and signatures are already in the signer's KEL is a retry: it answers
-the original success body and stores nothing. Opening the database rebuilds every chain from the
-hosted KELs, replays the application over it and refuses to open if an interaction is not a group
+the original success body and stores nothing. Opening the database without [going on](#working-from-the-disk) rebuilds every chain
+from the hosted KELs, replays the application over it and refuses to open if an interaction is not a group
 action, or a group is not one `prev`-linked line from its genesis whose every action meets the
 rules at its position. The server's clock is not consulted on replay: times only have to not go
 back.
@@ -739,6 +773,7 @@ Events are built by legitimate signing with real Ed25519 keys and next-key commi
 | `NewerKindSpec` | A history with a kind of key this program does not know |
 | `MlKemSpec` | ML-KEM-768 against the values of FIPS 203 |
 | `MoveSpec` | A copy of a group, the server a group left, the one that starts it, and `POST /groups` |
+| `DiskSpec` | A store that [works from the disk](#working-from-the-disk) says what the histories say: reopened, taken over, written to by an earlier program, with more groups than stay in memory |
 | `InterruptionSpec` | An admission stopped at named points, by killing the program and by an exception |
 | `LockedSpec`, `LockedGroupSpec` | The bytes of the recipe; groups with a key played by honest members and by cheats, and over generated runs |
 | `CheckpointSpec` | A member who has everything and one who begins from a checkpoint, over generated runs: nobody can tell them apart; who has to sign, what a server holds out, and what is refused |

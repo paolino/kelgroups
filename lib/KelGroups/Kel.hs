@@ -65,6 +65,7 @@ module KelGroups.Kel
     , replayKel
     , replayOn
     , tip
+    , lastSn
     , currentKeys
     , everyKey
     , signedByCurrentKey
@@ -340,6 +341,10 @@ kelEvents = toList . kelLog
 -- | Lean @tip@: the digest of the last event.
 tip :: MemberKel -> Text
 tip = kelTip
+
+-- | The number of the last event, the first being 0.
+lastSn :: MemberKel -> Int
+lastSn = kelSn
 
 {- | The ML-KEM public key that was written with this signing key: by the
 first inception or rotation that has it as its first key. What is written

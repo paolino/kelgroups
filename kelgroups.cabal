@@ -82,7 +82,7 @@ library
   hs-source-dirs:  server
   exposed-modules:
     KelGroups.Access
-    KelGroups.History
+    KelGroups.Kel.Disk
     KelGroups.Kel.Store
     KelGroups.Server
 
@@ -126,6 +126,7 @@ test-suite invariants
   build-tool-depends: kelgroups:kelgroups-server
   other-modules:
     CheckpointSpec
+    DiskSpec
     GroupFixtures
     GroupIndexServerSpec
     GroupMembershipServerSpec

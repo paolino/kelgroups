@@ -29,6 +29,7 @@ import GroupFixtures
     ( actWith
     , actionAnchor
     , appOf
+    , closeTestKels
     , genMember
     , genMemberOf
     , genesisConfig
@@ -45,7 +46,7 @@ import GroupFixtures
 import KelGroups.App (noApp)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
-    ( closeMemberKels
+    ( Opening (GoingOn)
     , deliverAction
     , openMemberKels
     , ownKey
@@ -132,21 +133,21 @@ spec = describe "what a server says, signed" $ do
     describe "the key of a server" $ do
         it "is made at the first start and kept" $
             withDb $ \path -> do
-                let opened = openMemberKels noApp (pure 0) path
+                let opened = openMemberKels (GoingOn "test") noApp (pure 0) path
                 first' <- opened
-                second <- closeMemberKels first' >> opened
+                second <- closeTestKels first' >> opened
                 ownKey second `shouldBe` ownKey first'
-                closeMemberKels second
+                closeTestKels second
                 withDb $ \other -> do
-                    third <- openMemberKels noApp (pure 0) other
+                    third <- openMemberKels (GoingOn "test") noApp (pure 0) other
                     ownKey third `shouldNotBe` ownKey first'
-                    closeMemberKels third
+                    closeTestKels third
         it "is the one the tests give it" $
             withDb $ \path -> do
                 withTestKey path
-                kels <- openMemberKels noApp (pure 0) path
+                kels <- openMemberKels (GoingOn "test") noApp (pure 0) path
                 ownKey kels `shouldBe` testKey
-                closeMemberKels kels
+                closeTestKels kels
         it "is told to anybody, and to the page of another server" $
             withServer $ \srv ->
                 request srv "GET" "/server" Nothing
@@ -282,7 +283,7 @@ spec = describe "what a server says, signed" $ do
                     (_, said) <- deliverAction kels action
                     ended <- readIORef clock
                     (at <$> (said >>= holds), ended) `shouldBe` (Just began, began + 1)
-                closeMemberKels kels
+                closeTestKels kels
         it "never goes back, whatever the clock does" $
             withDb $ \path -> do
                 alice <- generate genMember
@@ -294,7 +295,7 @@ spec = describe "what a server says, signed" $ do
                     (next, _) = appOf g (digest genesis) (String "1") alice1
                 (_, one) <- deliverAction kels genesis
                 writeIORef clock (testTime + 60)
-                (_, two) <- sayNow kels g
+                (_, _, two) <- sayNow kels g
                 writeIORef clock testTime
                 (r, three) <- deliverAction kels next
                 r `shouldSatisfy` either (const False) (const True)
@@ -305,12 +306,12 @@ spec = describe "what a server says, signed" $ do
                   , Just b <- [three >>= holds]
                   ]
                     `shouldBe` [False, False]
-                closeMemberKels kels
+                closeTestKels kels
                 -- nor from one run to the next
                 reopened <- openTestKels noApp (readIORef clock) path
-                (_, four) <- sayNow reopened g
+                (_, _, four) <- sayNow reopened g
                 (at <$> (four >>= holds)) `shouldBe` Just (testTime + 60)
-                closeMemberKels reopened
+                closeTestKels reopened
 
 -- | A server that keeps to one history: what it says at some moments, and it.
 genHistory :: Gen ([Answer], [Text])

@@ -28,7 +28,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.SQLite.Simple (Only (..), execute, withConnection)
-import GroupFixtures (testKey)
+import GroupFixtures (closeTestKels, testKey)
 import KelGroups.Address (address)
 import KelGroups.Checkpoint
 import KelGroups.Copy
@@ -42,11 +42,11 @@ import KelGroups.Kel
     )
 import KelGroups.Kel.Codec (decodeSignedEvent, encodeSignedEvent)
 import KelGroups.Kel.Store
-    ( admitAction
-    , closeMemberKels
+    ( Opening (..)
+    , admitAction
     , heldOut
     , holdOut
-    , hostedNow
+    , hostedWhole
     , openMemberKels
     , startFrom
     )
@@ -345,7 +345,8 @@ spec = describe "a group that goes on from a checkpoint" $ do
         let w = says bruno "one" . does anna (Add bruno) $ world
             c = ok (cutBy anna w)
             end = says anna "two" (vouches anna c w)
-        kels <- openMemberKels nothingInClear (pure (clock w)) path
+        kels <-
+            openMemberKels (GoingOn "test") nothingInClear (pure (clock w)) path
         started <-
             startFrom kels Nothing Recover (fromJust (copyOf (server end) anna))
         either (error . show) id started
@@ -399,7 +400,7 @@ spec = describe "a group that goes on from a checkpoint" $ do
                 `shouldBe` Map.map
                     kelEvents
                     (Map.restrictKeys (hostedKels (server end)) (chainPeople (chainOf end)))
-        closeMemberKels kels
+        closeTestKels kels
         removeFile path
 
     it "goes on only with what its people signed" $ do
@@ -560,7 +561,8 @@ spec = describe "a group that goes on from a checkpoint" $ do
             end = vouches anna newer further
             state = pointState c
             madeUp = c{pointState = state{groupRoster = Roster [bruno, anna] [bruno]}}
-            store = openMemberKels nothingInClear (pure (clock end)) path
+            store =
+                openMemberKels (GoingOn "test") nothingInClear (pure (clock end)) path
             takes kels world' =
                 startFrom
                     kels
@@ -585,15 +587,15 @@ spec = describe "a group that goes on from a checkpoint" $ do
         -- an earlier one changes nothing
         holdOut kels anna c `shouldReturn` Right ()
         heldOut kels anna `shouldReturn` Just newer
-        now <- hostedNow kels
+        now <- hostedWhole kels
         Map.map kelEvents (hostedKels now)
             `shouldBe` Map.restrictKeys
                 (Map.map kelEvents (hostedKels (server end)))
                 (chainPeople (chainOf end))
-        closeMemberKels kels
+        closeTestKels kels
         again <- store
         heldOut again anna `shouldReturn` Just newer
-        closeMemberKels again
+        closeTestKels again
         removeFile path
 
     it "is held out as long as it is true, wherever the group has been" $ do
@@ -631,11 +633,12 @@ spec = describe "a group that goes on from a checkpoint" $ do
                             gone
                         )
                     )
-            store = openMemberKels nothingInClear (pure (clock back)) path
+            store = opened (GoingOn "test")
+            opened how = openMemberKels how nothingInClear (pure (clock back)) path
             start kels at how v =
                 either (error . show) (const ()) <$> startFrom kels at how (whole v)
             trueStill kels = do
-                Hosted{hostedKels, hostedChains} <- hostedNow kels
+                Hosted{hostedKels, hostedChains} <- hostedWhole kels
                 heldOut kels anna `shouldReturn` Just c
                 fits hostedKels (hostedChains Map.! anna) c `shouldBe` Right ()
         -- taken over from a server that is no more, and held out here
@@ -645,16 +648,18 @@ spec = describe "a group that goes on from a checkpoint" $ do
         trueStill kels
         -- the group leaves, and comes back with more and with another key
         forM_ (newIn left) $ admitAction kels
-        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Just secondPlace
+        (`movedAway` anna) <$> hostedWhole kels
+            `shouldReturn` Just secondPlace
         trueStill kels
         start kels (Just firstPlace) Continue back
-        (`movedAway` anna) <$> hostedNow kels `shouldReturn` Nothing
+        (`movedAway` anna) <$> hostedWhole kels `shouldReturn` Nothing
         trueStill kels
-        closeMemberKels kels
+        closeTestKels kels
         again <- store
         trueStill again
-        closeMemberKels again
-        -- one that is damaged is let go, and the group is served all the same
+        closeTestKels again
+        -- one that is damaged is let go by who checks, and the group is served
+        -- all the same
         withConnection path $ \conn ->
             execute
                 conn
@@ -664,11 +669,11 @@ spec = describe "a group that goes on from a checkpoint" $ do
                         (LB.toStrict (encode (encodeCheckpoint c{pointCount = 1})))
                     )
                 )
-        after <- store
+        after <- opened (Checking "test")
         heldOut after anna `shouldReturn` Nothing
         holdOut after anna c `shouldReturn` Right ()
         trueStill after
-        closeMemberKels after
+        closeTestKels after
         removeFile path
 
     it "signed by an admin it makes up is not held out" $ do
@@ -683,7 +688,8 @@ spec = describe "a group that goes on from a checkpoint" $ do
             -- a member of the group, but no admin of it, cannot sign at all;
             -- so the server is asked with the signature of the true one
             signed = vouches anna his w
-        kels <- openMemberKels nothingInClear (pure (clock w)) path
+        kels <-
+            openMemberKels (GoingOn "test") nothingInClear (pure (clock w)) path
         _ <-
             startFrom
                 kels
@@ -693,7 +699,7 @@ spec = describe "a group that goes on from a checkpoint" $ do
         holdOut kels anna his `shouldReturn` Left NotOfThisHistory
         let withHer = his{pointState = state{lastTime = 0}}
             deceived = vouches anna withHer w
-        closeMemberKels kels
+        closeTestKels kels
         removeFile path
         fits (hostedKels (server deceived)) (chainOf deceived) withHer
             `shouldBe` Left NotOfThisHistory

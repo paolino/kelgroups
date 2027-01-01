@@ -16,6 +16,8 @@ module GroupFixtures
     , testKey
     , otherKey
     , openTestKels
+    , openCheckedKels
+    , closeTestKels
     , withTestKey
     , genesisPayload
     , genesisAnchor
@@ -41,7 +43,7 @@ module GroupFixtures
     , genMultiKeyMember
     ) where
 
-import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson (FromJSON, ToJSON, Value (..), object, (.=))
 import Data.ByteString qualified as BS
 import Data.Scientific (base10Exponent, coefficient, scientific)
 import Data.Text (Text)
@@ -56,7 +58,9 @@ import KelGroups.Group
     )
 import KelGroups.Kel.Store
     ( MemberKels
+    , Opening (..)
     , closeMemberKels
+    , keptWrongly
     , openMemberKelsWith
     , publicWaiting
     )
@@ -84,6 +88,7 @@ import MemberKelFixtures
     , startChain
     , startIn
     )
+import Test.Hspec (shouldReturn)
 import Test.QuickCheck (Gen, chooseInt, elements, oneof, vectorOf)
 
 -- | The clock of every test server and the time of every anchor.
@@ -120,14 +125,30 @@ otherKey =
 
 -- | A store as 'openMemberKels' opens it, that signs with the test key.
 openTestKels
-    :: AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
-openTestKels = openMemberKelsWith (pure testSigner) publicWaiting
+    :: (ToJSON s, FromJSON s)
+    => AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
+openTestKels = openMemberKelsWith (pure testSigner) publicWaiting (GoingOn "test")
+
+-- | The same, that checks every history again.
+openCheckedKels
+    :: (ToJSON s, FromJSON s)
+    => AppRules s -> IO Integer -> FilePath -> IO (MemberKels s)
+openCheckedKels =
+    openMemberKelsWith (pure testSigner) publicWaiting (Checking "test")
+
+{- | Close a store, once all that it keeps beside the histories was found to be
+what follows from them.
+-}
+closeTestKels :: MemberKels s -> IO ()
+closeTestKels kels = do
+    keptWrongly kels `shouldReturn` []
+    closeMemberKels kels
 
 {- | Give the file of a server that is not started yet the test key, which it
 then keeps.
 -}
 withTestKey :: FilePath -> IO ()
-withTestKey path = openTestKels noApp (pure 0) path >>= closeMemberKels
+withTestKey path = openTestKels noApp (pure 0) path >>= closeTestKels
 
 -- | @{"t": "genesis", "config": c, "server": k}@, for the test servers.
 genesisPayload :: Value

@@ -31,6 +31,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GroupFixtures
     ( actWith
+    , closeTestKels
     , genMember
     , genMemberOf
     , genMultiKeyMember
@@ -55,8 +56,7 @@ import KelGroups.Access (Limits (..), defaultLimits, newAccess)
 import KelGroups.App (noApp)
 import KelGroups.Kel.Codec (encodeSignedEvent)
 import KelGroups.Kel.Store
-    ( closeMemberKels
-    , lookupMemberKel
+    ( lookupMemberKel
     )
 import KelGroups.Server (kelApp)
 import KelGroups.ServerKey (serverKeyText)
@@ -380,7 +380,7 @@ groupSpec = describe "a group" $ do
 silentReads :: Chain -> Chain -> IO ()
 silentReads c d = withDb $ \path -> do
     ref <- newIORef testTime
-    bracket (openTestKels noApp (readIORef ref) path) closeMemberKels $
+    bracket (openTestKels noApp (readIORef ref) path) closeTestKels $
         \kels -> do
             mgr <- HC.newManager HC.defaultManagerSettings
             access <- newAccess defaultLimits serverName (readIORef ref)

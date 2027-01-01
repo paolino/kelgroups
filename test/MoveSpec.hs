@@ -28,7 +28,13 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.SQLite.Simple (execute_, withConnection)
-import GroupFixtures (actWith, openTestKels, testKey, testTime)
+import GroupFixtures
+    ( actWith
+    , closeTestKels
+    , openTestKels
+    , testKey
+    , testTime
+    )
 import KelGroups.Address (Address, address, addressText)
 import KelGroups.App (noApp)
 import KelGroups.Copy
@@ -68,8 +74,7 @@ import KelGroups.Kel.Store
     ( MemberKels
     , StoreRefusal (..)
     , admitAction
-    , closeMemberKels
-    , hostedNow
+    , hostedWhole
     , startFrom
     , startOver
     , submitMemberEvent
@@ -503,16 +508,16 @@ spec = describe "Moving a group" $ do
                             )
                     either (\e -> Just (e :: IOException)) (const Nothing) r
                         `shouldSatisfy` isJust
-                    Map.lookup g . hostedChains <$> hostedNow kels
+                    Map.lookup g . hostedChains <$> hostedWhole kels
                         `shouldReturn` Map.lookup g (hostedChains (server late))
                     startOver kels there (writeIORef kept . Just) (copied other)
                         >>= (`shouldSatisfy` either (const False) (const True))
-                    hostedNow kels
+                    hostedWhole kels
                 readIORef kept `shouldReturn` Just (copied late)
                 Map.lookup g (hostedChains before)
                     `shouldBe` Map.lookup g (hostedChains (server other))
                 Map.lookup g (hostedWaits before) `shouldBe` Just there
-                withStore path hostedNow `shouldReturn` before
+                withStore path hostedWhole `shouldReturn` before
 
         it "keeps a started group over a restart, with its other groups" $ do
             one <- cast
@@ -523,10 +528,10 @@ spec = describe "Moving a group" $ do
                     replay kels (world other)
                     startFrom kels (Just there) Continue (copied gone)
                         >>= (`shouldSatisfy` either (const False) (const True))
-                    hostedNow kels
+                    hostedWhole kels
                 Map.size (hostedChains before) `shouldBe` 2
                 withStore path $ \kels -> do
-                    hostedNow kels `shouldReturn` before
+                    hostedWhole kels `shouldReturn` before
                     let (se, _) = signed 9000 (bob one) (App "x") gone
                     admitAction kels se
                         >>= (`shouldSatisfy` either (const False) (const True))
@@ -562,11 +567,11 @@ spec = describe "Moving a group" $ do
             withDb $ \path -> withStore path $ \kels -> do
                 replay kels (world other)
                 rows <- withConnection path dumpTables
-                was <- hostedNow kels
+                was <- hostedWhole kels
                 r <- startFrom kels Nothing Continue (copied gone)
                 r `shouldBe` Left (CopyRefused (NotMovedHere (Just there)))
                 withConnection path dumpTables `shouldReturn` rows
-                hostedNow kels `shouldReturn` was
+                hostedWhole kels `shouldReturn` was
 
         it "stores all of a copy or nothing" $ do
             one <- cast
@@ -583,7 +588,7 @@ spec = describe "Moving a group" $ do
                 either (const True :: SomeException -> Bool) (const False) r
                     `shouldBe` True
                 withConnection path dumpTables `shouldReturn` rows
-                Map.size . hostedKels <$> hostedNow kels `shouldReturn` 0
+                Map.size . hostedKels <$> hostedWhole kels `shouldReturn` 0
                 withConnection path (`execute_` "DROP TRIGGER injected")
                 startFrom kels (Just there) Continue (copied gone)
                     >>= (`shouldSatisfy` either (const False) (const True))
@@ -712,7 +717,7 @@ withStoreAt :: Integer -> FilePath -> (MemberKels () -> IO a) -> IO a
 withStoreAt now path k = do
     kels <- openTestKels noApp (pure now) path
     r <- k kels
-    closeMemberKels kels
+    closeTestKels kels
     pure r
 
 -- | Put a world on a stored server, as a recovery.

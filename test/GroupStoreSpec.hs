@@ -84,7 +84,12 @@ import MemberKelFixtures
     , mapInteraction
     , rotateChain
     )
-import MemberKelStoreSpec (dumpTables, tableNames, withDb)
+import MemberKelStoreSpec
+    ( dumpTables
+    , followingTables
+    , tableNames
+    , withDb
+    )
 import MemberKelStoreSpec qualified as MKS
 import System.Directory (copyFile)
 import Test.Hspec (Spec, describe)
@@ -136,14 +141,16 @@ memberTable :: Connection -> IO Text
 memberTable c =
     tableNames c >>= \ts -> case filter
         ( `notElem`
-            [ "group_checkpoint"
-            , "group_since"
-            , "group_waits"
-            , "last_answer"
-            , "removed_history"
-            , "server_key"
-            , "waiting_since"
-            ]
+            ( followingTables
+                <> [ "group_checkpoint"
+                   , "group_since"
+                   , "group_waits"
+                   , "last_answer"
+                   , "removed_history"
+                   , "server_key"
+                   , "waiting_since"
+                   ]
+            )
         )
         ts of
         [t] -> pure t

@@ -19,6 +19,7 @@ module MemberKelStoreSpec
     , oldPathTables
     , tableNames
     , dumpTables
+    , followingTables
     ) where
 
 import Control.Concurrent (forkIO, killThread, threadDelay)
@@ -47,7 +48,12 @@ import Database.SQLite.Simple
     , query_
     , withConnection
     )
-import GroupFixtures (openTestKels, testTime)
+import GroupFixtures
+    ( closeTestKels
+    , openCheckedKels
+    , openTestKels
+    , testTime
+    )
 import KelGroups.App (noApp)
 import KelGroups.Kel
     ( KelRefusal (..)
@@ -59,7 +65,6 @@ import KelGroups.Kel
 import KelGroups.Kel.Codec (encodeSignatures)
 import KelGroups.Kel.Store
     ( MemberKels
-    , closeMemberKels
     , lookupMemberKel
     , submitMemberEvent
     )
@@ -108,15 +113,21 @@ tableNames conn =
             "SELECT name FROM sqlite_master WHERE type = 'table' \
             \ORDER BY name"
 
--- | Every row of every table, in insertion order.
+{- | Every row of every table, in insertion order, but for what follows from
+the histories: 'closeTestKels' checks that.
+-}
 dumpTables :: Connection -> IO [(Text, [[SQLData]])]
 dumpTables conn = do
-    names <- tableNames conn
+    names <- filter (`notElem` followingTables) <$> tableNames conn
     forM names $ \n -> do
         rows <-
             query_ conn $
                 Query ("SELECT * FROM \"" <> n <> "\" ORDER BY rowid")
         pure (n, rows)
+
+-- | The tables of "KelGroups.Kel.Disk".
+followingTables :: [Text]
+followingTables = ["group_line", "group_now", "identity_now", "now_format"]
 
 -- | The member KEL store on a database file, and a second connection to it.
 data Opened = Opened
@@ -127,7 +138,7 @@ data Opened = Opened
 -- | The member KEL store open on a file.
 withKels :: FilePath -> (MemberKels () -> IO a) -> IO a
 withKels path =
-    bracket (openTestKels noApp (pure testTime) path) closeMemberKels
+    bracket (openTestKels noApp (pure testTime) path) closeTestKels
 
 withOpened :: FilePath -> (Opened -> IO a) -> IO a
 withOpened path act =
@@ -140,14 +151,15 @@ memberTable path =
     withKels path $ \_ ->
         withConnection path tableNames >>= \ts -> case filter
             ( `notElem`
-                [ "group_checkpoint"
-                , "group_since"
-                , "group_waits"
-                , "last_answer"
-                , "removed_history"
-                , "server_key"
-                , "waiting_since"
-                ]
+                followingTables
+                    <> [ "group_checkpoint"
+                       , "group_since"
+                       , "group_waits"
+                       , "last_answer"
+                       , "removed_history"
+                       , "server_key"
+                       , "waiting_since"
+                       ]
             )
             ts of
             [t] -> pure t
@@ -597,7 +609,7 @@ spec = describe "KelGroups.Kel.Store (member KELs in SQLite)" $
                         copyFile path copy
                         withConnection copy corrupt
                         r <-
-                            try (withKels copy (const (pure ())))
+                            try (openCheckedKels noApp (pure testTime) copy >>= closeTestKels)
                                 :: IO (Either SomeException ())
                         pure $
                             counterexample label $
