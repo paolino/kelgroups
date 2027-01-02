@@ -784,12 +784,11 @@ deliverAction
                     pure (stored >>= (`retriedAs` a))
                 _ -> pure Nothing
             case again of
-                Just answered ->
+                Just answered -> do
+                    now <- mksClock
                     (Right answered,)
-                        <$> if inGroup hosted answered
-                            then do
-                                now <- mksClock
-                                sayLast kels now hosted (admittedGroup answered)
+                        <$> if inGroup now hosted answered
+                            then sayLast kels now hosted (admittedGroup answered)
                             else pure Nothing
                 Nothing -> do
                     -- the time it is judged at is the time of the answer
@@ -824,12 +823,13 @@ deliverAction
       where
         action = either (const Nothing) Just (decodeAction se)
         -- Who has left learns nothing of the group by sending an old action
-        inGroup hosted answered =
+        inGroup now hosted answered =
             maybe
                 False
                 ( elem (admittedPrefix answered)
                     . members
                     . groupRoster
+                    . asOf now hosted (admittedGroup answered)
                     . chainGroup
                 )
                 (Map.lookup (admittedGroup answered) (hostedChains hosted))
@@ -1066,11 +1066,14 @@ who is in it. Called under the lock.
 -}
 sayRefused
     :: MemberKels s -> Integer -> Hosted -> SignedEvent -> IO (Maybe Said)
-sayRefused kels now Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
+sayRefused kels now hosted@Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
     forM theirs $ \(a, kel) -> do
         let told = do
                 chain <- Map.lookup (gid a) hostedChains
-                guard (signer a `elem` members (groupRoster (chainGroup chain)))
+                guard
+                    ( signer a
+                        `elem` members (groupRoster (asOf now hosted (gid a) (chainGroup chain)))
+                    )
                 pure (head chain)
         saying kels now $ Refused (actionDigest a) told (Kel.tip kel)
   where

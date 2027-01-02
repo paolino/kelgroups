@@ -376,8 +376,8 @@ groupSpec = describe "a group" $ do
         silentReads c d
 
     it
-        "a member whose election takes effect by the time reads who asks to \
-        \join, before anybody signs again"
+        "who is an admin and who is a member is judged by the clock, \
+        \before anybody signs again"
         $ do
             c <- generate genMember
             let mine = generate (genMemberOf (chPrefix c))
@@ -387,9 +387,10 @@ groupSpec = describe "a group" $ do
             electedReads c d e f =<< mine
 
 {- | @c@ founds a group whose members go silent after 901 seconds and adds
-@d@, @f@ and @k@, who a thousand seconds later elect @d@. Nobody signs after that, and
-@d@ asks for the history of @e@, made to join the group: refused while the
-election waits, answered once its time is over.
+@d@, @f@ and @k@, who a thousand seconds later elect @d@. Nobody signs after that
+when @d@ asks for the history of @e@, made to join the group: refused while the
+election waits, answered once its time is over. Then @d@ removes @k@, who reads
+the group until the time of that is over, and not after.
 -}
 electedReads :: Chain -> Chain -> Chain -> Chain -> Chain -> IO ()
 electedReads c d e f k = withDb $ \path -> do
@@ -437,8 +438,13 @@ electedReads c d e f k = withDb $ \path -> do
                             acts 2000 (digestOf se3) (memberPayload "elect" (chPrefix d)) f
                         (se5, d2) =
                             acts 2000 (digestOf se4) (approvePayload (digestOf se4)) d1
-                        (se6, _) =
+                        (se6, k1) =
                             acts 2000 (digestOf se5) (approvePayload (digestOf se4)) k
+                        -- the only admin who is not silent removes @k@
+                        (se7, d3) =
+                            acts 2700 (digestOf se6) (memberPayload "remove" (chPrefix k)) d2
+                        (se8, d4) =
+                            acts 2700 (digestOf se7) (approvePayload (digestOf se7)) d3
                     send srv $
                         concatMap chEvents [c, d, e, f, k] <> [se, se1, se2, seK]
                     writeIORef ref 2000
@@ -450,6 +456,12 @@ electedReads c d e f k = withDb $ \path -> do
                     (still, _) <- getSigned srv f1 (historyPath g e)
                     [waiting, fellow, elected, still]
                         `shouldBe` [404, 404, 200, 404]
+                    send srv [se7, se8]
+                    (leaving, _) <- getSigned srv k1 (groupPath g)
+                    writeIORef ref 3400
+                    (gone, _) <- getSigned srv k1 (groupPath g)
+                    (stays, _) <- getSigned srv d4 (groupPath g)
+                    [leaving, gone, stays] `shouldBe` [200, 403, 200]
 
 {- | @c@ founds a group whose members go silent after 301 seconds, adds
 @d@, and signs a sign of presence a thousand seconds later.

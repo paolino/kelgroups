@@ -65,6 +65,7 @@ import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder (Builder)
+import Data.Functor ((<&>))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
@@ -658,21 +659,18 @@ signIn access kels host Proof{proofReader, proofChallenge, proofSignature} =
                     proofSignature -> do
                     first <- redeemChallenge access proofChallenge
                     if first
-                        then
+                        then do
+                            within <- memberOf kels hosted proofReader (Kel.kelHome kel)
                             Just
                                 <$> openSession
                                     access
                                     Reader
                                         { readerPrefix = proofReader
                                         , readerKeys = currentKeys kel
-                                        , readerMember = isMember hosted kel
+                                        , readerMember = isJust within
                                         }
                         else pure Nothing
             _ -> pure Nothing
-  where
-    isMember hosted kel = case Map.lookup (Kel.kelHome kel) (hostedChains hosted) of
-        Just chain -> proofReader `elem` members (groupRoster (chainGroup chain))
-        Nothing -> False
 
 -- --------------------------------------------------------
 -- Reading: GET /kel/<prefix>, GET /groups/<gid> and its histories
@@ -789,9 +787,9 @@ handleGetGroup
     :: Access -> MemberKels s -> Text -> Application
 handleGetGroup access kels g req respond =
     readingWith access kels (nowWith kels g) req respond $ \hosted (said, point) reader ->
-        pure $ case memberOf hosted reader g of
+        memberOf kels hosted reader g <&> \case
             Nothing -> notAMember
-            Just chain ->
+            Just (chain, _) ->
                 responseLBS status200 jsonHeaders . encode . object $
                     indexFields hosted point g chain <> saidField said
 
@@ -837,9 +835,9 @@ handlePostNews access kels g req respond = do
             respond $ refusalResponse status400 "notDecodable" (T.pack err)
         Right (have, most, keys) ->
             readingWith access kels (nowWith kels g) req respond $ \hosted (said, point) reader ->
-                case memberOf hosted reader g of
+                memberOf kels hosted reader g >>= \case
                     Nothing -> pure notAMember
-                    Just chain -> do
+                    Just (chain, _) -> do
                         let had' = toInteger <$> have
                             whole = newsAfter had' (peopleOfGroup hosted chain)
                         piece <-
@@ -901,11 +899,10 @@ handleGetHistory
 handleGetHistory access kels g pfx req respond =
     withAfter req respond $ \after ->
         readingGroup access kels g req respond $ \hosted reader ->
-            case memberOf hosted reader g of
-                Nothing -> pure notAMember
-                Just chain -> do
-                    group <- asOfNow kels hosted g (chainGroup chain)
-                    pure $ case involvedKel (hostedKels hosted) reader chain group of
+            memberOf kels hosted reader g <&> \case
+                Nothing -> notAMember
+                Just (chain, group) ->
+                    case involvedKel (hostedKels hosted) reader chain group of
                         Just kel ->
                             events kels after kel
                         Nothing ->
@@ -934,7 +931,7 @@ handleGetCheckpoint
     :: Access -> MemberKels s -> Text -> Application
 handleGetCheckpoint access kels g req respond =
     readingGroup access kels g req respond $ \hosted reader ->
-        case memberOf hosted reader g of
+        memberOf kels hosted reader g >>= \case
             Nothing -> pure notAMember
             Just _ ->
                 responseLBS status200 jsonHeaders . encode . fmap encodeCheckpoint
@@ -955,12 +952,12 @@ handlePostCheckpoint access kels g req respond = do
             held <- maybe (pure Nothing) (sessionReader access) (bearer req)
             hosted <- groupNow kels g
             -- who may not read the group learns nothing of it
-            let member = case held of
-                    Just Reader{readerPrefix} -> isJust (memberOf hosted readerPrefix g)
-                    Nothing -> False
+            member <- case held of
+                Just Reader{readerPrefix} -> isJust <$> memberOf kels hosted readerPrefix g
+                Nothing -> pure False
             taken <- if member then Just <$> holdOut kels g c else pure Nothing
             readingGroup access kels g req respond $ \now reader ->
-                pure $ case memberOf now reader g *> taken of
+                memberOf kels now reader g <&> \inIt -> case inIt *> taken of
                     Nothing -> notAMember
                     Just (Right ()) ->
                         responseLBS status200 jsonHeaders $
@@ -981,9 +978,9 @@ handleGetCopy
     :: Access -> MemberKels s -> Text -> Application
 handleGetCopy access kels g req respond =
     readingGroup access kels g req respond $ \hosted reader ->
-        pure $ case memberOf hosted reader g of
+        memberOf kels hosted reader g <&> \case
             Nothing -> notAMember
-            Just chain -> sending $ \send -> do
+            Just (chain, _) -> sending $ \send -> do
                 send $
                     "{\"copy\":\"kelgroups 1\",\"group\":"
                         <> Encoding.fromEncoding (toEncoding g)
@@ -1082,12 +1079,19 @@ startRefusalDetail = \case
     CopyAhead -> "its last action is ahead of the server's clock"
     NotMovedHere to -> maybe "" addressText to
 
--- | The chain of a group, to a current member of it.
-memberOf :: Hosted -> Text -> Text -> Maybe Chain
-memberOf hosted reader g = do
-    chain <- Map.lookup g (hostedChains hosted)
-    guard (reader `elem` members (groupRoster (chainGroup chain)))
-    pure chain
+{- | The chain of a group and the group as it is at this time, to a member of it:
+who is in it is judged by the clock, since a decision can take effect with no
+action after it.
+-}
+memberOf
+    :: MemberKels s -> Hosted -> Text -> Text -> IO (Maybe (Chain, Group))
+memberOf kels hosted reader g =
+    case Map.lookup g (hostedChains hosted) of
+        Nothing -> pure Nothing
+        Just chain -> do
+            group <- asOfNow kels hosted g (chainGroup chain)
+            pure $
+                (chain, group) <$ guard (reader `elem` members (groupRoster group))
 
 {- | Everybody who ever was in a group. A current member reads the whole history
 of each, later key replacements included: a person has a separate identity in
