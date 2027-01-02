@@ -73,6 +73,7 @@ module KelGroups.Kel.Store
 
       -- * What a group has come to
     , groupNow
+    , asOfNow
     , personNow
     , sayNow
     , lookupGroup
@@ -606,7 +607,8 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksClock, mksWaiting} se =
                             Just gives -> accept kel gives (pure ())
                             Nothing -> pure (Left TooManyWaiting)
                     Just g
-                        | kelPrefix kel `elem` membersNow hosted now (kelHome kel) g ->
+                        | kelPrefix kel
+                            `elem` members (groupRoster (asOf now hosted (kelHome kel) g)) ->
                             accept kel [] (pure ())
                         | otherwise -> do
                             kept <-
@@ -627,13 +629,21 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksClock, mksWaiting} se =
                                             "INSERT OR IGNORE INTO removed_history \
                                             \(prefix, events) VALUES (?, ?)"
                                             (kelPrefix kel, atRemoval)
-  where
-    -- while a group is waited for its time does not run
-    membersNow hosted now home group =
-        members . groupRoster $
-            if Map.member home (hostedWaits hosted)
-                then group
-                else fst (advance now group)
+
+{- | A group at this time, and not as its last action left it: who has gone silent
+since and what has taken effect is counted. While a group is waited for its time
+does not run.
+-}
+asOf :: Integer -> Hosted -> Text -> Group -> Group
+asOf now hosted g group
+    | Map.member g (hostedWaits hosted) = group
+    | otherwise = fst (advance now group)
+
+-- | The same, by the clock of the server.
+asOfNow :: MemberKels s -> Hosted -> Text -> Group -> IO Group
+asOfNow MemberKels{mksClock} hosted g group = do
+    now <- mksClock
+    pure (asOf now hosted g group)
 
 -- | The group of an identity, if it is or was in it.
 groupOfPerson :: Hosted -> MemberKel -> Maybe Group
@@ -774,12 +784,11 @@ deliverAction
                     pure (stored >>= (`retriedAs` a))
                 _ -> pure Nothing
             case again of
-                Just answered ->
+                Just answered -> do
+                    now <- mksClock
                     (Right answered,)
-                        <$> if inGroup hosted answered
-                            then do
-                                now <- mksClock
-                                sayLast kels now hosted (admittedGroup answered)
+                        <$> if inGroup now hosted answered
+                            then sayLast kels now hosted (admittedGroup answered)
                             else pure Nothing
                 Nothing -> do
                     -- the time it is judged at is the time of the answer
@@ -814,12 +823,13 @@ deliverAction
       where
         action = either (const Nothing) Just (decodeAction se)
         -- Who has left learns nothing of the group by sending an old action
-        inGroup hosted answered =
+        inGroup now hosted answered =
             maybe
                 False
                 ( elem (admittedPrefix answered)
                     . members
                     . groupRoster
+                    . asOf now hosted (admittedGroup answered)
                     . chainGroup
                 )
                 (Map.lookup (admittedGroup answered) (hostedChains hosted))
@@ -1056,11 +1066,14 @@ who is in it. Called under the lock.
 -}
 sayRefused
     :: MemberKels s -> Integer -> Hosted -> SignedEvent -> IO (Maybe Said)
-sayRefused kels now Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
+sayRefused kels now hosted@Hosted{hostedKels, hostedChains} se@SignedEvent{event} =
     forM theirs $ \(a, kel) -> do
         let told = do
                 chain <- Map.lookup (gid a) hostedChains
-                guard (signer a `elem` members (groupRoster (chainGroup chain)))
+                guard
+                    ( signer a
+                        `elem` members (groupRoster (asOf now hosted (gid a) (chainGroup chain)))
+                    )
                 pure (head chain)
         saying kels now $ Refused (actionDigest a) told (Kel.tip kel)
   where
