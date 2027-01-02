@@ -132,6 +132,7 @@ import KelGroups.Kel.Store
     ( MemberKels
     , Range (..)
     , StoreRefusal (..)
+    , asOfNow
     , deliverAction
     , eachOf
     , groupNow
@@ -890,7 +891,8 @@ handlePostNews access kels g req respond = do
 {- | The history of an identity of the group as a current member reads
 it, with @?after=<sn>@ as for one's own. An admin also reads the one of
 somebody made to join this group and not let in yet: whoever adds them needs
-their key, to lock the group's for them. 403 @notAMember@ for anybody else,
+their key, to lock the group's for them; who is an admin is judged at this
+time, since a decision can take effect with no action after it. 403 @notAMember@ for anybody else,
 whether the group exists or not; 404 @notInThisGroup@ for any other
 identifier, hosted or not.
 -}
@@ -899,10 +901,11 @@ handleGetHistory
 handleGetHistory access kels g pfx req respond =
     withAfter req respond $ \after ->
         readingGroup access kels g req respond $ \hosted reader ->
-            pure $ case memberOf hosted reader g of
-                Nothing -> notAMember
-                Just chain ->
-                    case involvedKel (hostedKels hosted) reader chain of
+            case memberOf hosted reader g of
+                Nothing -> pure notAMember
+                Just chain -> do
+                    group <- asOfNow kels hosted g (chainGroup chain)
+                    pure $ case involvedKel (hostedKels hosted) reader chain group of
                         Just kel ->
                             events kels after kel
                         Nothing ->
@@ -911,12 +914,12 @@ handleGetHistory access kels g pfx req respond =
                                 "notInThisGroup"
                                 "that identity was never in this group"
   where
-    involvedKel kels' reader chain = do
+    involvedKel kels' reader chain group = do
         kel <- Map.lookup pfx kels'
         guard $
             isJust (lookup pfx (indexKels (groupIndex kels' chain)))
                 || ( Kel.kelHome kel == g
-                        && reader `elem` admins (groupRoster (chainGroup chain))
+                        && reader `elem` admins (groupRoster group)
                    )
         pure kel
 

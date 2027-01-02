@@ -31,6 +31,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GroupFixtures
     ( actWith
+    , approvePayload
     , closeTestKels
     , genMember
     , genMemberOf
@@ -373,6 +374,82 @@ groupSpec = describe "a group" $ do
         c <- generate genMember
         d <- generate (genMemberOf (chPrefix c))
         silentReads c d
+
+    it
+        "a member whose election takes effect by the time reads who asks to \
+        \join, before anybody signs again"
+        $ do
+            c <- generate genMember
+            let mine = generate (genMemberOf (chPrefix c))
+            d <- mine
+            e <- mine
+            f <- mine
+            electedReads c d e f =<< mine
+
+{- | @c@ founds a group whose members go silent after 901 seconds and adds
+@d@, @f@ and @k@, who a thousand seconds later elect @d@. Nobody signs after that, and
+@d@ asks for the history of @e@, made to join the group: refused while the
+election waits, answered once its time is over.
+-}
+electedReads :: Chain -> Chain -> Chain -> Chain -> Chain -> IO ()
+electedReads c d e f k = withDb $ \path -> do
+    ref <- newIORef testTime
+    bracket (openTestKels noApp (readIORef ref) path) closeTestKels $
+        \kels -> do
+            mgr <- HC.newManager HC.defaultManagerSettings
+            access <- newAccess defaultLimits serverName (readIORef ref)
+            Warp.testWithApplication (pure (kelApp access kels Nothing)) $
+                \port -> do
+                    let srv = Srv port mgr (lookupMemberKel kels)
+                        at t pl = ["payload" .= pl, "time" .= (t :: Integer)]
+                        config =
+                            object
+                                [ "silence" .= (901 :: Int)
+                                , "wait" .= (301 :: Int)
+                                , "threshold"
+                                    .= object
+                                        [ "t" .= ("moreThan" :: Text)
+                                        , "num" .= (1 :: Int)
+                                        , "den" .= (2 :: Int)
+                                        ]
+                                ]
+                        genesis =
+                            object . at testTime $
+                                object
+                                    [ "t" .= ("genesis" :: Text)
+                                    , "config" .= config
+                                    , "server" .= serverKeyText testKey
+                                    ]
+                        (se, c1) = actWith [genesis] c
+                        g = groupOf se
+                        acts t h pl =
+                            actWith [object $ ["group" .= g, "prev" .= h] <> at t pl]
+                        (se1, c2) =
+                            acts testTime (digestOf se) (memberPayload "add" (chPrefix d)) c1
+                        (se2, c3) =
+                            acts testTime (digestOf se1) (memberPayload "add" (chPrefix f)) c2
+                        (seK, _) =
+                            acts testTime (digestOf se2) (memberPayload "add" (chPrefix k)) c3
+                        -- nobody silent can be elected
+                        (se3, d1) =
+                            acts 2000 (digestOf seK) (object ["t" .= ("present" :: Text)]) d
+                        (se4, f1) =
+                            acts 2000 (digestOf se3) (memberPayload "elect" (chPrefix d)) f
+                        (se5, d2) =
+                            acts 2000 (digestOf se4) (approvePayload (digestOf se4)) d1
+                        (se6, _) =
+                            acts 2000 (digestOf se5) (approvePayload (digestOf se4)) k
+                    send srv $
+                        concatMap chEvents [c, d, e, f, k] <> [se, se1, se2, seK]
+                    writeIORef ref 2000
+                    send srv [se3, se4, se5, se6]
+                    (waiting, _) <- getSigned srv d2 (historyPath g e)
+                    (fellow, _) <- getSigned srv f1 (historyPath g e)
+                    writeIORef ref 2700
+                    (elected, _) <- getSigned srv d2 (historyPath g e)
+                    (still, _) <- getSigned srv f1 (historyPath g e)
+                    [waiting, fellow, elected, still]
+                        `shouldBe` [404, 404, 200, 404]
 
 {- | @c@ founds a group whose members go silent after 301 seconds, adds
 @d@, and signs a sign of presence a thousand seconds later.

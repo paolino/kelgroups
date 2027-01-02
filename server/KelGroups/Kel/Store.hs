@@ -73,6 +73,7 @@ module KelGroups.Kel.Store
 
       -- * What a group has come to
     , groupNow
+    , asOfNow
     , personNow
     , sayNow
     , lookupGroup
@@ -606,7 +607,8 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksClock, mksWaiting} se =
                             Just gives -> accept kel gives (pure ())
                             Nothing -> pure (Left TooManyWaiting)
                     Just g
-                        | kelPrefix kel `elem` membersNow hosted now (kelHome kel) g ->
+                        | kelPrefix kel
+                            `elem` members (groupRoster (asOf now hosted (kelHome kel) g)) ->
                             accept kel [] (pure ())
                         | otherwise -> do
                             kept <-
@@ -627,13 +629,21 @@ submitMemberEvent kels@MemberKels{mksConn, mksLock, mksClock, mksWaiting} se =
                                             "INSERT OR IGNORE INTO removed_history \
                                             \(prefix, events) VALUES (?, ?)"
                                             (kelPrefix kel, atRemoval)
-  where
-    -- while a group is waited for its time does not run
-    membersNow hosted now home group =
-        members . groupRoster $
-            if Map.member home (hostedWaits hosted)
-                then group
-                else fst (advance now group)
+
+{- | A group at this time, and not as its last action left it: who has gone silent
+since and what has taken effect is counted. While a group is waited for its time
+does not run.
+-}
+asOf :: Integer -> Hosted -> Text -> Group -> Group
+asOf now hosted g group
+    | Map.member g (hostedWaits hosted) = group
+    | otherwise = fst (advance now group)
+
+-- | The same, by the clock of the server.
+asOfNow :: MemberKels s -> Hosted -> Text -> Group -> IO Group
+asOfNow MemberKels{mksClock} hosted g group = do
+    now <- mksClock
+    pure (asOf now hosted g group)
 
 -- | The group of an identity, if it is or was in it.
 groupOfPerson :: Hosted -> MemberKel -> Maybe Group
